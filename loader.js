@@ -35,6 +35,12 @@
  }
  async function forget(){try{await cache('readwrite',s=>s.delete(KEY))}catch{}}
  function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
+
+ async function cacheAndLaunch(pack,status){
+  let saved=true;status.textContent='Saving private local asset pack in this browser...';try{await cache('readwrite',s=>s.put(pack,KEY))}catch{saved=false}
+  launch(pack,saved?'Opening locally cached asset pack:':'Opening pack for this session; browser storage is unavailable.');
+ }
+
  function setup(message=''){
   loading.replaceChildren();loading.style.color='#f1eee8';
   const panel=node('div');panel.className='packSetup';
@@ -42,21 +48,49 @@
   const link=(text,href,download)=>{const a=node('a',text);a.href=href;if(download)a.download=download;else{a.target='_blank';a.rel='noopener noreferrer'}return a};
   const getPack=link('Download Pack Generator for Windows','./HUD-Studio-Pack-Generator.zip','HUD-Studio-Pack-Generator.zip');getPack.id='downloadGenerator';
   Object.assign(getPack.style,{display:'inline-block',background:'#efcc50',color:'#181817',fontWeight:'700',padding:'10px 15px',borderRadius:'5px',textDecoration:'none'});
-  panel.append(node('h1','TF2 HUD Studio'),node('p','First time here? Create a local asset pack from the copy of Team Fortress 2 you already have installed through Steam. You do not need an existing HUD or portable editor.'),getPack);
+  panel.append(node('h1','TF2 HUD Studio'),node('p','Open your installed Team Fortress 2 folder. HUD Studio builds a private asset pack inside your browser from your locally installed game. No existing HUD, Node.js or separate setup download required.'));
   const steps=node('ol');
-  const first=node('li','Extract the ZIP to a normal folder. If Node.js is not installed, ');first.append(link('install Node.js 22 or newer','https://nodejs.org/en/download/'),node('span',' first.'));
-  const second=node('li','Open the extracted folder and double-click Generate-Pack.cmd. It looks for your Steam TF2 installation and asks you to provide the folder path if needed.');
-  const third=node('li','When the generator finishes, find the .hudpack at the location printed in the window. Import that file below.');
-  steps.append(first,second,third);panel.append(steps);
+  steps.append(node('li','Open Steam, right-click Team Fortress 2, then Manage, then Browse local files.'),node('li','Pick the Team Fortress 2 folder (the folder containing tf, hl2 and platform). Do not choose the tf subfolder.'),node('li','Wait for the local extraction, then edit your HUD. You only need to set this up once in this browser.'));
+  panel.append(steps);
   const input=node('input');input.type='file';input.accept='.hudpack,.json,.gz,application/json,application/gzip';input.setAttribute('aria-label','Open local TF2 asset pack');input.id='localAssetPicker';input.hidden=true;
-  const select=node('button','Choose .hudpack and open editor');select.className='hot wide';select.id='openPack';select.onclick=()=>input.click();
-  const status=node('p',message);status.id='packStatus';status.setAttribute('role','status');
-  panel.append(node('h2','Already have a .hudpack?'),select,input,status,node('p','The generator reads your local TF2 installation and creates a separate file. Nothing is uploaded; your pack is cached only in this browser (if storage is available), and can be forgotten later. Steam and TF2 are not modified.'));
-  const optional=node('details');optional.append(node('summary','Alternative setup / help'),node('p','If you already have a compatible portable HUD-Studio.html, the older converter still works.'),link('Download portable-HTML converter','./make-local-pack.mjs','make-local-pack.mjs'),node('p','Read the full setup instructions for platform requirements and troubleshooting. Only import packs you created or trust.'),link('Setup instructions and limitations','./README.md'));
+  const select=node('button','Choose .hudpack and open editor');select.className='wide';select.id='openPack';select.onclick=()=>input.click();
+  const status=node('p',message);status.id='packStatus';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+  const folder=node('input');folder.type='file';folder.multiple=true;folder.setAttribute('webkitdirectory','');folder.id='tf2FolderPicker';folder.setAttribute('aria-label','Choose Team Fortress 2 installation folder');folder.hidden=true;
+  const choose=node('button','Choose Team Fortress 2 folder');choose.className='hot wide';choose.id='chooseGameFolder';
+  const fallback=node('button','Use standard folder picker');fallback.id='fallbackGameFolder';fallback.className='wide';fallback.hidden=false;fallback.onclick=()=>folder.click();
+  const cancel=node('button','Cancel extraction');cancel.id='cancelGameImport';cancel.className='wide';cancel.hidden=true;
+  const progress=node('progress');progress.hidden=true;progress.style.width='100%';progress.setAttribute('aria-label','Local asset extraction progress');
+  const setupControls=[select,input,choose,fallback,folder];let controller=null;
+  function busy(value){for(const c of setupControls)c.disabled=value;cancel.hidden=!value;progress.hidden=!value}
+  const notify=(label,current,total)=>{if(controller?.signal.aborted)return;status.textContent=String(label||'Extracting local assets...');if(Number.isFinite(current)&&Number.isFinite(total)&&total>0){progress.max=total;progress.value=current}else progress.removeAttribute('value')};
+  async function runFolder(source){
+   if(controller)return;
+   const task=controller=new AbortController();cancel.disabled=false;busy(true);notify('Reading local folder metadata...');
+   try{
+    const {buildBrowserPack}=await import('./browser-pack.mjs');task.signal.throwIfAborted();
+    const pack=validatePack(await buildBrowserPack(source,{signal:task.signal,onProgress:notify}));
+    task.signal.throwIfAborted();cancel.hidden=true;await cacheAndLaunch(pack,status)
+   }catch(e){status.textContent=task.signal.aborted||e?.name==='AbortError'?'Folder import cancelled. No pack was saved.':(e?.message||String(e));busy(false);folder.value=''}
+   finally{controller=null}
+  }
+  cancel.onclick=()=>{if(controller){controller.abort();status.textContent='Cancelling local extraction...';cancel.disabled=true}};
+  choose.onclick=()=>{
+   cancel.disabled=false;
+   if(typeof window.showDirectoryPicker!=='function'){folder.click();return}
+   // Invoke the permission chooser during the user gesture, before any async extraction.
+   window.showDirectoryPicker({id:'hud-studio-tf2',mode:'read'}).then(root=>runFolder(root)).catch(e=>{
+    status.textContent=e?.name==='AbortError'?'Folder selection cancelled.':'Folder access was blocked. Try the standard folder picker below.';
+    fallback.hidden=false
+   })
+  };
+  folder.onchange=()=>{if(folder.files.length){cancel.disabled=false;runFolder(folder.files)}};
+  panel.append(choose,fallback,folder,cancel,progress,status,node('p','Local files stay on this device. HUD Studio reads only stock game archives and related resources; nothing is uploaded. Steam and TF2 are not modified. The browser saves the private pack locally when storage is available.'));
+  panel.append(node('h2','Already have an asset pack?'),select,input);
+  const optional=node('details');optional.append(node('summary','Optional offline generator / help'),node('p','Prefer to build the pack outside your browser, or is folder access blocked? Use the optional Windows generator instead.'),getPack,node('p','Extract the ZIP, install Node.js 22+ if needed, and double-click Generate-Pack.cmd. Import the .hudpack file shown when it finishes.'),link('Install Node.js','https://nodejs.org/en/download/'),node('p','Already have a compatible portable HUD-Studio.html? The older converter still works.'),link('Download portable-HTML converter','./make-local-pack.mjs','make-local-pack.mjs'),node('p','Read the full setup instructions for platform requirements and troubleshooting. Only import packs you created or trust.'),link('Setup instructions and limitations','./README.md'));
   optional.append(node('p','The hosted editor does not package or launch the live showcase map or startup configuration. HUD export still uses game-native resources, which require retail testing. Keep your local pack private.'));
   panel.append(optional);loading.append(panel);
   input.onchange=async()=>{
-   const f=input.files[0];if(!f)return;select.disabled=input.disabled=true;status.textContent='Reading local asset pack:';
+   const f=input.files[0];if(!f||controller)return;for(const c of setupControls)c.disabled=true;status.textContent='Reading local asset pack...';
    try{
     if(f.size>50*1024*1024)throw Error('Local pack exceeds 50 MB.');
     const data=new Uint8Array(await f.arrayBuffer());
@@ -65,9 +99,8 @@
     const reader=stream.getReader(),decoder=new TextDecoder();let total=0,text='';
     for(;;){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>LIMIT){await reader.cancel();throw Error('Decoded asset pack exceeds 96 MB.')}text+=decoder.decode(part.value,{stream:true})}
     text+=decoder.decode();const pack=validatePack(JSON.parse(text));
-    let saved=true;try{await cache('readwrite',s=>s.put(pack,KEY))}catch{saved=false}
-    launch(pack,saved?'Opening locally cached asset pack:':'Opening pack for this session; browser storage is unavailable.');
-   }catch(e){status.textContent=e.message||String(e);select.disabled=input.disabled=false;input.value=''}
+    await cacheAndLaunch(pack,status);
+   }catch(e){status.textContent=e.message||String(e);for(const c of setupControls)c.disabled=false;input.value=''}
   };
  }
  function errorScreen(e){
