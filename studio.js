@@ -419,7 +419,7 @@ const uiColors=['#52a4ff','#1e2834','#edf0f3'];
 const newButton=(i=2,x=-54,y=394)=>({icon:'',display:'text',iconSize:16,iconColor:'#ffffff',iconAlpha:100,label:['PRACTICE','MUTE PLAYERS','RELOAD HUD','RESTART SOUND'][i]||'NEW BUTTON',action:i,cmd:'',x,y,w:108,h:24,bg:i===0?uiColors[0]:uiColors[1],fg:i===0?'#0a0e14':uiColors[2],hover:i===1?'#953531':'#4e79a6',over:'#ffffff',alpha:100,border:'#93a9bf',edge:0,edgeAlpha:100,textAlpha:100,font:'HudFont_body',show:true});
 const validHudName=name=>typeof name==='string'&&name.length>=1&&name.length<=64&&/^[A-Za-z0-9_][A-Za-z0-9_ -]*$/.test(name)&&name===name.trim()&&!/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name);
 const initialHudName=()=>{const name=globalThis.__studioAssetPack?.profileLabel;if(globalThis.__studioAssetPack?.profileKey?.startsWith('custom_')&&typeof name==='string'){const safe=name.replace(/\.vpk$/i,'').replace(/[^A-Za-z0-9_ -]/g,'-').trim().slice(0,64).trim();if(validHudName(safe))return safe}return 'MyCustomHud'};
-const blank=()=>({hudName:initialHudName(),quickReticle:quickReticleDefaults(),visualUploads:{},visualSounds:{},stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:globalThis.__studioAssetPack?[]:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
+const blank=()=>({hudName:initialHudName(),quickReticle:quickReticleDefaults(),visualUploads:{},visualSounds:{},animatedTextures:{},menuAnimation:'',stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:globalThis.__studioAssetPack?[]:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
 let db,S=blank(),image=null,generatedNamespaceCache=null;
 function generatedNamespace(){
  if(generatedNamespaceCache)return generatedNamespaceCache;
@@ -472,11 +472,12 @@ function buttonRes(b,i){
  return containerRes(id,inside,{xpos:'c'+(b.x>=0?'+':'')+b.x,ypos:b.y,wide:w,tall:h,zpos:15060+i*2,mouseinputenabled:1})
 }
 function compileMenu(){
- if(globalThis.__studioAssetPack&&!menuTexture()&&!hasGraphics('Pause')&&!(S.showPlayers&&isStock()&&S.slots.some(Boolean))&&!S.buttons.some(b=>b.show))return file(MAIN);
+ if(globalThis.__studioAssetPack&&!menuTexture()&&!S.menuAnimation&&!hasGraphics('Pause')&&!(S.showPlayers&&isStock()&&S.slots.some(Boolean))&&!S.buttons.some(b=>b.show))return file(MAIN);
  let s=globalThis.__studioAssetPack?file(MAIN):stripOldChrome(file(MAIN)),root=parseKv(s).entries.find(e=>e.type==='block');
  if(!root)throw Error('Missing main menu root');
  let extra='';
- if(menuTexture()){
+ if(S.menuAnimation)extra+=block(generatedPanel('StudioAnimatedBackdrop'),{ControlName:'ScalableImagePanel',fieldName:generatedPanel('StudioAnimatedBackdrop'),xpos:0,ypos:0,wide:'f0',tall:480,zpos:-192,visible:1,enabled:1,scaleImage:1,mouseinputenabled:0,keyboardinputenabled:0,image:S.menuAnimation});
+ if(menuTexture()){ 
   extra+=block(generatedPanel('StudioBackdrop'),{ControlName:'ImagePanel',fieldName:generatedPanel('StudioBackdrop'),xpos:0,ypos:0,wide:'f0',tall:480,zpos:-190,visible:1,enabled:1,scaleImage:1,mouseinputenabled:0,image:generatedMaterial('studio_background')});
  }
  if(S.showPlayers&&isStock()){
@@ -511,7 +512,7 @@ function validate(p,localDraft=false){
   if(!Object.hasOwn(db.files,f)||typeof t!=='string'||!t.trim())throw Error('Unsupported resource file.');
   if(f.endsWith('.res')&&!db.bad.includes(f))parseKv(t);
  }
- checkVisualUploads(p);checkVisualSounds(p)
+ checkVisualUploads(p);checkVisualSounds(p);checkAnimatedTextures(p)
 }
 const sizes=['1920x1080','2560x1440','3840x2160','1600x900','1280x720','1024x576','1920x1200','1280x1024','1024x768','2560x1080','3440x1440'];
 function fitted(ctx,img,w,h,p){
@@ -590,7 +591,7 @@ function compile(){
   files['materials/vgui/'+generatedMaterial('studio_background')+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "vgui/'+generatedMaterial('studio_background')+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
   files['materials/vgui/'+generatedMaterial('studio_background')+'.vtf']=texture();
  }
- exportVisualUploads(files);exportVisualSounds(files);
+ exportVisualUploads(files);exportVisualSounds(files);exportAnimatedTextures(files);
  // Preserve raw imported includes and original conditional source when untouched.
  for(const [f,source] of Object.entries(db.customOriginalResources||{}))if(files[f]===db.files[f]&&!Object.hasOwn(S.files,f))files[f]=source;
  const infoText=files['info.vdf'] instanceof Uint8Array?new TextDecoder().decode(files['info.vdf']):files['info.vdf'];
@@ -637,7 +638,7 @@ function select(items,value,fn){
 }
 function noticeStudio(text,fail=false){$('msg').textContent=text;$('msg').style.color=fail?'#ffa18d':''}
 function warn(e){noticeStudio(e.message||str(e),true)}
-function snapshot(){return {...S,quickReticle:{...S.quickReticle},visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
+function snapshot(){return {...S,quickReticle:{...S.quickReticle},visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},animatedTextures:{...S.animatedTextures},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
 function remember(before){historyBack.push(before);if(historyBack.length>50)historyBack.shift();future.length=0;dirty=true}
 function change(fn,note='Design changed'){
  const before=snapshot();try{fn();remember(before);noticeStudio(note);render()}catch(e){S=before;render();warn(e)}
@@ -690,7 +691,7 @@ const menu=[
 const list=()=>stockPages[tab]||(tab==='Menu & pause'?menu:game);
 // Older designs may intentionally omit stock blocks using the source editor.
 const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg','speedometer'].includes(l[3])),...menu.slice(0,9)];
-function layerBlock(l){return /^mode(?:Root|Frame|Native|Runtime)$/.test(l[3])?contextModeNode(l):/^round/.test(l[3])?contextRoundNode(l):/^special/.test(l[3])?contextSpecialNode(l):l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
+function layerBlock(l){const imported=importedNativeBackground(l);if(imported)return imported.node;return /^mode(?:Root|Frame|Native|Runtime)$/.test(l[3])?contextModeNode(l):/^round/.test(l[3])?contextRoundNode(l):/^special/.test(l[3])?contextSpecialNode(l):l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
 function hasControl(l){return !!layerBlock(l)}
 function info(l){const b=layerBlock(l);if(!b)throw Error('Missing '+l[2]);return b}
 function num(v,total,size=0){
@@ -717,7 +718,7 @@ function controlParent(l){
  if(l[3]==='flag')return gameLayoutRect(findBlock(tree(LAY),'HudObjectiveStatus'));
  return [0,0,W,H]
 }
-function pos(l){if(l[3]==='speedometer')return nativeSpeedometerPos(l);if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuRect(l,scene);if(contextLayerInPage(l))return contextPagePos(l);if(l[1]===score)return l[3]==='stat'?statRect(l[2]):scoreRect(info(l));if(dashboardLayer(l))return characterNavRect(l);if(l[1]===LAY&&game.includes(l))return gameLayoutRect(info(l));return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
+function pos(l){const imported=importedNativeBackground(l);if(imported)return gameResourceRect(imported.file,imported.node,controlParent(l));if(l[3]==='speedometer')return nativeSpeedometerPos(l);if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuRect(l,scene);if(contextLayerInPage(l))return contextPagePos(l);if(l[1]===score)return l[3]==='stat'?statRect(l[2]):scoreRect(info(l));if(dashboardLayer(l))return characterNavRect(l);if(l[1]===LAY&&game.includes(l))return gameLayoutRect(info(l));return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
 function anchor(v,total,size,raw){const n=Math.round(v);return raw.startsWith('r')?'r'+Math.round(total-v):raw.startsWith('c')?'c'+Math.round(v-total/2):str(n)}
 function css(v,fallback='#e8dfca'){
  const root=tree(SCHEME),colors=findBlock(root,'Colors'),settings=findBlock(root,'BaseSettings');
@@ -1130,18 +1131,18 @@ function nativeMenuImportedLayout(f){
  if(old?.src===src&&old.w===W&&old.h===H)return old;
  const wrapper=childBlocks(src)[0],frame=wrapper&&childBlocks(wrapper).find(b=>b.name.toLowerCase()===(f===DASH?'mmdashboard':'mainmenuoverride'));
  const viewport=frame&&nativeMenuValue(frame,'wide')!==''?nativeMenuLocalRect(frame):[0,0,W,H];
- const rects=new Map(),parents=new Map(),rootChildren=childBlocks(wrapper);
- function layout(siblings,parent){
+ const rects=new Map(),parents=new Map(),owners=new Map(),siblingsOf=new Map(),rootChildren=childBlocks(wrapper);
+ function layout(siblings,parent,owner=null){
   const local=new Map();
   for(const b of siblings){
-   const rec=b===frame?viewport:nativeMenuPinnedRect(b,parent,siblings,local);rects.set(b,rec);parents.set(b,parent);
-   layout(childBlocks(b),rec)
+   const rec=b===frame?viewport:nativeMenuPinnedRect(b,parent,siblings,local);rects.set(b,rec);parents.set(b,parent);owners.set(b,owner);siblingsOf.set(b,siblings);
+   layout(childBlocks(b),rec,b)
   }
  }
  layout(rootChildren,viewport);
- const result={f,src,w:W,h:H,wrapper,frame,viewport,rects,parents};nativeMenuLayouts.set(f,result);return result
+ const result={f,src,w:W,h:H,wrapper,frame,viewport,rects,parents,owners,siblingsOf};nativeMenuLayouts.set(f,result);return result
 }
-function nativeMenuPinnedLayer(l){return nativeMenuImported()&&l&&hasControl(l)&&nativeMenuValue(info(l),'pin_to_sibling')!==''}
+function nativeMenuPinnedLayer(l){return !!globalThis.__studioAssetPack&&l&&hasControl(l)&&nativeMenuValue(info(l),'pin_to_sibling')!==''}
 
 function extraNativeMenuRows(){
  const main=[['TF2 logo','TFLogoImage','nativeImage'],['Character illustration','TFCharacterImage','nativeCharacter'],['Footer background','BackgroundFooter','nativeImage'],['Footer divider','FooterLine','nativeImage'],['Friends panel','FriendsContainer','nativeFriends'],['Rank panel','RankPanel','nativeRank'],['Rank type','CycleRankTypeButton','top'],['Notifications','Notifications_ShowButtonPanel','nativeConditional'],['Notification panel','Notifications_Panel','nativeConditional'],['Quest log','QuestLogButton','nativeConditional'],['Watch streams','WatchStreamButton','nativeConditional'],['Advanced settings','TF2SettingsButton','top'],['Help and forums','NewUserForumsButton','top'],['Achievements','AchievementsButton','top'],['Commentary','CommentaryButton','top'],['Coach players','CoachPlayersButton','top'],['Workshop','WorkshopButton','top'],['Replays','ReplayButton','top'],['Report a bug','ReportBugButton','top'],['Report player','ReportPlayerButton','nativeGameButton'],['Call vote','CallVoteButton','nativeGameButton'],['Mute players','MutePlayersButton','nativeGameButton'],['Request coach','RequestCoachButton','nativeGameButton']];
@@ -1182,7 +1183,7 @@ function nativeMenuHere(l,page=scene){
 }
 const nativeMenuShared=l=>nativeMenuHere(l,'Menu')&&nativeMenuHere(l,'Pause');
 const nativeMenuDashAutoMove=l=>l?.[1]===DASH&&['FindAGameButton','ResumeButton'].includes(l[2]);
-const nativeMenuRuntimeMove=l=>nativeMenuDashAutoMove(l)||nativeMenuPinnedLayer(l);
+const nativeMenuRuntimeMove=l=>nativeMenuMoveAxes(l).length===0;
 const nativeMenuRuntimeVisibility=l=>l?.[1]===DASH&&['QuitButton','ResumeButton','DisconnectButton'].includes(l[2]);
 function nativeMenuNum(raw,total,size=0,other=0){
  const s=String(raw||'0').trim(),m=s.match(/^(cs|rs|c|r|f|p|o)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))?((?:[+-](?:\d+(?:\.\d*)?|\.\d+))*)$/i);
@@ -1199,23 +1200,129 @@ function nativeMenuLocalRect(b,parent=[0,0,W,H]){
  if(a.startsWith('o'))w=nativeMenuNum(a,pw,0,h);if(d.startsWith('o'))h=nativeMenuNum(d,ph,0,w);
  return [x+nativeMenuNum(nativeMenuValue(b,'xpos'),pw,w),y+nativeMenuNum(nativeMenuValue(b,'ypos'),ph,h),w,h]
 }
-function nativeMenuParent(l){
- if(nativeMenuImported()){const layout=nativeMenuImportedLayout(l[1]);return layout.parents.get(info(l))||layout.viewport}
- const root=findBlock(tree(l[1]),l[1]===DASH?'MMDashboard':'MainMenuOverride'),path=nativeMenuPath(l).slice(0,-1);
- let rect=root?nativeMenuLocalRect(root):[0,0,W,H];
- for(const p of path)if(p!==root&&val(p,'wide')!=='')rect=nativeMenuLocalRect(p,rect);
- return rect
+const nativeMenuActiveCondition=b=>!b?.condition||/^\[\$(?:WIN32|WINDOWS)\]$/i.test(b.condition)||/^\[!\$(?:POSIX|LINUX|OSX|X360|PS3)\]$/i.test(b.condition);
+function nativeMenuPinTarget(layout,b){
+ const target=nativeMenuValue(b,'pin_to_sibling');if(!target)return null;
+ const matches=(layout.siblingsOf.get(b)||[]).filter(c=>c!==b&&nativeMenuActiveCondition(c)&&(c.name.toLowerCase()===target.toLowerCase()||nativeMenuValue(c,'fieldName').toLowerCase()===target.toLowerCase()));
+ return matches.length===1?matches[0]:null
+}
+function nativeMenuValidPin(layout,b){
+ if(!nativeMenuValue(b,'pin_to_sibling'))return true;
+ const seen=new Set([b]);let p=b;
+ while(nativeMenuValue(p,'pin_to_sibling')){
+  p=nativeMenuPinTarget(layout,p);if(!p||seen.has(p))return false;seen.add(p)
+ }
+ return true
+}
+function nativeMenuRuntimeRect(layout,b,page=scene,memo=new Map(),seen=new Set()){
+ if(!b)return layout.viewport;
+ if(memo.has(b))return memo.get(b);
+ const base=layout.rects.get(b)||nativeMenuLocalRect(b,layout.parents.get(b)||layout.viewport),r=[...base];
+ if(seen.has(b))return r;
+ const next=new Set(seen);next.add(b);
+ const owner=layout.owners.get(b);
+ if(owner){
+  const parent=nativeMenuRuntimeRect(layout,owner,page,memo,next),start=layout.rects.get(owner);
+  if(start){r[0]+=parent[0]-start[0];r[1]+=parent[1]-start[1]}
+ }
+ const pin=nativeMenuPinTarget(layout,b);
+ if(pin&&nativeMenuValidPin(layout,b)){
+  const s=nativeMenuRuntimeRect(layout,pin,page,memo,next),sp=nativeMenuPinCorner(nativeMenuValue(b,'pin_to_sibling_corner'),s[2],s[3]),own=nativeMenuPinCorner(nativeMenuValue(b,'pin_corner_to_sibling'),r[2],r[3]);
+  const offset=k=>/^[+-]?\d+(?:\.\d+)?$/.test(nativeMenuValue(b,k))?+nativeMenuValue(b,k):0;
+  r[0]=s[0]+sp[0]-own[0]-offset('xpos');r[1]=s[1]+sp[1]-own[1]-offset('ypos')
+ }
+ if(layout.f===DASH&&['FindAGameButton','ResumeButton'].includes(b.name)){
+  // The SDK updates only X. Y remains the source position, including inherited parent delta.
+  const right=findBlock(layout.src,page==='Pause'?'DisconnectButton':'QuitButton'),play=findBlock(layout.src,'FindAGameButton');
+  if(right){const a=nativeMenuRuntimeRect(layout,right,page,memo,next);r[0]=b.name==='FindAGameButton'?a[0]-r[2]-1:a[0]-(play?layout.rects.get(play)?.[2]||0:0)-r[2]-2}
+ }
+ memo.set(b,r);return r
+}
+function nativeMenuParent(l,page=scene){
+ const layout=nativeMenuImportedLayout(l[1]),b=info(l),owner=layout.owners.get(b);
+ return owner?nativeMenuRuntimeRect(layout,owner,page):layout.viewport
 }
 function nativeMenuRect(l,page=scene){
- const rect=nativeMenuImported()?[...(nativeMenuImportedLayout(l[1]).rects.get(info(l))||nativeMenuLocalRect(info(l),nativeMenuParent(l)))]:nativeMenuLocalRect(info(l),nativeMenuParent(l));
- if(nativeMenuDashAutoMove(l)){
-  // CTFMatchmakingDashboard::UpdateDisconnectAndResume: move Play/Resume relative to the active rightmost button.
-  const rightId=page==='Pause'?'DisconnectButton':'QuitButton',right=findBlock(tree(DASH),rightId),host=nativeMenuParent(l);if(!right)return rect;
-  const x=nativeMenuLocalRect(right,host)[0],play=findBlock(tree(DASH),'FindAGameButton'),playRect=nativeMenuLocalRect(play,host);
-  if(l[2]==='FindAGameButton'){rect[0]=x-rect[2]-1;rect[1]=host[1]}
-  else rect[0]=x-playRect[2]-rect[2]-2
+ const layout=nativeMenuImportedLayout(l[1]);return [...nativeMenuRuntimeRect(layout,info(l),page)]
+}
+// Canvas movement edits the effective native source pair only, preserving all other
+// condition variants, existing #base resources, native commands and shared Menu/Pause identity.
+const nativeMenuLiteral=/^[+-]?\d+(?:\.\d+)?$/;
+const nativeMenuAnchorPattern=/^(cs|rs|c|r|f|p|o)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))?((?:[+-](?:\d+(?:\.\d*)?|\.\d+))*)$/i;
+function nativeMenuSourcePair(b,k){
+ return b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&(!e.condition||/^\[\$(?:WIN32|WINDOWS)\]$/i.test(e.condition)||/^\[!\$(?:POSIX|LINUX|OSX|X360|PS3)\]$/i.test(e.condition))).at(-1)
+}
+function nativeMenuPositionValue(raw,delta,pinned=false){
+ delta=Math.round(delta);if(!delta)return String(raw);
+ if(pinned){if(!nativeMenuLiteral.test(raw))throw Error('This sibling pin uses a nonliteral offset. Edit its native resource directly.');return String(Math.round((+raw-delta)*10000)/10000)}
+ const m=String(raw).trim().match(nativeMenuAnchorPattern);if(!m||m[0]==='')throw Error('Unsupported native position anchor.');
+ const prefix=m[1]||'',value=Number(m[2]||0),suffix=(m[3].match(/[+-](?:\d+(?:\.\d*)?|\.\d+)/g)||[]).reduce((a,b)=>a+Number(b),0);
+ const fmt=n=>String(Math.round(n*10000)/10000),signed=n=>n?(n>0?'+':'')+fmt(n):'';
+ if(!prefix)return fmt(value+suffix+delta);
+ if(['c','r','f'].includes(prefix.toLowerCase())&&!m[3])return prefix+fmt(value+(prefix.toLowerCase()==='c'?delta:-delta));
+ return prefix+(m[2]||'0')+signed(suffix+delta)
+}
+function nativeMenuMoveAxes(l){
+ if(!l||![MAIN,DASH].includes(l[1])||!hasControl(l))return [];
+ const b=info(l),layout=nativeMenuImportedLayout(l[1]);
+ if(!layout.rects.has(b)||b===layout.frame||!nativeMenuActiveCondition(b)||!nativeMenuValidPin(layout,b))return [];
+ const corners=['pin_corner_to_sibling','pin_to_sibling_corner'].map(k=>nativeMenuValue(b,k));
+ if(nativeMenuValue(b,'pin_to_sibling')&&corners.some(v=>v!==''&&!/^[0-7]$/.test(v)&&!nativePinNames.includes(v.toUpperCase())))return [];
+ // Runtime positioning applies only to actual dashboard Play/Resume X, not all controls.
+ const pinned=!!nativeMenuValue(b,'pin_to_sibling');
+ return ['xpos','ypos'].filter(k=>{
+  if(k==='xpos'&&nativeMenuDashAutoMove(l))return false;
+  const e=nativeMenuSourcePair(b,k);if(!e)return false;
+  return pinned?nativeMenuLiteral.test(e.value):!!e.value&&nativeMenuAnchorPattern.test(e.value)
+ })
+}
+function nativeMenuMoveHint(l){
+ const axes=nativeMenuMoveAxes(l);
+ if(nativeMenuDashAutoMove(l))return 'TF2 positions this button horizontally next to Quit/Disconnect. Drag vertically or move that neighboring button to change the horizontal layout.';
+ if(nativeMenuPinnedLayer(l))return axes.length?'This button keeps its native sibling pin. Dragging edits the signed offsets; moving its anchor also moves dependent controls.':'The native sibling pin is unresolved or uses unsupported nonnumeric offsets. Edit the native resource directly.';
+ if(!axes.length)return 'This panel has no independently editable native position here.';
+ return ''
+}
+function nativeMenuPatchFields(l,values){
+ const b=info(l),ops=[];let s=file(l[1]);
+ for(const [k,v] of Object.entries(values)){
+  const e=nativeMenuSourcePair(b,k);if(!e||String(v)===e.value)continue;
+  if(!/^[a-z0-9+.-]+$/i.test(String(v))||!Number.isInteger(e.start)||!Number.isInteger(e.end))throw Error('Invalid source position value.');
+  ops.push([e.start,e.end,'"'+String(v)+'"'])
  }
- return rect
+ if(!ops.length)return false;
+ for(const [a,z,v] of ops.sort((a,b)=>b[0]-a[0]))s=s.slice(0,a)+v+s.slice(z);
+ parseKv(s);S.files[l[1]]=s;return true
+}
+function nativeMenuMoveLayer(l,dx,dy){
+ const axes=nativeMenuMoveAxes(l),b=info(l),pinned=!!nativeMenuValue(b,'pin_to_sibling'),values={};
+ for(const [k,d] of [['xpos',dx],['ypos',dy]])if(axes.includes(k)&&Number.isFinite(d)&&Math.abs(d)>0)values[k]=nativeMenuPositionValue(nativeMenuSourcePair(b,k).value,d,pinned);
+ return nativeMenuPatchFields(l,values)
+}
+function nativeMenuMoveOwner(l,page=scene){
+ if(!l||!hasControl(l))return null;
+ const layout=nativeMenuImportedLayout(l[1]),seen=new Set(),rowFor=b=>b&&menu.find(v=>v!==l&&v[1]===l[1]&&hasControl(v)&&info(v)===b);
+ let b=info(l);
+ while(b&&!seen.has(b)){
+  seen.add(b);const pin=nativeMenuPinTarget(layout,b),parent=layout.owners.get(b),target=pin&&nativeMenuValidPin(layout,b)?pin:parent;
+  const r=rowFor(target);if(r)return r;b=target
+ }
+ return null
+}
+function nativeMenuResizeLayer(l,x,y,w,h,horizontal,vertical,page=scene){
+ const b=info(l),axes=nativeMenuMoveAxes(l),old=nativeMenuRect(l,page),parent=nativeMenuParent(l,page),pinned=!!nativeMenuValue(b,'pin_to_sibling'),values={};
+ if(!axes.length)return false;
+ const dw=horizontal&&nativeMenuSourcePair(b,'wide'),dh=vertical&&nativeMenuSourcePair(b,'tall');
+ const nw=dw?Math.max(1,Math.round(w)):old[2],nh=dh?Math.max(1,Math.round(h)):old[3];
+ if(dw){const raw=dw.value,base=nativeMenuNum(raw,parent[2],0,nh);values.wide=nativeMenuPositionValue(raw,nw-base)}
+ if(dh){const raw=dh.value,base=nativeMenuNum(raw,parent[3],0,nw);values.tall=nativeMenuPositionValue(raw,nh-base)}
+ const pinOld=pinned?nativeMenuPinCorner(nativeMenuValue(b,'pin_corner_to_sibling'),old[2],old[3]):null,pinNew=pinned?nativeMenuPinCorner(nativeMenuValue(b,'pin_corner_to_sibling'),nw,nh):null;
+ for(const [axis,k,goal,size,other] of [[0,'xpos',dw?x:old[0],nw,nh],[1,'ypos',dh?y:old[1],nh,nw]]){
+  if(!axes.includes(k))continue;
+  const raw=nativeMenuSourcePair(b,k).value,current=pinned?old[axis]+pinOld[axis]-pinNew[axis]:parent[axis]+nativeMenuNum(raw,parent[axis+2],size,other);
+  values[k]=nativeMenuPositionValue(raw,goal-current,pinned)
+ }
+ return nativeMenuPatchFields(l,values)
 }
 function drawNativeMenuBackdrop(){
  if(nativeMenuImported()&&(!Array.isArray(db.customResources)||db.customResources.includes(MAIN))){
@@ -1301,11 +1408,11 @@ function drawNativeImportedNode(b,layout,rect,rowMap,background=false){
   if(ctrl.includes('label')&&label)hudLabel(b,stockText(label,''),rect)
  }
  // Children use the actual pinned/local layout; if an engine-repositioned parent is translated, inherit its delta.
- const original=layout.rects.get(b)||rect,dx=rect[0]-original[0],dy=rect[1]-original[1];
+ const original=nativeMenuRuntimeRect(layout,b),dx=rect[0]-original[0],dy=rect[1]-original[1];
  for(const c of childBlocks(b).sort((a,b)=>px(nativeMenuValue(a,'zpos'))-px(nativeMenuValue(b,'zpos')))){
   if(!nativeMenuImportedControl(c))continue;
-  const r=layout.rects.get(c);if(!r)continue;
-  const row=rowMap.get(c),cr=row&&nativeMenuDashAutoMove(row.l)?nativeMenuRect(row.l):[r[0]+dx,r[1]+dy,r[2],r[3]];
+  const r=nativeMenuRuntimeRect(layout,c);if(!r)continue;
+  const cr=[r[0]+dx,r[1]+dy,r[2],r[3]];
   if(ctrl.includes('button')&&c.name==='SubImage'&&nativeMenuImportedVisible(c,f)&&nativeMenuImportedRectVisible(cr)){
    paintNativeControlImage(c,cr,css(nativeMenuValue(b,'image_drawcolor'),null));
   }else drawNativeImportedNode(c,layout,cr,rowMap,background)
@@ -1319,7 +1426,7 @@ function drawImportedNativeMenu(cleanView){
   const children=childBlocks(layout.wrapper).sort((a,b)=>px(nativeMenuValue(a,'zpos'))-px(nativeMenuValue(b,'zpos')));
   for(const b of children){
    if(b===layout.frame||b.name==='Background')continue;
-   const row=rowMap.get(b),rect=row?nativeMenuRect(row.l):layout.rects.get(b);drawNativeImportedNode(b,layout,rect,rowMap)
+   const row=rowMap.get(b),rect=row?nativeMenuRect(row.l):nativeMenuRuntimeRect(layout,b);drawNativeImportedNode(b,layout,rect,rowMap)
   }
   if(cleanView)continue;
   // Selection follows the same actual geometry, separately from painting: no hidden samples are forced on.
@@ -1369,6 +1476,69 @@ function drawNativeMenu(cleanView){
   }
   if(!cleanView&&rect[2]>0&&rect[3]>0)hit('Menu & pause',i,...rect,active)
  }
+}
+
+// An installed HUD can deliberately park the stock image off-screen and supply its own fill panel.
+// Only map verified budhud native controls; unknown HUDs retain the stock material workflow.
+function importedNativeBackground(l){
+ if(!db?.customResources?.length||!l)return null;
+ const id={healthBg:'bh_HealthBG',ammoBg:'bh_AmmoBG'}[l[3]];if(!id||!db.files[l[1]])return null;
+ const node=findBlock(tree(l[1]),id),base=findBlock(parseKv(db.files[l[1]]),id);if(!node||!base)return null;
+ if(!/^(?:label|cexlabel|panel|editablepanel)$/i.test(val(node,'ControlName'))||val(node,'labelText')||!val(node,'bgcolor_override')||!pcs(base,'alpha').length||!pcs(base,'visible').length)return null;
+ return {file:l[1],id,node,base,stock:findBlock(tree(l[1]),l[2]),keys:['xpos','ypos','wide','tall','zpos','alpha','bgcolor_override','paintbackgroundtype','paintbackground','pin_to_sibling','pin_corner_to_sibling','pin_to_sibling_corner'].filter(k=>pcs(node,k).length)}
+}
+function nativeBackgroundAnimationFiles(){
+ const manifest=Object.hasOwn(db.files,quickManifest)?file(quickManifest):db.fixed?.[quickManifest]?new TextDecoder().decode(bytes(db.fixed[quickManifest])):'';
+ return [...new Set([...quickAnimationMask(manifest).matchAll(/"file"\s+"([^"\r\n]+)"/gi)].map(m=>m[1].replaceAll('\\','/').toLowerCase()))].filter(f=>Object.hasOwn(db.files,f)&&f.endsWith('.txt'))
+}
+function nativeBackgroundAlphaRows(src,target){
+ const escaped=target.replace(/[.*+?^\$\{\}()|[\]\\]/g,'\\$&');
+ const re=new RegExp('(^|\\n)([ \\t]*Animate[ \\t]+(?:"'+escaped+'"|'+escaped+')[ \\t]+(?:"alpha"|alpha)[ \\t]+)("?)(\\d{1,3})\\3(?=[ \\t])','gi'),out=[];
+ for(const m of quickAnimationMask(src).matchAll(re)){
+  const start=m.index+m[1].length+m[2].length+m[3].length,value=Number(m[4]);if(value<0||value>255)continue;
+  out.push({start,end:start+m[4].length,value})
+ }
+ return out
+}
+function nativeBackgroundAlphaOwners(id){
+ return nativeBackgroundAnimationFiles().map(f=>({f,rows:nativeBackgroundAlphaRows(file(f),id)})).filter(x=>x.rows.length)
+}
+function importedBackgroundVisible(l){
+ const t=importedNativeBackground(l);if(!t)return false;
+ return visibleControl(t.node)&&Number(val(t.node,'alpha','255'))>0
+}
+function writeNativeBackgroundAlphas(f,rows,values){
+ let src=file(f);for(let i=rows.length-1;i>=0;i--)src=src.slice(0,rows[i].start)+String(values[i])+src.slice(rows[i].end);
+ if(src===db.files[f])delete S.files[f];else if(src!==file(f))S.files[f]=src
+}
+function setImportedBackgroundVisible(l,on){
+ const t=importedNativeBackground(l);if(!t)throw Error('Missing installed background panel.');
+ const alpha=on?255:0;
+ // The same exact target alpha can be reset by native low/buff/normal animation events.
+ const owners=nativeBackgroundAlphaOwners(t.id);
+ patch(t.file,t.node,{visible:1,alpha});
+ for(const {f,rows} of owners)writeNativeBackgroundAlphas(f,rows,rows.map(()=>alpha));
+ if(file(t.file)===db.files[t.file])delete S.files[t.file];
+}
+function restoreImportedBackground(l){
+ const t=importedNativeBackground(l);if(!t)return;
+ const owners=nativeBackgroundAlphaOwners(t.id),plans=owners.map(({f,rows})=>{
+  const base=nativeBackgroundAlphaRows(db.files[f]||'',t.id);
+  if(base.length!==rows.length)throw Error('Animation source changed structurally. Undo or restore the original animation resource instead.');
+  return {f,rows,values:base.map(r=>r.value)}
+ });
+ patch(t.file,t.node,{visible:val(t.base,'visible','1'),alpha:val(t.base,'alpha','0')});
+ if(file(t.file)===db.files[t.file])delete S.files[t.file];
+ for(const p of plans)writeNativeBackgroundAlphas(p.f,p.rows,p.values)
+}
+function inspectImportedBackground(l){
+ const t=importedNativeBackground(l);if(!t)return false;
+ const visible=importedBackgroundVisible(l),owners=nativeBackgroundAlphaOwners(t.id);
+ right.append(hint('This installed HUD uses '+t.id+' instead of the off-screen stock image. Its fill, alpha and geometry are native.'),field('Background visibility',select([['1','Visible'],['0','Transparent / hidden']],visible?'1':'0',v=>change(()=>setImportedBackgroundVisible(l,v==='1')))),btn(visible?'Remove background':'Show imported background',()=>change(()=>setImportedBackgroundVisible(l,!visible)),'wide'),props(t.file,t.node,t.keys.filter(k=>!/^(?:xpos|ypos|wide|tall|zpos)/i.test(k))),btn('Restore imported visibility defaults',()=>change(()=>restoreImportedBackground(l)),'wide'));
+ if(owners.length)right.append(hint('Visibility also updates '+owners.reduce((n,x)=>n+x.rows.length,0)+' existing native Alpha directives in '+owners.map(x=>x.f).join(', ')+'. Other animation properties and timing stay untouched.'));
+ const fill=css(val(t.node,'bgcolor_override'),'rgba(0,0,0,0)'),alpha=Number(fill.match(/,\s*([0-9.]+)\)$/)?.[1]??0);
+ if(!alpha)right.append(hint('Its current fill color is fully transparent or unresolved. Choose an opaque native background color too.'));
+ return true
 }
 
 const kothFile=UI+'hudobjectivekothtimepanel.res',timeFile=UI+'hudobjectivetimepanel.res',flagFile=UI+'hudobjectiveflagpanel.res';
@@ -1454,7 +1624,7 @@ function gameResourceRect(f,b,parent){
  return path?r:nativeGameRect(b,parent)
 }
 function gameLayoutRect(b){const screen=[0,0,W,H];return importedGameplay()?nativeGamePinnedRect(b,screen,childBlocks(childBlocks(tree(LAY))[0])):localRect(b,screen)}
-const gameplayPinnedLayer=l=>l?.[3]==='speedometer'?hasControl(l)&&nativeSpeedometerFixed(l):l?.[1]===LAY&&game.includes(l)&&hasControl(l)&&!!val(info(l),'pin_to_sibling');
+const gameplayPinnedLayer=l=>importedNativeBackground(l)?!!val(importedNativeBackground(l).node,'pin_to_sibling'):l?.[3]==='speedometer'?hasControl(l)&&nativeSpeedometerFixed(l):l?.[1]===LAY&&game.includes(l)&&hasControl(l)&&!!val(info(l),'pin_to_sibling');
 function nativeGameInView(r){return r&&r[2]>0&&r[3]>0&&r[0]<W&&r[1]<H&&r[0]+r[2]>0&&r[1]+r[3]>0}
 function nativeGameAlpha(b){const n=Number(gameSourceValue(b,'alpha','255'));return Number.isFinite(n)?Math.max(0,Math.min(1,n/255)):1}
 function nativeGameDecorative(b){
@@ -1558,10 +1728,12 @@ function checkGameBackgrounds(p){
  }
 }
 function gameBackgroundVisible(l){
+ if(importedNativeBackground(l))return importedBackgroundVisible(l);
  if(!gameBackgroundLayer(l)||!hasControl(l))return false;
  const b=info(l);return visibleControl(b)&&gameBackgroundFields(l).some(k=>val(b,k)&&materialKey(val(b,k))!=='vgui/'+transparentBackground)
 }
 function setGameBackgroundVisible(l,visible){
+ if(importedNativeBackground(l))return setImportedBackgroundVisible(l,visible);
  if(!gameBackgroundLayer(l)||!hasControl(l))throw Error('Missing background control.');
  const b=info(l),keys=gameBackgroundFields(l),base=findBlock(parseKv(db.files[l[1]]),l[2]);
  const map={...S.gameBackgrounds},backup=map[l[2]],values={};
@@ -1583,6 +1755,7 @@ function setGameBackgroundVisible(l,visible){
  patch(l[1],b,values);S.gameBackgrounds=map;checkGameBackgrounds(S)
 }
 function inspectGameBackground(l){
+ if(inspectImportedBackground(l))return;
  const visible=gameBackgroundVisible(l);
  right.append(field('Background visibility',select([['1','Visible'],['0','Transparent / hidden']],visible?'1':'0',v=>change(()=>setGameBackgroundVisible(l,v==='1')))));
  right.append(btn(visible?'Remove background':'Restore background',()=>change(()=>setGameBackgroundVisible(l,!visible)),'wide'));
@@ -1593,7 +1766,7 @@ function inspectParentBackground(l){
  const kind={health:'healthBg',ammo:'ammoBg',class:'classBg'}[l[3]],child=game.find(v=>v[3]===kind);
  if(!child||!hasControl(child))return;
  const visible=gameBackgroundVisible(child);
- right.append(title('Background'),btn(visible?'Remove background':'Restore background',()=>change(()=>setGameBackgroundVisible(child,!visible)),'wide'),btn('Edit background layer',()=>chooseLayer(game.indexOf(child)),'wide'))
+ right.append(title('Background'),btn(visible?'Remove background':importedNativeBackground(child)?'Show imported background':'Restore background',()=>change(()=>setGameBackgroundVisible(child,!visible)),'wide'),btn('Edit background layer',()=>chooseLayer(game.indexOf(child)),'wide'))
 }
 
 
@@ -1791,8 +1964,9 @@ function drawGame(cleanView,options={}){
  const meterIndex=selectedMeterIndex(),selectedKind=isGame&&tab==='Gameplay'?game[meterIndex]?.[3]:'';
  const medigun=role===5&&selectedKind==='medic';
  const backdropHit=(id,b,parent)=>{
-  const i=game.findIndex(l=>l[2]===id);if(!b||i<0||cleanView||!isGame)return;
-  if(gameBackgroundVisible(game[i])||tab==='Gameplay'&&sel===i)hit('Gameplay',i,...gameResourceRect(game[i][1],b,parent),tab==='Gameplay'&&sel===i)
+  const i=game.findIndex(l=>l[2]===id);if(i<0||cleanView||!isGame)return;
+  const target=importedNativeBackground(game[i])?.node||b;if(!target)return;
+  const rect=gameResourceRect(game[i][1],target,parent);if(nativeGameInView(rect)&&(gameBackgroundVisible(game[i])||tab==='Gameplay'&&sel===i))hit('Gameplay',i,...rect,tab==='Gameplay'&&sel===i)
  };
  const label=(f,id,value,parent,runtime=false,forcedColor='')=>{
   const b=findBlock(tree(f),id);
@@ -2194,7 +2368,9 @@ function checkStockImages(p){
  }
  if(total>32000000)throw Error('Use smaller control icons (32 MB design limit).')
 }
+function stockNativeImageNode(l){return importedNativeBackground(l)?.stock||info(l)}
 function stockImage(key){
+ const animated=animatedTextureImage(key);if(animated)return animated;
  if(key?.startsWith('vgui/studio_controls/'))return decals.get(S.stockUploads?.[key.slice(5)]);
  if(key?.startsWith('vgui/studio_visual/'))return decals.get(S.visualUploads?.[key.slice(5)]);
  return art[key]
@@ -2217,15 +2393,16 @@ function inspectImages(l){
     const map={...S.stockSamples};if(choice)map[sampleKey]=choice;else delete map[sampleKey];S.stockSamples=map;
    }else{
     patch(l[1],info(l),{[k]:choice});
-    const map={...S.stockUploads};if(src)map[id]=src;else if(!nativeImageLayers().some(layer=>stockImageFields(layer).some(prop=>hasControl(layer)&&materialKey(val(info(layer),prop))==='vgui/'+id)))delete map[id];S.stockUploads=map;
+    const map={...S.stockUploads};if(src)map[id]=src;else if(!nativeImageLayers().some(layer=>stockImageFields(layer).some(prop=>hasControl(layer)&&materialKey(val(stockNativeImageNode(layer),prop))==='vgui/'+id)))delete map[id];S.stockUploads=map;
    }
-   checkStockImages(S)
+   checkStockImages(S);checkAnimatedTextures(S)
   });
   const valNow=sample&&validSrc(value)?'__uploaded':value||'';
   const current=sample?sampleImage(l,originalSample):stockImage(materialKey(value||''));
   if(current){const cv=el('canvas');cv.width=90;cv.height=48;const z=Math.min(90/current.width,48/current.height);cv.getContext('2d').drawImage(current,(90-current.width*z)/2,(48-current.height*z)/2,current.width*z,current.height*z);cv.setAttribute('aria-label',title+' preview');right.append(cv)}
   right.append(field(title,select([['',sample?'Default sample':'Choose a stock material'],...(valNow&&!options.includes(valNow)?[[valNow,valNow==='__uploaded'?'Uploaded image':valNow]]:[]),...options],valNow,x=>{if(x&&x!=='__uploaded')set(x);else if(!x&&sample)set('')})));
   right.append(row(btn('Upload '+title.toLowerCase(),()=>chooseControlPng(src=>set(sample?src:id,sample?null:src))),btn('Restore '+title.toLowerCase(),()=>set(sample?'':val(baseLayer,k).replaceAll('\\','/')))));
+  if(!sample){const target=nativeActionRow(l[1],b,k,'image',title);if(target)mountAnimationImport(right,{label:'Animation: '+title,material:value,apply:(frames,fps)=>change(()=>{if(file(target.file)!==target.source||draft)throw Error('Native image changed. Reopen the inspector.');const aid=registerAnimatedTexture(frames,fps);setNativeActionValue(target,aid);checkStockImages(S);checkAnimatedTextures(S)},'Animated native image applied.')})}
  }
  right.append(hint(sample?'Preview only: TF2 supplies the equipped item or live model. This image is saved in your design, not exported to the HUD.':'Native resource: material changes are included in the exported HUD. Custom uploads are packaged alongside the control.'))
 }
@@ -2249,7 +2426,7 @@ function exportStockImages(files){
  for(const l of nativeImageLayers()){
   if(!hasControl(l))continue;
   for(const k of stockImageFields(l)){
-   const key=materialKey(val(info(l),k));if(!key.startsWith('vgui/studio_controls/')||done.has(key))continue;
+   const key=materialKey(val(stockNativeImageNode(l),k));if(!key.startsWith('vgui/studio_controls/')||done.has(key))continue;
    if(key==='vgui/'+transparentBackground){
     files['materials/'+key+'.vtf']=encodePixels({getImageData:()=>({data:new Uint8Array(16)})},2,2);
     files['materials/'+key+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "'+key+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexalpha" "1"\n}\n';done.add(key);continue
@@ -3916,6 +4093,322 @@ function inspectContextCrafting(l){
   hint('Selecting a sample updates only this preview. It never uses inventory or calls the actual craft button.'));
 }
 
+// Native animated menu/material texture encoder. User-supplied pixels only; no audio or network.
+// VTF 7.2, BGRA8888, one mip, no thumbnail, 2D frame sequence; Source AnimatedTexture proxy.
+const animatedTextureLimits=Object.freeze({minSize:2,maxSize:1024,minFrames:2,maxFrames:120,minFps:1,maxFps:30,maxBytes:24*1024*1024});
+function animatedTexturePowerOfTwo(n){return Number.isSafeInteger(n)&&n>=animatedTextureLimits.minSize&&n<=animatedTextureLimits.maxSize&&(n&(n-1))===0}
+function animatedTextureFps(fps){if(typeof fps!=='number'||!Number.isFinite(fps)||fps<animatedTextureLimits.minFps||fps>animatedTextureLimits.maxFps)throw Error('Animation FPS must be between 1 and 30.');return Math.round(fps*1000)/1000}
+function animatedTextureFrameData(frame,width,height){
+ const data=ArrayBuffer.isView(frame)?frame:frame?.data;
+ if(!ArrayBuffer.isView(data)||Object.prototype.toString.call(data)!=='[object Uint8Array]'&&Object.prototype.toString.call(data)!=='[object Uint8ClampedArray]'||data.byteLength!==width*height*4)throw Error('Every animation frame must contain exact RGBA8 pixels.');
+ if(!ArrayBuffer.isView(frame)&&(frame.width!==width||frame.height!==height))throw Error('Every animation frame must have the same texture dimensions.');
+ return data
+}
+function validateAnimatedTextureFrames({width,height,frames,fps}){
+ if(!animatedTexturePowerOfTwo(width)||!animatedTexturePowerOfTwo(height))throw Error('Animation texture dimensions must be powers of two, from 2 to 1024 pixels.');
+ if(!Array.isArray(frames)||frames.length<animatedTextureLimits.minFrames||frames.length>animatedTextureLimits.maxFrames)throw Error('Use 2 to 120 animation frames.');
+ const rate=animatedTextureFps(fps),frameBytes=width*height*4,byteLength=80+frameBytes*frames.length;
+ if(byteLength>animatedTextureLimits.maxBytes)throw Error('Animation exceeds the 24 MiB native texture limit. Reduce the size or frame count.');
+ const pixels=frames.map(frame=>animatedTextureFrameData(frame,width,height));
+ return {width,height,frameCount:pixels.length,frameBytes,byteLength,fps:rate,pixels}
+}
+function encodeAnimatedVtf(input){
+ const {width,height,frameCount,frameBytes,byteLength,pixels}=validateAnimatedTextureFrames(input),out=new Uint8Array(byteLength),v=new DataView(out.buffer);
+ // Signature, version, header size, TextureFlags: no mipmaps, no LOD, eight-bit alpha.
+ for(const [offset,value] of [[0,0x00465456],[4,7],[8,2],[12,80],[20,0x2300],[52,12],[57,0xffffffff]])v.setUint32(offset,value,true);
+ for(const [offset,value] of [[16,width],[18,height],[24,frameCount],[26,0],[63,1]])v.setUint16(offset,value,true);
+ v.setFloat32(48,1,true);out[56]=1;
+ // A 2D VTF highest-resolution mip stores every frame contiguously in authored order.
+ for(let f=0;f<frameCount;f++){
+  const data=pixels[f],start=80+f*frameBytes;
+  for(let i=0;i<frameBytes;i+=4){out[start+i]=data[i+2];out[start+i+1]=data[i+1];out[start+i+2]=data[i];out[start+i+3]=data[i+3]}
+ }
+ return out
+}
+function animatedTextureMaterialPath(material){
+ // Only Studio's generated local material namespace may be emitted; never accept an arbitrary VMT or script.
+ if(typeof material!=='string'||!/^vgui\/studio_animated\/[a-z0-9][a-z0-9_-]{0,79}$/.test(material))throw Error('Invalid generated animation material path.');return material
+}
+function animatedTextureVmt(material,fps,translucent=true){
+ const key=animatedTextureMaterialPath(material),rate=animatedTextureFps(fps);
+ if(typeof translucent!=='boolean')throw Error('Invalid animation translucency.');
+ return '"UnlitGeneric"\n{\n\t"$basetexture" "'+key+'"\n\t"$translucent" "'+(translucent?'1':'0')+'"\n\t"$vertexcolor" "1"\n\t"$vertexalpha" "1"\n\t"Proxies"\n\t{\n\t\t"AnimatedTexture"\n\t\t{\n\t\t\t"animatedtexturevar" "$basetexture"\n\t\t\t"animatedtextureframenumvar" "$frame"\n\t\t\t"animatedtextureframerate" "'+rate+'"\n\t\t}\n\t}\n}\n'
+}
+function encodeAnimatedTexture(input){
+ const material=animatedTextureMaterialPath(input.material),fps=animatedTextureFps(input.fps),translucent=input.translucent===undefined?true:input.translucent;
+ const vmt=animatedTextureVmt(material,fps,translucent),vtf=encodeAnimatedVtf(input),meta=animatedTextureInfo(vtf);
+ return {vtf,vmt,material,fps,width:meta.width,height:meta.height,frameCount:meta.frameCount,byteLength:vtf.byteLength}
+}
+function animatedTextureBytes(input){if(input instanceof ArrayBuffer)return new Uint8Array(input);if(ArrayBuffer.isView(input))return new Uint8Array(input.buffer,input.byteOffset,input.byteLength);throw Error('Expected native VTF bytes.')}
+function animatedTextureInfo(input){
+ const b=animatedTextureBytes(input);if(b.length<65||b[0]!==86||b[1]!==84||b[2]!==70||b[3]!==0)throw Error('Invalid VTF signature.');
+ const v=new DataView(b.buffer,b.byteOffset,b.byteLength),major=v.getUint32(4,true),minor=v.getUint32(8,true),headerSize=v.getUint32(12,true),width=v.getUint16(16,true),height=v.getUint16(18,true),flags=v.getUint32(20,true),frameCount=v.getUint16(24,true),firstFrame=v.getUint16(26,true),format=v.getUint32(52,true),mipCount=b[56],lowFormat=v.getUint32(57,true),lowWidth=b[61],lowHeight=b[62],depth=minor>=2?v.getUint16(63,true):1;
+ if(major!==7||minor<2||minor>5||headerSize<65||headerSize>b.length||!width||!height||!frameCount||!mipCount||!depth)throw Error('Unsupported or invalid VTF metadata.');
+ return {major,minor,headerSize,width,height,flags,frameCount,firstFrame,format,mipCount,lowFormat,lowWidth,lowHeight,depth,byteLength:b.length}
+}
+function decodeAnimatedVtfFrame(input,index){
+ const b=animatedTextureBytes(input),m=animatedTextureInfo(b);
+ // Pure round-trip decoder is deliberately limited to the exact Studio writer format.
+ // Installed compressed/mipped textures use the existing audited browser VTF reader.
+ if(m.minor!==2||m.headerSize!==80||m.format!==12||m.mipCount!==1||m.lowWidth!==0||m.lowHeight!==0||m.lowFormat!==0xffffffff||m.depth!==1||m.flags&0x4000)throw Error('Use the native VTF reader for this installed material format.');
+ if(!Number.isSafeInteger(index)||index<0||index>=m.frameCount)throw Error('Invalid animation frame index.');
+ const frameBytes=m.width*m.height*4,total=80+frameBytes*m.frameCount;if(!Number.isSafeInteger(total)||total!==b.length||total>animatedTextureLimits.maxBytes)throw Error('Invalid or oversized generated VTF frame data.');
+ const data=new Uint8Array(frameBytes),start=80+index*frameBytes;for(let i=0;i<frameBytes;i+=4){data[i]=b[start+i+2];data[i+1]=b[start+i+1];data[i+2]=b[start+i];data[i+3]=b[start+i+3]}
+ return {width:m.width,height:m.height,data}
+}
+// Content-addressed design entries; only their actual native resource references are exported.
+const animatedTextureDesignLimit=32000000;
+const animatedTextureIdPattern=/^studio_animated\/anim_[0-9a-f]{16}$/;
+const animatedTextureFieldPattern=/^(?:image|subimage|image_(?:default|normal|armed|selected|depressed|disabled)|(?:active|inactive|default|armed|selected)image|imagepath|fg_image|bg_image|teambg_[23](?:_lodef)?)$/i;
+function animatedTextureId(value){if(typeof value!=='string')return null;const normalized=value.toLowerCase().replaceAll('\\','/').replace(/^(?:\.\.\/)?vgui\//,'').replace(/\.vmt$/,'');return animatedTextureIdPattern.test(normalized)?normalized:null}
+function animatedTextureBase64(b){let s='';for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode(...b.subarray(i,i+0x8000));return btoa(s)}
+function animatedTextureFromBase64(src){if(typeof src!=='string'||!src.length||src.length>animatedTextureDesignLimit||src.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(src))throw Error('Invalid encoded native animation.');const text=atob(src),out=new Uint8Array(text.length);for(let i=0;i<text.length;i++)out[i]=text.charCodeAt(i);return out}
+function animatedTextureHash(input,fps){const b=animatedTextureBytes(input),rate=animatedTextureFps(fps);let a=2166136261,bh=3335557771;
+ const byte=x=>{a=Math.imul(a^x,16777619);bh=Math.imul(bh^x,2246822519)};for(const x of b)byte(x);byte(0);for(const x of String(rate))byte(x.charCodeAt(0));const part=n=>(n>>>0).toString(16).padStart(8,'0');return 'studio_animated/anim_'+part(a)+part(bh)
+}
+function animatedTextureImported(id){const key='materials/vgui/'+id,assets=db?.customAssets||{},fixed=db?.fixed||{};return !!((Object.hasOwn(assets,key+'.vtf')||Object.hasOwn(fixed,key+'.vtf'))&&(Object.hasOwn(assets,key+'.vmt')||Object.hasOwn(fixed,key+'.vmt')))}
+function animatedTexturePathCollision(id){const key='materials/vgui/'+id,assets=db?.customAssets||{},fixed=db?.fixed||{};return ['.vtf','.vmt'].some(ext=>Object.hasOwn(assets,key+ext)||Object.hasOwn(fixed,key+ext))}
+function animatedTextureRefs(files){const refs=new Set();for(const [path,source] of Object.entries(files||{})){
+ if(typeof source!=='string'||!path.toLowerCase().endsWith('.res')||!/studio_animated/i.test(source))continue;
+ const walk=node=>{for(const e of node.entries||[]){if(e.type==='block')walk(e);else if(e.type==='pair'&&animatedTextureFieldPattern.test(e.key)){const id=animatedTextureId(e.value);if(id)refs.add(id)}}};walk(parseKv(source))
+ }return refs}
+const animatedTextureVerified=new Map();
+function verifyAnimatedTextureEntry(id,entry){
+ if(!animatedTextureIdPattern.test(id)||!entry||typeof entry!=='object'||Array.isArray(entry)||Object.keys(entry).some(k=>!['fps','vtf'].includes(k)))throw Error('Invalid native animation entry.');
+ const rate=animatedTextureFps(entry.fps);if(rate!==entry.fps||typeof entry.vtf!=='string')throw Error('Invalid native animation frame rate or bytes.');
+ const old=animatedTextureVerified.get(id);if(old&&old.vtf===entry.vtf&&old.fps===entry.fps)return old;
+ const bytes=animatedTextureFromBase64(entry.vtf),m=animatedTextureInfo(bytes),valid=m.major===7&&m.minor===2&&m.headerSize===80&&m.flags===0x2300&&m.format===12&&m.mipCount===1&&m.lowFormat===0xffffffff&&m.lowWidth===0&&m.lowHeight===0&&m.depth===1&&m.firstFrame===0&&animatedTexturePowerOfTwo(m.width)&&animatedTexturePowerOfTwo(m.height)&&m.frameCount>=animatedTextureLimits.minFrames&&m.frameCount<=animatedTextureLimits.maxFrames&&m.byteLength===80+m.width*m.height*m.frameCount*4&&m.byteLength<=animatedTextureLimits.maxBytes;
+ if(!valid||animatedTextureHash(bytes,rate)!==id)throw Error('Invalid or changed native animation frame data.');
+ const verified={fps:rate,vtf:entry.vtf,meta:m};animatedTextureVerified.set(id,verified);while(animatedTextureVerified.size>4)animatedTextureVerified.delete(animatedTextureVerified.keys().next().value);return verified
+}
+function registerAnimatedTexture(frames,fps){
+ if(!Array.isArray(frames)||!frames.length)throw Error('Choose a decoded animation with at least two frames.');
+ const {width,height}=frames[0],rate=animatedTextureFps(fps),vtf=encodeAnimatedVtf({width,height,frames,fps:rate}),id=animatedTextureHash(vtf,rate),src=animatedTextureBase64(vtf),current=S.animatedTextures||{},existing=current[id];
+ if(animatedTexturePathCollision(id))throw Error('Animation material conflicts with an imported native file. Choose different frames or FPS.');
+ if(existing&&(existing.vtf!==src||existing.fps!==rate))throw Error('Animation material identifier collision. Choose different frames.');
+ const next={...current,[id]:{fps:rate,vtf:src}},total=Object.values(next).reduce((n,x)=>n+(typeof x?.vtf==='string'?x.vtf.length:animatedTextureDesignLimit),0);
+ if(Object.keys(next).length>32||total>animatedTextureDesignLimit)throw Error('Use fewer or smaller animated materials (32 MB design limit).');
+ verifyAnimatedTextureEntry(id,next[id]);S.animatedTextures=next;return id
+}
+function checkAnimatedTextures(p){
+ if(!Object.hasOwn(p,'animatedTextures'))p.animatedTextures={};if(!Object.hasOwn(p,'menuAnimation'))p.menuAnimation='';
+ const map=p.animatedTextures;if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>32)throw Error('Invalid native animations.');
+ let total=0;for(const [id,entry] of Object.entries(map)){
+  if(animatedTexturePathCollision(id))throw Error('Generated animation collides with an imported native material.');
+  if(typeof entry?.vtf!=='string'||(total+=entry.vtf.length)>animatedTextureDesignLimit)throw Error('Use fewer or smaller animated materials (32 MB design limit).');
+  verifyAnimatedTextureEntry(id,entry)
+ }
+ const refs=animatedTextureRefs(p.files);
+ if(p.menuAnimation!==''){const id=animatedTextureId(p.menuAnimation);if(!id||p.menuAnimation!==id)throw Error('Invalid menu animation selection.');refs.add(id)}
+ for(const id of refs)if(!Object.hasOwn(map,id)&&!animatedTextureImported(id))throw Error('Missing native animated material: '+id);
+ // Undo/reset or replacing the final source image can safely discard unreachable generated bytes.
+ p.animatedTextures=Object.fromEntries(Object.entries(map).filter(([id])=>refs.has(id)))
+}
+function exportAnimatedTextures(files){
+ for(const id of animatedTextureRefs(files)){
+  const entry=S.animatedTextures?.[id],key='materials/vgui/'+id;
+  if(!entry){if(animatedTextureImported(id)&&Object.hasOwn(files,key+'.vtf')&&Object.hasOwn(files,key+'.vmt'))continue;throw Error('Missing native animated material: '+id)}
+  if(animatedTexturePathCollision(id)||Object.hasOwn(files,key+'.vtf')||Object.hasOwn(files,key+'.vmt'))throw Error('Animation export would overwrite an existing native material.');
+  verifyAnimatedTextureEntry(id,entry);files[key+'.vtf']=animatedTextureFromBase64(entry.vtf);files[key+'.vmt']=animatedTextureVmt('vgui/'+id,entry.fps,true)
+ }
+}
+
+// Local user-owned animation import and native AnimatedTexture sample. No remote media or audio.
+const animationImportMaxInput=32*1024*1024;
+const animationImportMaxDimension=4096;
+function animationImportPower(v){return 2**Math.max(1,Math.min(10,Math.round(Math.log2(v))))}
+function animationImportDimensions(w,h,count){
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>animationImportMaxDimension||h>animationImportMaxDimension||!Number.isInteger(count)||count<animatedTextureLimits.minFrames||count>animatedTextureLimits.maxFrames)throw Error('Use 2-120 frames, each no larger than 4096 pixels per side.');
+ const width=animationImportPower(w),height=animationImportPower(h);
+ if(80+width*height*4*count>animatedTextureLimits.maxBytes)throw Error('Animation exceeds the 24 MiB decoded texture budget. Shorten it or use smaller source frames.');
+ return {width,height}
+}
+function animationImportPixels(image,width,height){
+ const c=el('canvas');c.width=width;c.height=height;const g=c.getContext('2d',{willReadFrequently:true});
+ if(!g)throw Error('Canvas decoding unavailable.');
+ g.clearRect(0,0,width,height);g.drawImage(image,0,0,width,height);
+ return {width,height,data:new Uint8Array(g.getImageData(0,0,width,height).data)}
+}
+function animationImportSort(files){
+ return [...files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}))
+}
+async function decodeAnimationFiles(input,{onProgress=()=>{},signal}={}){
+ const files=animationImportSort(input),check=()=>{if(signal?.aborted)throw new DOMException('Animation import cancelled','AbortError')};
+ if(!files.length||files.length>animatedTextureLimits.maxFrames||files.reduce((sum,f)=>sum+f.size,0)>animationImportMaxInput)throw Error('Choose a GIF or 2-120 numbered image frames, up to 32 MiB total.');
+ const gif=files.length===1&&(/\.gif$/i.test(files[0].name)||files[0].type==='image/gif');
+ const frames=[],durations=[];let sourceWidth,sourceHeight,width,height;
+ const setup=(w,h,count)=>{sourceWidth=w;sourceHeight=h;({width,height}=animationImportDimensions(w,h,count))};
+ if(gif){
+  const f=files[0],header=new Uint8Array(await f.slice(0,10).arrayBuffer());
+  if(header.length!==10||!/^GIF8[79]a$/.test(String.fromCharCode(...header.slice(0,6))))throw Error('Invalid GIF file.');
+  const w=header[6]+header[7]*256,h=header[8]+header[9]*256;
+  if(w<1||h<1||w>animationImportMaxDimension||h>animationImportMaxDimension)throw Error('GIF canvas exceeds 4096 pixels per side.');
+  if(typeof ImageDecoder==='undefined'||!await ImageDecoder.isTypeSupported('image/gif'))throw Error('This browser cannot decode GIF animation. Export numbered PNG frames and use the frame sequence option.');
+  const decoder=new ImageDecoder({data:await f.arrayBuffer(),type:'image/gif'});
+  try{
+   await decoder.tracks.ready;check();const track=decoder.tracks.selectedTrack,count=track?.frameCount;
+   setup(w,h,count);
+   for(let i=0;i<count;i++){
+    check();const result=await decoder.decode({frameIndex:i,completeFramesOnly:true}),image=result.image;
+    try{
+     if(image.displayWidth!==w||image.displayHeight!==h)throw Error('GIF frame canvas differs from its logical screen.');
+     frames.push(animationImportPixels(image,width,height));durations.push(Number(image.duration)||0)
+    }finally{image.close()}
+    onProgress(i+1,count)
+   }
+  }finally{decoder.close()}
+ }else{
+  if(files.length<2||files.some(f=>!/^\S.*\.(?:png|webp|jpe?g)$/i.test(f.name)))throw Error('Choose 2-120 numbered PNG, WebP or JPEG frames of equal size.');
+  for(let i=0;i<files.length;i++){
+   check();const image=await createImageBitmap(files[i]);
+   try{
+    if(i===0)setup(image.width,image.height,files.length);
+    if(image.width!==sourceWidth||image.height!==sourceHeight)throw Error('Every frame must have the same dimensions.');
+    frames.push(animationImportPixels(image,width,height))
+   }finally{image.close()}
+   onProgress(i+1,files.length)
+  }
+ }
+ check();
+ const positive=durations.filter(n=>n>0),mean=positive.reduce((a,b)=>a+b,0)/positive.length;
+ const fps=Number.isFinite(mean)?Math.max(1,Math.min(30,Math.round(1000000/mean))):12;
+ return {frames,width,height,sourceWidth,sourceHeight,fps,variableTiming:positive.some(n=>Math.abs(n-mean)>1000),gif}
+}
+function animationAssetKey(value){
+ const key=String(value||'').trim().replaceAll('\\','/').replace(/^(?:\.\.\/)+/,'').replace(/^materials\//i,'').replace(/\.(?:vmt|vtf)$/i,'').toLowerCase();
+ return key&&key.length<=190&&/^[a-z0-9_#./ -]+$/.test(key)&&key.split('/').every(v=>v&&v!=='.'&&v!=='..'&&v.trim()===v)?key:''
+}
+const animationGeneratedMeta=new Map();
+const animationImportedMeta=new Map();let animationRejectedAssets=null,animationRejected=new Set();
+function nativeAnimationInfo(material){
+ const key=animationAssetKey(material);if(!key)return null;
+ const id=key.replace(/^vgui\//,'');
+ const own=S?.animatedTextures?.[id];
+ if(own&&/^studio_animated\/anim_[a-f0-9]{16}$/.test(id)){
+  try{
+   const raw=own.vtf;if(typeof raw!=='string'||raw.length>32*1024*1024||!Number.isFinite(own.fps)||own.fps<1||own.fps>30)return null;
+   const memo=animationGeneratedMeta.get(raw);if(memo&&memo.fps===own.fps&&memo.material==='vgui/'+id)return memo;
+   const h=bytes(raw.slice(0,108)),v=new DataView(h.buffer,h.byteOffset,h.byteLength);
+   if(h[0]!==86||h[1]!==84||h[2]!==70||h[3]!==0||v.getUint32(52,true)!==12)return null;
+   const width=v.getUint16(16,true),height=v.getUint16(18,true),frames=v.getUint16(24,true);
+   if(!animatedTexturePowerOfTwo(width)||!animatedTexturePowerOfTwo(height)||frames<2||frames>120||80+width*height*4*frames>animatedTextureLimits.maxBytes)return null;
+   const meta={material:'vgui/'+id,texture:'vgui/'+id,raw,width,height,frames,fps:own.fps,generated:true};
+   animationGeneratedMeta.clear();animationGeneratedMeta.set(raw,meta);return meta
+  }catch{return null}
+ }
+ if(!db?.customAssets)return null;
+ if(animationRejectedAssets!==db.customAssets){animationRejectedAssets=db.customAssets;animationRejected=new Set()}
+ if(animationRejected.has(key))return null;
+ const chosen=[key,key.startsWith('vgui/')?key:'vgui/'+key].find(k=>Object.hasOwn(db.customAssets,'materials/'+k+'.vmt'));if(!chosen)return null;
+ const reject=()=>{animationRejected.add(key);return null};
+ const memo=animationImportedMeta.get(chosen);if(memo&&memo.vmt===db.customAssets['materials/'+chosen+'.vmt']&&memo.raw===db.customAssets['materials/'+memo.texture+'.vtf'])return memo;
+ try{
+  const vmt=db.customAssets['materials/'+chosen+'.vmt'];if(typeof vmt!=='string'||vmt.length>100000)return reject();
+  const shader=childBlocks(parseKv(new TextDecoder().decode(bytes(vmt)).replaceAll('\\','/')))[0],proxies=scoreDirect(shader,'Proxies'),animation=scoreDirect(proxies,'AnimatedTexture');
+  if(!shader||!animation||scoreChildren(proxies).length!==1||val(animation,'animatedtexturevar').toLowerCase()!=='$basetexture'||val(animation,'animatedtextureframenumvar').toLowerCase()!=='$frame')return reject();
+  const fps=Number(val(animation,'animatedtextureframerate')),texture=animationAssetKey(val(shader,'$basetexture')),raw=db.customAssets['materials/'+texture+'.vtf'];
+  if(!texture||!Number.isFinite(fps)||fps<1||fps>60||typeof raw!=='string'||raw.length<96||raw.length>64*1024*1024)return null;
+  const h=bytes(raw.slice(0,96)),v=new DataView(h.buffer,h.byteOffset,h.byteLength);
+  if(h[0]!==86||h[1]!==84||h[2]!==70||h[3]!==0)return null;
+  const width=v.getUint16(16,true),height=v.getUint16(18,true),flags=v.getUint32(20,true),frames=v.getUint16(24,true),format=v.getUint32(52,true),depth=Math.max(1,v.getUint16(63,true));
+  if(!width||!height||width>4096||height>4096||width*height>4194304||flags&0x4000||depth!==1||frames<2||frames>10000||![0,1,2,3,12,13,15,20].includes(format))return null;
+  const meta={material:chosen,texture,raw,width,height,frames,fps,vmt};animationImportedMeta.set(chosen,meta);while(animationImportedMeta.size>8)animationImportedMeta.delete(animationImportedMeta.keys().next().value);return meta
+ }catch{return reject()}
+}
+let animationNativeRawCache=null;
+async function decodeNativeAnimationFrame(meta,index,decoder){
+ if(!meta?.raw||!Number.isInteger(index)||index<0||index>=meta.frames)throw Error('Invalid native animation frame.');
+ if(animationNativeRawCache?.raw!==meta.raw)animationNativeRawCache={raw:meta.raw,data:bytes(meta.raw)};
+ const data=animationNativeRawCache.data;
+ if(meta.generated)return decodeAnimatedVtfFrame(data,index);
+ if(!decoder)decoder=(await import('./browser-pack-preview.mjs')).readTexture;
+ const frame=await decoder({async read(path){if(path!=='materials/'+meta.texture+'.vtf')throw Error('Invalid local texture path.');return data}},meta.texture,index);
+ if(frame?.width!==meta.width||frame?.height!==meta.height||frame.data?.length!==meta.width*meta.height*4)throw Error('Unexpected native animation frame.');
+ return frame
+}
+function animationPaintFrame(canvas,frame){
+ canvas.width=frame.width;canvas.height=frame.height;const g=canvas.getContext('2d'),im=g.createImageData(frame.width,frame.height);im.data.set(frame.data);g.putImageData(im,0,0)
+}
+function animationPreviewPane(host,{count,fps,decode}){
+ const canvas=el('canvas');Object.assign(canvas.style,{width:'100%',maxWidth:'320px',height:'auto',objectFit:'contain'});canvas.setAttribute('aria-label','Local animation frame');
+ const status=hint(''),scrub=el('input');scrub.type='range';scrub.min=0;scrub.max=count-1;scrub.value=0;scrub.step=1;scrub.setAttribute('aria-label','Animation frame');
+ let playing=false,busy=false,wanted=0,timer=null,last=-1,failed=false,disposed=false;
+ function stop(){playing=false;if(timer!==null)clearTimeout(timer);timer=null;play.textContent='Play preview'}
+ function dispose(){disposed=true;stop()}
+ async function show(index){
+  wanted=Math.max(0,Math.min(count-1,index));scrub.value=wanted;if(busy||disposed||failed)return;busy=true;
+  const i=wanted;try{
+   const frame=await decode(i);if(disposed||canvas.isConnected===false){dispose();return}
+   animationPaintFrame(canvas,frame);last=i;status.textContent='Frame '+(i+1)+' / '+count
+  }catch(e){if(!disposed){failed=true;stop();status.textContent=String(e.message||e)}}finally{busy=false;if(!failed&&!disposed&&wanted!==i)show(wanted)}
+ }
+ function tick(){
+  if(!playing||disposed||canvas.isConnected===false){stop();return}
+  if(!busy)show((Math.max(0,last)+1)%count);
+  timer=setTimeout(tick,1000/Math.max(1,Number(typeof fps==='function'?fps():fps)||12))
+ }
+ const play=btn('Play preview',()=>{if(playing)stop();else{if(failed||disposed)return;playing=true;play.textContent='Pause preview';tick()}});
+ scrub.oninput=()=>{stop();show(Number(scrub.value))};host.append(canvas,field('Frame',scrub),play,status);
+ return {show,dispose}
+}
+function mountAnimationImport(host,{label='Native animation',apply,material}={}){
+ if(typeof apply!=='function'&&!material)return false;
+ const panel=el('details');panel.append(el('summary',label),hint('Only your local artwork. Native texture animation uses a constant frame rate, no video or audio. A browser sample does not guarantee every retail VGUI panel advances the material.'));
+ host.append(panel);
+ const native=nativeAnimationInfo(material);
+ if(native){
+  panel.append(fileLabel(native.material+' / '+native.width+' x '+native.height+' / '+native.frames+' frames / '+native.fps+' FPS'),hint('Actual existing local AnimatedTexture material, unchanged.'));
+  const p=animationPreviewPane(panel,{count:native.frames,fps:native.fps,decode:i=>decodeNativeAnimationFrame(native,i)});panel.addEventListener('toggle',()=>{if(panel.open)p.show(0)})
+ }
+ if(typeof apply!=='function')return true;
+ const picker=el('input');picker.type='file';picker.accept='.gif,.png,.webp,.jpg,.jpeg';picker.multiple=true;picker.setAttribute('aria-label','Choose local animation frames');
+ const rate=el('input');rate.type='number';rate.min=1;rate.max=30;rate.step=1;rate.value=12;rate.setAttribute('aria-label','Native animation FPS');
+ const status=hint('Choose one GIF (supported browsers) or numbered PNG/WebP/JPEG frames. Equal source dimensions; filenames sorted numerically. Max 120 frames, 24 MiB decoded.');
+ const previewHost=el('div');let imported=null,pane=null,controller=null;
+ const submit=btn('Apply animation',()=>{try{
+  if(!imported)return;const fps=Number(rate.value);if(!Number.isInteger(fps)||fps<1||fps>30)throw Error('Choose an integer FPS from 1 to 30.');
+  apply(imported.frames,fps);pane?.dispose()
+ }catch(e){status.textContent=String(e.message||e)}},'wide');submit.disabled=true;
+ picker.onchange=async()=>{
+  controller?.abort();controller=new AbortController();const current=controller;pane?.dispose();previewHost.replaceChildren();imported=null;submit.disabled=true;
+  try{
+   const data=await decodeAnimationFiles(picker.files,{signal:current.signal,onProgress:(i,n)=>{status.textContent='Reading local frame '+i+' / '+n}});
+   if(current.signal.aborted||panel.isConnected===false)return;
+   imported=data;rate.value=data.fps;status.textContent=data.frames.length+' frames / '+data.width+' x '+data.height+' native texture.'+(data.sourceWidth!==data.width||data.sourceHeight!==data.height?' Source '+data.sourceWidth+' x '+data.sourceHeight+' resampled to power-of-two dimensions.':'')+(data.gif?' GIF delays converted to constant FPS'+(data.variableTiming?' (original delays vary).':'.'):'');
+   pane=animationPreviewPane(previewHost,{count:data.frames.length,fps:()=>Number(rate.value),decode:async i=>data.frames[i]});pane.show(0);submit.disabled=false
+  }catch(e){if(!current.signal.aborted)status.textContent=String(e.message||e)}
+ };
+ panel.append(picker,field('Native FPS (1-30)',rate),status,previewHost,submit);return true
+}
+
+let animationCanvasFrames=new Map(),animationDrawTimer=null;
+function scheduleAnimationDraw(){
+ if(animationDrawTimer!==null||typeof document==='undefined'||document.hidden)return;
+ animationDrawTimer=setTimeout(()=>{animationDrawTimer=null;if(!document.hidden&&!specialEditorTabs.includes(tab))draw()},1000/30)
+}
+// Main preview hook. Returns a decoded frame canvas or null while the static fallback is drawn.
+// Only redraw while this material is requested; bounded caches, one outstanding decode per material.
+function animatedTextureImage(material){
+ const meta=nativeAnimationInfo(material);if(!meta)return null;
+ let entry=animationCanvasFrames.get(meta.material);
+ if(!entry||entry.raw!==meta.raw||entry.fps!==meta.fps){
+  entry={raw:meta.raw,fps:meta.fps,start:performance.now(),index:-1,pending:false,failed:false,canvas:el('canvas')};
+  animationCanvasFrames.set(meta.material,entry);
+  while(animationCanvasFrames.size>3)animationCanvasFrames.delete(animationCanvasFrames.keys().next().value)
+ }
+ if(entry.failed)return null;
+ const target=Math.floor((performance.now()-entry.start)*meta.fps/1000)%meta.frames;
+ if(!entry.pending&&entry.index!==target){
+  entry.pending=true;
+  decodeNativeAnimationFrame(meta,target).then(frame=>{
+   if(animationCanvasFrames.get(meta.material)!==entry)return;
+   animationPaintFrame(entry.canvas,frame);entry.index=target
+  },()=>{entry.failed=true}).finally(()=>{entry.pending=false})
+ }
+ scheduleAnimationDraw();
+ return entry.index>=0?entry.canvas:null
+}
+
 // Native action/art inspectors edit existing VGUI value tokens only, never execute a command.
 const nativeActionGameMenu='resource/gamemenu.res';
 function nativeActionCondition(e){
@@ -4023,7 +4516,7 @@ function nativeActionFieldInfo(row,host){
 }
 function rowOfNativeActionButtons(target,original){
  const buttons=row(btn('Inspect source',()=>openNativeActionSource(target)));
- if(original&&original.value!==target.value)buttons.append(btn('Restore original',()=>change(()=>{restoreNativeAction(target);if(target.kind==='image'&&typeof checkVisualUploads==='function')checkVisualUploads(S)},'Native value restored.')));
+ if(original&&original.value!==target.value)buttons.append(btn('Restore original',()=>change(()=>{restoreNativeAction(target);if(target.kind==='image'){checkVisualUploads(S);checkAnimatedTextures(S)}},'Native value restored.')));
  return buttons
 }
 function inspectNativeActions(l,host=right){
@@ -4064,7 +4557,7 @@ function nativeButtonUpload(target,png){
  if(target.kind!=='image'||!validSrc(png))throw Error('Choose a supported native button image.');
  nativeActionCurrent(target);
  const id=vrImageId(png),existing=S.visualUploads?.[id];if(existing&&existing!==png)throw Error('Image identifier collision.');
- S.visualUploads={...S.visualUploads,[id]:png};setNativeActionValue(target,id);checkVisualUploads(S)
+ S.visualUploads={...S.visualUploads,[id]:png};setNativeActionValue(target,id);checkVisualUploads(S);checkAnimatedTextures(S)
 }
 let nativeButtonArtState='';
 function inspectNativeButtonArt(l,host=right){
@@ -4076,8 +4569,9 @@ function inspectNativeButtonArt(l,host=right){
   panel.append(field('Existing image state',select(imageRows.map(r=>[id(r),r.label]),id(selected),v=>{nativeButtonArtState=v;render()})));
   const imgSrc=S.visualUploads?.[visualTextureId(selected.value)]||stockImage(materialKey(selected.value))?.src;
   if(imgSrc){const img=el('img');img.src=imgSrc;img.alt=selected.label;Object.assign(img.style,{display:'block',width:'64px',height:'64px',objectFit:'contain'});panel.append(img)}
-  panel.append(field('Local material',select(nativeButtonMaterialChoices(selected.value),selected.value,v=>change(()=>{setNativeActionValue(selected,v);checkVisualUploads(S)},'Native material changed.'))));
+  panel.append(field('Local material',select(nativeButtonMaterialChoices(selected.value),selected.value,v=>change(()=>{setNativeActionValue(selected,v);checkVisualUploads(S);checkAnimatedTextures(S)},'Native material changed.'))));
   panel.append(btn('Upload PNG / image',()=>chooseControlPng(png=>{if(file(selected.file)!==selected.source||draft){noticeStudio('Native image changed. Choose the file again.',true);return}change(()=>nativeButtonUpload(selected,png),'Native button image replaced.')}),'wide'));
+  mountAnimationImport(panel,{label:'Animated artwork',material:selected.value,apply:(frames,fps)=>change(()=>{if(file(selected.file)!==selected.source||draft)throw Error('Native image changed. Reopen the inspector.');const id=registerAnimatedTexture(frames,fps);setNativeActionValue(selected,id);checkVisualUploads(S);checkAnimatedTextures(S)},'Animated native image applied.')});
   nativeActionFieldInfo(selected,panel)
  }
  for(const target of records.filter(r=>r.kind==='glyph')){
@@ -5405,7 +5899,7 @@ function vrWrite(path,patches,source){
  if(!Object.hasOwn(db.files,path)||file(path)!==source)throw Error('This resource changed. Reopen the control before applying.');
  let out=source;for(const [id,index,value] of patches)out=visualResourcePatch(out,id,index,value);
  if(out===db.files[path])delete S.files[path];else S.files[path]=out;
- checkVisualUploads(S);checkVisualSounds(S);
+ checkVisualUploads(S);checkVisualSounds(S);checkAnimatedTextures(S);
 }
 function mountVisualResources(host){
  host.replaceChildren();const catalogue=visualResourceCatalog(db.files),groupNames=[...visualGroups.map(x=>x[0]),'Controller variants','Other native UI'].filter(g=>catalogue.some(x=>x.group===g));
@@ -5441,7 +5935,7 @@ function mountVisualResources(host){
   const active=b.id===s.id,box=el('button');box.type='button';box.title=b.path.join(' / ');box.setAttribute('aria-label',box.title);box.tabIndex=-1;
   const hidden=vrValue(b,'visible')==='0'||b.guards.length>0,fg=vrColor(vrValue(b,'fgcolor_override')||vrValue(b,'fgcolor'),'#f7f3e5');
   Object.assign(box.style,{position:'absolute',display:'flex',alignItems:'center',justifyContent:'center',left:100*x/vw+'%',top:100*y/vh+'%',width:100*w/vw+'%',height:100*h/vh+'%',minWidth:'0',minHeight:'0',padding:'0',margin:'0',borderRadius:'0',overflow:'hidden',color:fg,background:vrColor(vrValue(b,'bgcolor_override')||vrValue(b,'bgcolor'),'transparent'),border:(active?'2px':'1px')+' '+(hidden?'dashed ':'solid ')+(active?'#ffcd48':'#8798aa80'),fontSize:'clamp(7px, 0.8vw, 11px)',touchAction:'none'});
-  const src=['image_default','image_normal','inactiveimage','image','activeimage','image_armed'].map(k=>vrValue(b,k)).find(Boolean),pic=src&&stockImage(materialKey(src)),ownSrc=src&&S.visualUploads?.[visualTextureId(src)];if(ownSrc||pic?.src){const img=el('img');img.src=ownSrc||pic.src;img.alt='';Object.assign(img.style,{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'});box.append(img)}
+  const src=['image_default','image_normal','inactiveimage','image','activeimage','image_armed'].map(k=>vrValue(b,k)).find(Boolean),pic=src&&stockImage(materialKey(src)),ownSrc=src&&S.visualUploads?.[visualTextureId(src)];if(ownSrc||pic?.src){const img=el('img');img.src=ownSrc||pic.src;img.alt='';Object.assign(img.style,{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'});box.append(img)}else if(pic?.getContext){const cv=el('canvas');cv.width=pic.width;cv.height=pic.height;cv.getContext('2d').drawImage(pic,0,0);Object.assign(cv.style,{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'});box.append(cv)}
   const caption=vrValue(b,'labeltext')||vrValue(b,'text');if(caption)box.append(document.createTextNode(stockText(caption,caption)));
   let dragged=false;
   // Only translate explicit, unconditional coordinates with a reversible native anchor.
@@ -5497,6 +5991,7 @@ function mountVisualResources(host){
      change(()=>vrApplyUpload(path,source,block,f,png),'Native image replaced')
     })
    }));
+   mountAnimationImport(label,{label:'Animated artwork',material:f.value,apply:(frames,fps)=>change(()=>{if(s.file!==path||s.id!==block.id||file(path)!==source||draft)throw Error('Native control changed. Reopen it before applying.');const id=registerAnimatedTexture(frames,fps);vrWrite(path,[[block.id,f.index,id]],source)},'Native animation applied.')});
    if(original&&original.value!==f.value)label.append(btn('Restore stock image',()=>{if(draft){noticeStudio('Apply or discard your native field edits first.',true);return}change(()=>vrWrite(path,[[block.id,f.index,original.value]],source),'Stock image restored')}));
   }
  }
@@ -6243,6 +6738,7 @@ function mountQuickCustomize(host){
 function drawMenu(cleanView){
  if(scene==='Pause'){drawGame(true);showGraphics('Pause')}else{
    if(globalThis.__studioAssetPack)drawNativeMenuBackdrop();else if(usesShowcaseMap())cover(art.stage,-W*.62,-H*.89,W*2.24,H*2.24);else box(0,0,W,H,'#252421');
+   if(S.menuAnimation){const animated=animatedTextureImage('vgui/'+S.menuAnimation);if(animated)ctx.drawImage(animated,0,0,W,H)}
    if(!S.showPlayers||isStock())showGraphics('Menu');
  const active=tab==='Players'&&!cleanView;
    if(S.showPlayers)for(const i of [1,3,0,4,2]){
@@ -6292,7 +6788,7 @@ function draw(cleanView=false){
  if(!cleanView){drawGrid();if(pageSelection!==null)drawPageSelectionOutlines();else if(tab==='Layers')selectedOutline();drawAlignment();drawHandles()}
  if(!cleanView&&guide){box(W/2,0,.5,H,'#ffda5e99');box(0,H/2,W,.5,'#ffda5e99');line(12,12,W-24,H-24,'#ffffff66')}
  $('units').textContent=Math.round(W)+' × 480 units · Check layout';
- $('desc').textContent=match?'Sample '+(mode==='KOTH'?'King of the Hill':mode==='CTF'?'Capture the Flag':'timed round')+' · '+team+' '+db.names[role]+' · Static HUD with sample match data':stockPages[scene]?editableScreens[scene]:pause?'Pause preview over a sample match. Linked controls are shared.':!S.showPlayers?globalThis.__studioAssetPack?globalThis.__studioAssetPack.menuPreviewVersion===2?'Native menu preview from '+(globalThis.__studioAssetPack.profileLabel||'your local resources')+(nativeMenuImported()?'. Uses installed textures and inherited layout; unavailable live panels and animated textures are static.':'. Live services and character state are samples.'):'Older asset pack: choose Asset pack to refresh local menu art and native resources.':'Player displays off. TF2 supplies its normal menu background; the editor uses a neutral sample.':usesShowcaseMap()?'Class portraits show showcase slots. TF2 renders live equipped models.':'Stock model preview without the custom showcase map.';
+ $('desc').textContent=match?'Sample '+(mode==='KOTH'?'King of the Hill':mode==='CTF'?'Capture the Flag':'timed round')+' · '+team+' '+db.names[role]+' · Static HUD with sample match data':stockPages[scene]?editableScreens[scene]:pause?'Pause preview over a sample match. Linked controls are shared.':!S.showPlayers?globalThis.__studioAssetPack?globalThis.__studioAssetPack.menuPreviewVersion===2?'Native menu preview from '+(globalThis.__studioAssetPack.profileLabel||'your local resources')+(nativeMenuImported()?'. Uses installed textures and inherited layout. Supported native animations preview locally; unavailable live panels are samples.':'. Live services and character state are samples.'):'Older asset pack: choose Asset pack to refresh local menu art and native resources.':'Player displays off. TF2 supplies its normal menu background; the editor uses a neutral sample.':usesShowcaseMap()?'Class portraits show showcase slots. TF2 renders live equipped models.':'Stock model preview without the custom showcase map.';
 }
 const left=$('layers'),right=$('inspect'),detail=$('detail');
 function range(obj,k,label,min=0,max=100,suffix='%'){
@@ -6364,17 +6860,33 @@ function players(){
  detail.append(bar,row(btn('Swap left',()=>swap(-1)),btn('Swap right',()=>swap(1)),btn('Shuffle',()=>change(()=>{const ids=[1,2,3,4,5,6,7,8,9];S.slots=S.slots.map(()=>ids.splice(Math.floor(Math.random()*ids.length),1)[0])})),btn('Reset lineup',()=>change(()=>S.slots=[...defaults]))),hint(!S.showPlayers?'Player displays are disabled. The exported HUD does not start or include the custom showcase map. Your positions are retained.':isStock()?'Stock mode uses the original class models and weapons without the showcase map.':'The live stage samples your equipped gear at startup. Repeated classes share their preset.'));
  function swap(d){change(()=>{let j=(sel+d+5)%5;[S.slots[sel],S.slots[j]]=[S.slots[j],S.slots[sel]];sel=j})}
 }
+function menuAnimationTarget(){
+ if(!globalThis.__studioAssetPack||!nativeMenuImported())return null;
+ const b=findBlock(tree(MAIN),'Background');
+ if(!b||!visibleControl(b)||!val(b,'image'))return null;
+ return nativeActionRow(MAIN,b,'image','image','Native menu background material')
+}
+function applyMenuAnimation(frames,fps,target){
+ if(target&&file(target.file)!==target.source)throw Error('The native background changed. Reopen its inspector before applying.');
+ const id=registerAnimatedTexture(frames,fps);
+ if(target){setNativeActionValue(target,id);S.menuAnimation=''}else S.menuAnimation=id;
+ S.mode='stage';checkAnimatedTextures(S);checkVisualUploads(S)
+}
 function background(){
  left.append(modeChoice());
- left.append(title('Scene'),indexList(['Default menu / showcase','Custom background','Photo overlay'],i=>{if(i&&!S.image){requested=i;$('photo').click()}else change(()=>S.mode=['stage','photo','overlay'][i])},['stage','photo','overlay'].indexOf(S.mode)));
+ left.append(title('Scene'),indexList(['Default menu / showcase','Custom background','Photo overlay'],i=>{if(i&&!S.image){requested=i;$('photo').click()}else change(()=>{S.mode=['stage','photo','overlay'][i];S.menuAnimation='';checkAnimatedTextures(S)})},['stage','photo','overlay'].indexOf(S.mode)));
  const upload=btn(S.image?'Replace image':'Choose image',()=>{requested=S.mode==='overlay'?2:1;$('photo').click()},'wide');
  right.append(el('h2','Menu background'),hint('PNG, JPEG or WebP. The image stays on this device.'),upload);
+ const animationTarget=menuAnimationTarget(),animationMaterial=S.menuAnimation||animationTarget?.value||'';
+ mountAnimationImport(right,{label:'Animated menu background',material:animationMaterial,apply:(frames,fps)=>change(()=>applyMenuAnimation(frames,fps,animationTarget),'Animated native menu background applied.')});
+ if(S.menuAnimation)right.append(btn('Remove animated background',()=>change(()=>{S.menuAnimation='';checkAnimatedTextures(S)}),'wide danger'));
+ else if(animationTarget&&animatedTextureId(animationTarget.value)&&S.animatedTextures?.[animatedTextureId(animationTarget.value)])right.append(btn('Restore imported background',()=>change(()=>{restoreNativeAction(animationTarget);checkAnimatedTextures(S)}),'wide'));
  if(S.image){
   right.append(field('Fill mode',select([['cover','Fill and crop'],['contain','Fit inside'],['stretch','Stretch'],['center','Original size'],['tile','Tile']],S.fit,v=>change(()=>S.fit=v))),range(S,'panX','Horizontal focus'),range(S,'panY','Vertical focus'),range(S,'dim','Darken'),color(S,'matte','Empty space'));
   if(S.mode==='overlay')right.append(range(S,'opacity','Image opacity'));
   right.append(btn('Remove image',()=>change(()=>{S.mode='stage';S.image=''}),'wide danger'))
  }
- detail.append(el('h2','How the background works'),hint('A custom background is exported independently of player displays. Off leaves normal TF2 menu startup without the custom map. Stock models also need no map. Equipped showcase uses the custom stage; photo overlay blends over it.'),hint('Set the target resolution before exporting. The exporter bakes the crop into a TF2 texture.'));
+ detail.append(el('h2','How the background works'),hint('A custom background is exported independently of player displays. Off leaves normal TF2 menu startup without the custom map. Stock models also need no map. Equipped showcase uses the custom stage; photo overlay blends over it.'),hint('Static image crop is baked at the target resolution. Animated frames retain alpha and use native image-panel bounds; static crop settings do not change them.'));
 }
 function fonts(){return [...new Set(['HudFont_body',...childBlocks(findBlock(tree(SCHEME),'Fonts')).map(b=>b.name)])]}
 function props(f,b,keys){
@@ -6407,15 +6919,15 @@ function inspectLayer(){
  const b=info(l);
  const fixed=gameTab&&['cross','damage'].includes(l[3]);
  const runtime=gameTab&&['target','timer'].includes(l[3]),runtimeMenuVisibility=!gameTab&&globalThis.__studioAssetPack&&nativeMenuRuntimeVisibility(l);
- right.append(el('h2',(gameTab?gameNames:stockNames)[sel]),fileLabel(l[2]),
+ right.append(el('h2',(gameTab?gameNames:stockNames)[sel]),fileLabel(importedNativeBackground(l)?.id||l[2]),
   props(f,b,fixed?['visible']:l[3]==='target'?['ypos','tall']:['xpos','ypos','wide','tall','zpos',...(runtime||runtimeMenuVisibility||gameBackgroundLayer(l)||l[3]==='meterBg'?[]:['visible'])]));
  if(gameTab&&gameplayPinnedLayer(l))right.append(hint('This native HUD panel is pinned to another source control; edit its signed offsets or the anchor in the resource inspector. Independent canvas movement is disabled.'));
  if(runtimeMenuVisibility)right.append(hint('Visibility is controlled by TF2: this button appears in the applicable Main or Pause state.')); 
- if(!gameTab&&globalThis.__studioAssetPack&&nativeMenuRuntimeMove(l))right.append(hint(nativeMenuPinnedLayer(l)?'This control is pinned to another native element. Change its source offsets or move the anchor to reposition it.':'TF2 repositions this control at runtime relative to the exit/queue buttons; independent drag is disabled. Change size or edit the native resource.')); 
+ if(!gameTab&&globalThis.__studioAssetPack){const moveHint=nativeMenuMoveHint(l);if(moveHint)right.append(hint(moveHint))} 
  if(!gameTab&&globalThis.__studioAssetPack&&l[3]==='nativeImage'){inspectImages(l);inspectDecoration(l)}
  if(!gameTab)inspectNativeLayerOptions(l);
  if(!gameTab&&l[3]!=='nativeImage'&&![0,3,5,8].includes(sel))right.append(props(f,b,['labeltext','font']),field('Fill',input(asHex(val(b,'defaultBgColor_override','#000000')),v=>change(()=>patch(f,b,{defaultBgColor_override:rgb(v)})),'color')));
- right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,l[2]),'wide'));
+ right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,importedNativeBackground(l)?.id||l[2]),'wide'));
  if(gameTab){
   if(gameBackgroundLayer(l))inspectGameBackground(l);else inspectParentBackground(l);
   if(l[3]==='meterBg')inspectDecoration(l);
@@ -6811,6 +7323,7 @@ function resizeActive(m,dx,dy,e){
  if(o){o.w=w;o.h=h;o.x=clamp(Math.round(x-W/2),...limits(o,'x'));o.y=clamp(Math.round(y),...limits(o,'y'))}
  else{
   const l=list()[sel],b=info(l),values={};
+  if(globalThis.__studioAssetPack&&tab==='Menu & pause'){S.files={...m.prev.files};return nativeMenuResizeLayer(l,x,y,w,h,horizontal,vertical)}
   if(nativeSharedMoveLayer(l)){
    S.files={...m.prev.files};resizeNativeSharedLayer(l,w,h);return
   }
@@ -6843,6 +7356,7 @@ function groupMoveAnchor(raw,delta){
  return String(px(raw)+delta)
 }
 function groupMoveOwner(ref,l){
+ if(globalThis.__studioAssetPack&&ref.t==='Menu & pause'){const owner=nativeMenuMoveOwner(l,ref.scene||scene),i=menu.indexOf(owner);if(i>=0)return {t:ref.t,i}}
  if(contextPage(ref.t))return contextPageGroupOwner(ref,l);
  if(ref.t==='Gameplay'){
   const owner=l[3]==='meterBg'?l[5]:l[3]==='healthBg'?0:l[3]==='ammoBg'?2:-1;
@@ -6878,7 +7392,8 @@ function capturePageMoveGroup(refs=pageSelected()){
    const id=previewGeometryId(l),v=previewOffsets(l);
    candidates.push({r,l,rect,type:'preview',key:'preview:'+id,id,start:{...v}});continue
   }
-  if(globalThis.__studioAssetPack&&r.t==='Menu & pause'&&nativeMenuRuntimeMove(l)||scorePinnedLayer(l)||characterPinnedLayer(l)||contextPageFixed(l,r.t)){skipped.push(r);continue}
+  if(globalThis.__studioAssetPack&&r.t==='Menu & pause'){const axes=nativeMenuMoveAxes(l);if(!axes.length){skipped.push(r);continue}candidates.push({r,l,rect,type:'menuNative',key:l[1]+'|'+l[2],axes});continue}
+  if(scorePinnedLayer(l)||characterPinnedLayer(l)||contextPageFixed(l,r.t)){skipped.push(r);continue}
   if(r.t==='Gameplay'&&(['cross','damage'].includes(l[3])||gameplayPinnedLayer(l))){skipped.push(r);continue}
   if(l[3]==='stat'){
    const nodes=statNodes(l[2]).filter(Boolean).map(b=>({id:b.name,b})),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=scoreLayout().frame;
@@ -6892,7 +7407,7 @@ function capturePageMoveGroup(refs=pageSelected()){
   if(seen.has(c.key)){skipped.push(c.r);continue}seen.add(c.key);
   // Selected descendants follow their selected parent once via VGUI or preview geometry.
   let owner=c.l&&groupMoveOwner(c.r,c.l),inherited=false;
-  while(owner){const p=candidates.find(v=>samePageRef(v.r,owner));if(p){inherited=true;break}const l=owner.t==='Gameplay'?game[owner.i]:stockPages[owner.t]?.[owner.i];owner=l&&groupMoveOwner(owner,l)}
+  while(owner){const p=candidates.find(v=>samePageRef(v.r,owner));if(p){inherited=true;break}const l=owner.t==='Gameplay'?game[owner.i]:owner.t==='Menu & pause'?menu[owner.i]:stockPages[owner.t]?.[owner.i];owner=l&&groupMoveOwner(owner,l)}
   if(inherited){items.push({...c,type:'inherited'});continue}
   items.push(c)
  }
@@ -6912,7 +7427,7 @@ function moveNativePageGroup(group,dx,dy){
    else{restrict(0,-2048-x,2048-x);restrict(1,-1000-y,1000-y)}
   }else if(c.type==='stat'){
    const [x,y,r,b]=c.bounds;restrict(0,x-c.rect.x,r-c.rect.x-c.rect.w);restrict(1,y-c.rect.y,b-c.rect.y-c.rect.h)
-  }else if(c.type==='native'){if(!c.axes.includes('xpos'))restrict(0,0,0);if(!c.axes.includes('ypos'))restrict(1,0,0)
+  }else if(c.type==='native'||c.type==='menuNative'){if(!c.axes.includes('xpos'))restrict(0,0,0);if(!c.axes.includes('ypos'))restrict(1,0,0)
   }else if(c.type==='preview'){
    restrict(0,-2048-c.start.dx,2048-c.start.dx);restrict(1,-2048-c.start.dy,2048-c.start.dy)
   }
@@ -6922,6 +7437,7 @@ function moveNativePageGroup(group,dx,dy){
   if(c.type==='object'){c.r.o.x=c.start.x+dx;c.r.o.y=c.start.y+dy}
   else if(c.type==='preview')setPreviewGeometry(c.l,{...c.start,dx:c.start.dx+dx,dy:c.start.dy+dy});
   else if(c.type==='presetNative')moveNativePreset(c.l,dx,dy);
+  else if(c.type==='menuNative')nativeMenuMoveLayer(c.l,dx,dy);
   else if(c.type==='stat'){for(const n of c.nodes){const values={};if(dx)values.xpos=groupMoveAnchor(n.rawX,dx*n.factor);if(dy)values.ypos=groupMoveAnchor(n.rawY,dy*n.factor);if(Object.keys(values).length)patch(score,scoreDirect(statsPanel(),n.id),values)}}
   else if(c.type==='native'){
    const values={};if(dx&&c.axes.includes('xpos'))values.xpos=groupMoveAnchor(c.rawX,dx);if(dy&&c.axes.includes('ypos'))values.ypos=groupMoveAnchor(c.rawY,dy);
@@ -7012,7 +7528,7 @@ function movePointer(e){
  try{
   const free=e.altKey;m.lines=[];
   if(m.pageGroup){const f=m.frame;const gx=axis==='x'?0:magnetic(m,'x',dx,snap(f.x+dx,free)-f.x,free);const gy=axis==='y'?0:magnetic(m,'y',dy,snap(f.y+dy,free)-f.y,free);const result=moveNativePageGroup(m.pageGroup,gx,gy);m.result=result;m.changed=!!(result.dx||result.dy);draw();return}
-  if(a.resize){resizeActive(m,dx,dy,e)}else{
+  if(a.resize){const changed=resizeActive(m,dx,dy,e);if(changed===false){m.changed=false;draw();return}}else{
    const half=W/2;
    const bx=axis==='x'?a.x-half:Math.round(a.x-half+magnetic(m,'x',dx,snap(a.x-half+dx,free)-a.x+half,free));
    const by=axis==='y'?a.y:Math.round(a.y+magnetic(m,'y',dy,snap(a.y+dy,free)-a.y,free));
@@ -7021,6 +7537,7 @@ function movePointer(e){
    if(object){moveGroup(m.group,'x',bx+half-a.x);moveGroup(m.group,'y',by-a.y)}
    else{
     const l=list()[sel],b=info(l);
+    if(globalThis.__studioAssetPack&&tab==='Menu & pause'){S.files={...m.prev.files};m.changed=nativeMenuMoveLayer(l,Math.round(sx+half-a.x),Math.round(sy-a.y));draw();return}
     if(nativeSharedMoveLayer(l)){
      S.files={...m.prev.files};m.changed=moveNativeSharedLayer(l,Math.round(sx+half-a.x),Math.round(sy-a.y));draw();return;
     }else if(previewGeometryLayer(l)){
@@ -7402,7 +7919,7 @@ function populateStack(){
   defaults('Menu & pause',menu,stockNames);graphics(scene);
   if(scene==='Menu'){
    positions.forEach((p,i)=>item('Players',i,p+' / '+(db.names[S.slots[i]]||'Empty'),String(i+1),false,'',null,'Player displays'));
-   item('Background',0,[S.showPlayers&&!isStock()?'Live podium':'Normal menu','Custom background','Photo overlay'][['stage','photo','overlay'].indexOf(S.mode)],'BG',false,'',null,'Background')
+   item('Background',0,[S.menuAnimation?'Animated native background':S.showPlayers&&!isStock()?'Live podium':'Normal menu','Custom background','Photo overlay'][['stage','photo','overlay'].indexOf(S.mode)],'BG',false,'',null,'Background')
   }
  }
  for(const [id,{name,rows}] of groups)stack.append(makeLayerFolder(name,id,rows),...rows);
@@ -7446,7 +7963,7 @@ function workspace(){
  $('options').append(...[...detail.children].slice(0,detailTools));
  arrangePanel();
  if(!advanced&&['Menu','Pause'].includes(scene))$('options').append(btn(menuHeaderIndex()>=0?'Edit header':'Add header',editMenuHeader));
- if(!advanced&&scene==='Menu')$('options').append(modeChoice());
+ if(!advanced&&scene==='Menu')$('options').append(btn('Background',()=>showItem('Background',0)),modeChoice());
  $('options').hidden=!$('options').children.length;
  $('sourceDesk').hidden=!advanced;
  (advanced?$('sourceDesk'):$('inspect')).append(detail);
@@ -7750,12 +8267,12 @@ function containerRes(id,children,props={}){
  return wrap.slice(0,wrap.lastIndexOf('}'))+'\n'+children+'\t}\n'
 }
 function compileVisibility(){
- if(globalThis.__studioAssetPack&&!menuTexture()&&!hasGraphics('Pause')&&!(S.showPlayers&&isStock()&&S.slots.some(Boolean))&&!S.buttons.some(b=>b.show))return file(GM);
+ if(globalThis.__studioAssetPack&&!menuTexture()&&!S.menuAnimation&&!hasGraphics('Pause')&&!(S.showPlayers&&isStock()&&S.slots.some(Boolean))&&!S.buttons.some(b=>b.show))return file(GM);
  const src=file(GM),root=childBlocks(parseKv(src))[0];
  if(!root)throw Error('Missing GameMenu resource root.');
  let text='';
  const register=(id,target,cmd='engine ',label='')=>{text+=block(id,{label,command:cmd,[target==='Pause'?'OnlyInGame':'OnlyAtMenu']:1})};
- if(menuTexture()||S.showPlayers&&isStock()&&S.slots.some(Boolean))register(generatedPanel('StudioMenuArt'),'Menu');
+ if(menuTexture()||S.menuAnimation||S.showPlayers&&isStock()&&S.slots.some(Boolean))register(generatedPanel('StudioMenuArt'),'Menu');
  if(hasGraphics('Pause'))register(generatedPanel('StudioPauseArt'),'Pause');
  S.buttons.forEach((b,i)=>{if(b.show)register(generatedPanel('StudioButton')+i,buttonPageOf(b),trigger(b,i),b.display==='icon'?'':b.label);if(b.show&&b.popup)register(generatedPanel('StudioPopup')+i+'Page',buttonPageOf(b))});
  const output=src.slice(0,root.close)+text+src.slice(root.close);parseKv(output);return output
@@ -7824,7 +8341,7 @@ let requested=1;
 $('photo').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
  try{if(f.size>24000000||!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Choose a PNG, JPEG or WebP under 24 MB.');
  const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});await loadImage(url);
- change(()=>{S.image=url;S.mode=requested===2?'overlay':'photo'},'Background ready')}catch(e){warn(e)}
+ change(()=>{S.image=url;S.mode=requested===2?'overlay':'photo';S.menuAnimation='';checkAnimatedTextures(S)},'Background ready')}catch(e){warn(e)}
 };
 $('hudName').onchange=()=>{const name=$('hudName').value;if(!validHudName(name)){warn('Use a valid Windows folder name (letters, numbers, space, underscore or hyphen).');$('hudName').value=S.hudName;return}change(()=>{S.hudName=name},'HUD name updated')};
 $('save').onclick=()=>{try{if(draft)throw Error('Apply source changes first.');validate(S);download(new Blob([JSON.stringify(S)],{type:'application/json'}),'My-HUD.json');dirty=false;noticeStudio('Design saved. Open the JSON here to continue.')}catch(e){warn(e)}};
