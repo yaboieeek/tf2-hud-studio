@@ -690,8 +690,9 @@ const menu=[
 const list=()=>stockPages[tab]||(tab==='Menu & pause'?menu:game);
 // Older designs may intentionally omit stock blocks using the source editor.
 const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg'].includes(l[3])),...menu.slice(0,9)];
-function hasControl(l){return !!findBlock(tree(l[1]),l[2])}
-function info(l){const b=findBlock(tree(l[1]),l[2]);if(!b)throw Error('Missing '+l[2]);return b}
+function layerBlock(l){return l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):findBlock(tree(l[1]),l[2])}
+function hasControl(l){return !!layerBlock(l)}
+function info(l){const b=layerBlock(l);if(!b)throw Error('Missing '+l[2]);return b}
 function num(v,total,size=0){
  v=str(v).trim();
  const m=v.match(/^(cs|rs|p)([+-]?[\d.]+)([+-][\d.]+)?$/);
@@ -715,7 +716,7 @@ function controlParent(l){
  if(l[3]==='flag')return localRect(findBlock(tree(LAY),'HudObjectiveStatus'));
  return [0,0,W,H]
 }
-function pos(l){if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuRect(l,scene);return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
+function pos(l){if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuRect(l,scene);if(l[1]===score)return l[3]==='stat'?statRect(l[2]):scoreRect(info(l));return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
 function anchor(v,total,size,raw){const n=Math.round(v);return raw.startsWith('r')?'r'+Math.round(total-v):raw.startsWith('c')?'c'+Math.round(v-total/2):str(n)}
 function css(v,fallback='#e8dfca'){
  const root=tree(SCHEME),colors=findBlock(root,'Colors'),settings=findBlock(root,'BaseSettings');
@@ -1067,8 +1068,11 @@ function panelImage(b,rect,side='',tint=null){
  if(!sw||!sh||!dw||!dh)return sprite(key,rect,tint||css(val(b,'drawcolor'),null));
  const sx=[0,sw,img.width-sw,img.width],sy=[0,sh,img.height-sh,img.height];
  const dx=[x,x+dw,x+w-dw,x+w],dy=[y,y+dh,y+h-dh,y+h];
- for(let i=0;i<3;i++)for(let j=0;j<3;j++)
-  ctx.drawImage(img,sx[i],sy[j],sx[i+1]-sx[i],sy[j+1]-sy[j],dx[i],dy[j],dx[i+1]-dx[i],dy[j+1]-dy[j])
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++){
+  const source=[sx[i],sy[j],sx[i+1]-sx[i],sy[j+1]-sy[j]],dest=[dx[i],dy[j],dx[i+1]-dx[i],dy[j+1]-dy[j]];
+  if(source[2]<=0||source[3]<=0||dest[2]<=0||dest[3]<=0)continue;
+  if(tint&&tint!=='rgba(255,255,255,1)')sprite(key,dest,tint,source);else ctx.drawImage(img,...source,...dest)
+ }
 }
 function drawBorder(name,rect){
  if(name)panelImage(findBlock(findBlock(tree(SCHEME),'Borders'),name),rect)
@@ -2116,7 +2120,7 @@ function decorationKind(l){
  if(l[3]==='meterBg')return 'visibility';
  if(l[1]===MAIN&&l[3]==='nativeImage'&&['BackgroundFooter','FooterLine','TFLogoImage'].includes(l[2]))return 'visibility';
  if(l[3]==='chrome'&&((l[1]===characterFile&&['BackgroundHeader','BackgroundFooter','FooterLine','HeaderLine'].includes(l[2]))||(l[1]===equipmentFile&&l[2]==='TopLine')||(l[1]===itemPickerFile&&['TopLine','BottomLine'].includes(l[2]))))return 'visibility';
- if(l[1]===score&&scoreboardDecorations.has(l[2]))return 'visibility';
+ if(l[1]===score&&(scoreboardDecorations.has(l[2])||l[3]==='scoreDecoration'))return 'visibility';
  if(l[1]===score&&['BlueTeamImage','RedTeamImage'].includes(l[2]))return 'emblem';
  if(l[3]==='background'&&[[classPickerFile,'CharInfoLoadoutSubPanel'],[equipmentFile,'class_loadout_panel'],[itemPickerFile,'ItemSelectionPanel']].some(([f,id])=>l[1]===f&&l[2]===id))return 'paint';
  if(l[3]==='title'&&l[1]===characterFile&&l[2]==='character_info')return 'title';
@@ -2136,7 +2140,7 @@ function decorationVisible(l){
  const b=info(l),kind=decorationKind(l);
  if(kind==='gameBg')return gameBackgroundVisible(l);
  if(kind==='visibility')return visibleControl(b);
- if(kind==='emblem')return materialKey(val(b,'image'))!=='vgui/'+transparentBackground;
+ if(kind==='emblem')return scoreVisible(b)&&materialKey(val(b,'image'))!=='vgui/'+transparentBackground;
  if(kind==='paint')return val(b,'paintbackground')!=='0'&&paintKeys.slice(0,3).some(k=>val(b,k)&&schemeAlpha(val(b,k))>0);
  if(kind==='title')return schemeAlpha(val(b,'titlebarbgcolor_override'))>0;
  if(kind==='tabs')return val(b,'paintbackground')==='1'||['activeborder_override','normalborder_override'].some(k=>val(b,k)&&val(b,k).toLowerCase()!=='noborder');
@@ -2254,44 +2258,44 @@ const scoreColumns=[
  ['killstreak_image_width','Killstreak icon'],['nemesis_width','Domination / nemesis'],['score_width','Score'],
  ['class_width','Class'],['ping_width','Ping']
 ];
-const statsPanel=()=>findBlock(tree(score),'LocalPlayerStatsPanel');
-const statNodes=id=>[findBlock(statsPanel(),id+'Label'),findBlock(statsPanel(),id)];
-const statVisible=id=>statNodes(id).every(visibleControl);
+const statsPanel=()=>scoreNode('LocalPlayerStatsPanel');
+const statNodes=id=>scoreStatNodesFrom(statsPanel(),id);
+const statVisible=id=>statNodes(id).every(scoreVisible);
 function setStatVisible(id,visible){
  if(!scoreStats.some(([k])=>k===id)||statNodes(id).some(b=>!b))throw Error('Missing scoreboard stat '+id);
- for(const name of [id+'Label',id])patch(score,findBlock(statsPanel(),name),{visible:visible?1:0})
+ const names=statNodes(id).map(b=>b.name);for(const name of names)patch(score,scoreDirect(statsPanel(),name),{visible:visible?1:0})
 }
-function statParent(){return localRect(statsPanel(),localRect(findBlock(tree(score),'scores')))}
+function statParent(){return scoreRect(statsPanel())}
 function statRect(id){
  const nodes=statNodes(id).filter(Boolean);
  if(!nodes.length)return [0,0,0,0];
- const r=unionBox(nodes.map(b=>{const [x,y,w,h]=localRect(b,statParent());return {x,y,w,h}}));
+ const r=unionBox(nodes.map(b=>{const [x,y,w,h]=scoreRect(b);return {x,y,w,h}}));
  return [r.x,r.y,r.w,r.h]
 }
 function moveStat(id,dx,dy){
- const rect=statRect(id),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=localRect(findBlock(tree(score),'scores'));
+ const rect=statRect(id),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=scoreLayout().frame;
  const left=Math.max(ax,fx,0),top=Math.max(ay,fy,0),right=Math.min(ax+aw,fx+fw,W),bottom=Math.min(ay+ah,fy+fh,H);
  if(dx)dx=clamp(dx,Math.min(0,left-rect[0]),Math.max(0,right-rect[0]-rect[2]));
  if(dy)dy=clamp(dy,Math.min(0,top-rect[1]),Math.max(0,bottom-rect[1]-rect[3]));
- for(const name of [id+'Label',id]){
-  const b=findBlock(statsPanel(),name);if(!b)continue;
-  const parent=statParent(),[x,y,w,h]=localRect(b,parent),p={};
-  if(dx)p.xpos=anchor(x-parent[0]+dx,parent[2],w,val(b,'xpos'));
-  if(dy)p.ypos=anchor(y-parent[1]+dy,parent[3],h,val(b,'ypos'));
+ for(const name of statNodes(id).filter(Boolean).map(b=>b.name)){
+  const b=scoreDirect(statsPanel(),name);if(!b)continue;
+  const p={},factor=val(b,'pin_to_sibling')?-1:1;
+  if(dx)p.xpos=groupMoveAnchor(val(b,'xpos'),dx*factor);
+  if(dy)p.ypos=groupMoveAnchor(val(b,'ypos'),dy*factor);
   if(Object.keys(p).length)patch(score,b,p)
  }
 }
 function setColumnWidth(key,n){
  if(!scoreColumns.some(([k])=>k===key)||!Number.isInteger(n)||n<0||n>250)throw Error('Invalid scoreboard column width.');
- patch(score,findBlock(tree(score),'scores'),{[key]:n})
+ patch(score,scoreNode('scores'),{[key]:n})
 }
 function compactScoreStats(){
- const base=findBlock(parseKv(db.files[score]),'LocalPlayerStatsPanel');
+ const base=scoreFind(parseKv(db.files[score]),'LocalPlayerStatsPanel');
  const shown=scoreStats.filter(([id])=>statVisible(id));
  shown.forEach(([id],i)=>{
   const slot=scoreStats[i][0];
-  for(const suffix of ['Label','']){
-   const target=findBlock(statsPanel(),id+suffix),source=findBlock(base,slot+suffix);
+  for(let j=0;j<2;j++){
+   const target=statNodes(id)[j],source=scoreStatNodesFrom(base,slot)[j];
    if(target&&source)patch(score,target,Object.fromEntries(layoutKeys.map(k=>[k,val(source,k)])))
   }
  })
@@ -2326,7 +2330,7 @@ function inspectScoreStats(l){
 }
 function inspectScoreColumns(l){
  if(l[3]!=='frame'&&l[3]!=='players')return;
- const root=findBlock(tree(score),'scores'),base=findBlock(parseKv(db.files[score]),'scores');
+ const root=scoreNode('scores'),base=scoreFind(parseKv(db.files[score]),'scores');
  right.append(el('h3','Shared roster columns'),hint('Both teams use the native fixed column order. Zero width clips a column where the game permits; the name column automatically fills the space. Avatar and ping display can also depend on game settings.'));
  for(const [key,title] of scoreColumns){
   const n=px(val(root,key)),c=el('input');c.type='checkbox';c.checked=n>0;c.onchange=()=>change(()=>setColumnWidth(key,c.checked?px(val(base,key)):0));
@@ -2339,6 +2343,75 @@ function inspectScoreColumns(l){
 
 
 
+
+// Scoreboard: screen-relative frame, real VGUI sibling pins and case-insensitive control names.
+// PvP sample deliberately excludes duel/MvM/other runtime-only controls.
+const scoreCondition=b=>!b?.condition||/^\[\$(?:WIN32|WINDOWS)\]$/i.test(b.condition)||/^\[!\$(?:POSIX|LINUX|OSX|X360|PS3)\]$/i.test(b.condition);
+const scoreChildren=b=>childBlocks(b).filter(c=>scoreCondition(c)&&!/^if_/i.test(c.name));
+const scoreDirect=(b,id)=>scoreChildren(b).find(c=>c.name.toLowerCase()===id.toLowerCase())||scoreChildren(b).find(c=>val(c,'fieldName').toLowerCase()===id.toLowerCase());
+function scoreFind(b,id){
+ const direct=scoreDirect(b,id);if(direct)return direct;
+ for(const c of scoreChildren(b)){const v=scoreFind(c,id);if(v)return v}
+}
+const scoreNode=id=>scoreFind(tree(score),id);
+let scoreLayoutCache;
+function scoreLayout(){
+ const src=tree(score),prior=scoreLayoutCache;
+ if(prior?.src===src&&prior.w===W&&prior.h===H)return prior;
+ const wrapper=scoreChildren(src).find(b=>scoreDirect(b,'scores')),root=scoreDirect(wrapper,'scores');
+ const viewport=[0,0,W,H],frame=root?nativeMenuLocalRect(root,viewport):viewport,rects=new Map(),parents=new Map(),owners=new Map();
+ function walk(nodes,parent,owner,top=false){
+  const local=new Map();
+  for(const b of nodes){
+   const r=top&&b===root?frame:nativeMenuPinnedRect(b,parent,nodes,local);
+   rects.set(b,r);parents.set(b,b===root?viewport:parent);owners.set(b,owner);
+   walk(scoreChildren(b),r,b)
+  }
+ }
+ walk(scoreChildren(wrapper),frame,root,true);
+ return scoreLayoutCache={src,w:W,h:H,root,wrapper,frame,rects,parents,owners}
+}
+const scoreRect=b=>scoreLayout().rects.get(b)||[0,0,0,0];
+const scorePinnedLayer=l=>l?.[1]===score&&hasControl(l)&&!!nativeMenuValue(info(l),'pin_to_sibling');
+function scoreVisible(b){
+ if(!b||nativeMenuValue(b,'visible','1')==='0'||!scoreCondition(b))return false;
+ const layout=scoreLayout(),parent=layout.owners.get(b);
+ return b===layout.root||!parent||parent===b||scoreVisible(parent)
+}
+function scoreStatNodesFrom(root,id){
+ const original=scoreDirect(root,id),label=scoreDirect(root,id+'Label'),token=val(original,'labelText','%'+id.toLowerCase()+'%').toLowerCase();
+ const aliases=scoreChildren(root).filter(b=>b!==original&&nativeMenuValue(b,'labelText').toLowerCase()===token);
+ // Use the authored replacement even after hiding it in the editor; do not resurrect an off-screen stock value.
+ const value=aliases.find(b=>nativeMenuValue(b,'visible','1')!=='0')||(original&&nativeMenuValue(original,'visible','1')!=='0'?original:aliases[0]||original);
+ return [label,value]
+}
+function scoreSample(b,fallback=''){
+ const values={blueteamname:'BLU',redteamname:'RED',blueteamscore:'2',redteamscore:'1',blueteamplayercount:teamSize+' players',redteamplayercount:teamSize+' players',servertime:'12:34',servertimeleft:'12:34',server:'Community server (sample)',mapname:mode==='CTF'?'ctf_2fort':mode==='KOTH'?'koth_viaduct':'cp_foundry',playername:db.names[role],playerscore:'35',spectators:'',waitingtoplay:''};
+ const label=nativeMenuValue(b,'labelText',fallback);return /%[a-z0-9_]+%/i.test(label)?label.replace(/%([a-z0-9_]+)%/gi,(_,k)=>values[k.toLowerCase()]??fallback):stockText(label,fallback);
+}
+function extraScoreRows(){
+ const root=scoreChildren(tree(score)).find(b=>scoreDirect(b,'scores'));
+ const seen=new Set(stockPages.Scoreboard.map(l=>l[2].toLowerCase())),rows=[];
+ const skip=/^(?:localplayerduelstatspanel|mvmscoreboard|classmodelpanel|classimage)$/i;
+ const scan=b=>{
+  for(const c of scoreChildren(b)){
+   if(skip.test(c.name)||c.name.toLowerCase()==='localplayerstatspanel')continue;
+   if(!seen.has(c.name.toLowerCase())&&c.name.length<=100&&nativeMenuValue(c,'wide')!==''&&nativeMenuValue(c,'ControlName')){
+    const ctrl=nativeMenuValue(c,'ControlName'),kind=/label/i.test(ctrl)?'label':/sectionedlistpanel/i.test(ctrl)?'players':/imagepanel/i.test(ctrl)?'scoreVisual':/editablepanel|panel/i.test(ctrl)?'scoreVisual':'';
+    if(kind){const safeDecor=kind==='scoreVisual'&&!scoreChildren(c).some(x=>val(x,'ControlName'))&&!val(c,'command')&&/bg|background|divider|line|strip/i.test(c.name);
+     rows.push([c.name,score,c.name,safeDecor?'scoreDecoration':kind,'',kind==='label'?labelKeys:[...layoutKeys,'visible','image','drawcolor','fillcolor','bgcolor_override','paintbackground','paintborder','border']]);seen.add(c.name.toLowerCase())}
+   }
+   if(c!==scoreDirect(root,'scores'))scan(c)
+  }
+ };
+ if(root)scan(root);return rows
+}
+function scoreDrawBorder(name,rect){
+ if(!name)return;
+ const borders=scoreDirect(tree(SCHEME),'Scheme')||tree(SCHEME);
+ const b=scoreDirect(scoreFind(borders,'Borders'),name);if(!b)return;
+ panelImage(b,rect,'',css(val(b,'color'),null))
+}
 
 const characterFile=UI+'charinfopanel.res',classPickerFile=UI+'charinfoloadoutsubpanel.res';
 const equipmentFile=UI+'classloadoutpanel.res',itemPickerFile=UI+'itemselectionpanel.res';
@@ -2465,7 +2538,7 @@ const stockPages={
  ]
 };
 const editableScreens={
- Scoreboard:'Choose local footer stats, move their pairs and configure native roster column widths. TF2 supplies values and fixes roster column order.',
+ Scoreboard:'Native PvP scoreboard with sample rosters, scores and statistics. TF2 fixes the roster column order; imported sibling-pin layout and source colors are preserved.',
  Loadout:'Drag utility tiles to move them in the game. Individual class geometry is preview only; shared spacing exports to TF2.',
  Equipment:'Native layout follows game-controlled positions and stock samples. Experimental preview shows editor-only offsets, art and visibility; these are not exported. Live inventory/model are not simulated.',
  Items:'The item picker opened from an equipment slot. TF2 supplies the inventory, filtering and page count.'
@@ -2478,8 +2551,9 @@ function inspectStockPage(){
  if(!hasControl(l))return missingControl(l);
  const b=info(l);
  right.append(el('h2',l[0]),fileLabel(l[1]+' / '+l[2]),props(l[1],b,l[5]),
-  btn('Inspect resource',()=>openRes(l[1],l[2]),'wide'),
+  btn('Inspect resource',()=>openRes(l[1],l[1]===score?b.name:l[2]),'wide'),
   btn('Revert this file',()=>resetResource(l[1]),'wide'),hint(editableScreens[scene]));
+ if(scorePinnedLayer(l))right.append(hint('This native control is pinned to a sibling. Edit its source offsets here; the anchor determines its actual position. Negative pinned offsets move right/down.'));
  if(previewHideable(l))right.append(previewEditingAllowed()?btn(effectivePreviewHidden(l)?'Restore preview layer':'Delete preview layer',()=>change(()=>setPreviewHidden(l,!effectivePreviewHidden(l))),'wide'):btn('Open Experimental preview to hide sample',()=>setExperimentalMode(true),'wide'),hint('Preview visibility only. TF2 native controls, values and layout are unchanged.'));
  inspectDecoration(l);inspectShortcutGeometry(l);inspectImages(l);inspectPreviewGeometry(l);inspectScoreStats(l);inspectScoreColumns(l);inspectPresets(l);inspectNativeLoadout(l);
  if(l[2]==='BackgroundHeader')right.append(hint('The body covers the lower part of this shared header. Edit its full width and height in the inspector.'));
@@ -2495,7 +2569,7 @@ function inspectStockPage(){
  }
 }
 function stockParent(l){
- if(scene==='Scoreboard')return l[3]==='stat'?statParent():l[3]==='frame'?[0,0,W,H]:localRect(info(stockPages.Scoreboard[0]));
+ if(scene==='Scoreboard')return l[3]==='stat'?statParent():scoreLayout().parents.get(info(l))||[0,0,W,H];
  const frame=localRect(findBlock(tree(characterFile),'character_info'));
  if(l[1]===characterFile)return scene==='Equipment'&&l[2]==='HeaderLine'?characterSheetRect(frame):frame;
  const picker=scene==='Equipment'?equipmentPageRect(frame):localRect(findBlock(tree(classPickerFile),'CharInfoLoadoutSubPanel'),frame);
@@ -2520,16 +2594,16 @@ function itemImage(style,weapon,x,y,w,sample=null){
 }
 function drawStockPage(cleanView){
  const page=stockPages[scene],isScore=scene==='Scoreboard',isPicker=scene==='Loadout';
- if(isScore)drawGame(true);
+ if(isScore)matchBackdrop();
  else if(hasControl(page[0])&&decorationVisible(page[0]))box(0,0,W,H,css(val(info(page[0]),'bgcolor_override')));
  else matchBackdrop();
  if(!hasControl(page[0]))return;
- const root=info(page[0]),rootRect=isScore?localRect(root):stockParent(page[0]);
+ const root=info(page[0]),rootRect=isScore?scoreLayout().frame:stockParent(page[0]);
  const cream=css('TanLight'),effects=[],captionHits=[];
  const frame=isScore?rootRect:stockParent(loadoutFooter),titleRect=[frame[0],frame[1],frame[2],rootRect[1]-frame[1]];
  const frameRoot=isScore?null:findBlock(tree(characterFile),'character_info');
  const paint=page.map((l,i)=>({l,i}));
- if(isScore){const move=(id,target,after=false)=>{const index=paint.findIndex(v=>v.l[2]===id);if(index<0)return;const [layer]=paint.splice(index,1);const at=paint.findIndex(v=>v.l[2]===target);paint.splice(Math.max(0,at+(after?1:0)),0,layer)};move('ShadedBar','MainBG');move('ServerTimeLeftInsetBG','TimerBG',true)}
+ if(isScore){const move=(id,target,after=false)=>{const index=paint.findIndex(v=>v.l[2]===id);if(index<0)return;const [layer]=paint.splice(index,1);const at=paint.findIndex(v=>v.l[2]===target);paint.splice(Math.max(0,at+(after?1:0)),0,layer)};move('ShadedBar','MainBG');move('ServerTimeLeftInsetBG','TimerBG',true);if(db.customResources?.includes(score))paint.sort((a,b)=>{const z=l=>l[3]==='frame'?-1000:l[3]==='stat'?3:px(nativeMenuValue(hasControl(l)?info(l):null,'zpos'));return z(a.l)-z(b.l)})}
  if(isPicker){const focus=classButtonOrder.findIndex(([who])=>who===classFocusRole()),first=paint.findIndex(v=>v.l[3]==='classButton');
   const sorted=paint.slice(first,first+9).map((v,i)=>({...v,d:Math.abs(i-focus)})).sort((a,b)=>b.d-a.d);paint.splice(first,9,...sorted)
  }
@@ -2538,10 +2612,11 @@ function drawStockPage(cleanView){
   if(l[3]==='presetButton'&&effectivePreviewHidden(stockPages.Equipment.find(v=>v[3]==='presets')))return;
   const b=info(l),kind=l[3],g=(k,d)=>val(b,k,d);
   if(kind==='emblem'&&!decorationVisible(l))return;
-  if(!['slotStyle','itemStyle','card','stat','presetButton'].includes(kind)&&!visibleControl(b))return;
-  if(kind==='stat'&&!statNodes(l[2]).some(visibleControl))return;
+  if(!['slotStyle','itemStyle','card','stat','presetButton'].includes(kind)&&!(isScore?scoreVisible(b):visibleControl(b)))return;
+  if(kind==='stat'&&!statNodes(l[2]).some(scoreVisible))return;
   const parent=stockParent(l);
-  let [x,y,w,h]=localRect(b,parent);
+  let [x,y,w,h]=isScore?scoreRect(b):localRect(b,parent);
+  if(isScore&&kind!=='stat'&&kind!=='statistics'&&(w<=0||h<=0||x>=W||y>=H||x+w<=0||y+h<=0))return;
   const sample=typeof l[4]==='function'?l[4]():l[4];
   switch(kind){
    case 'frame':{
@@ -2570,17 +2645,20 @@ function drawStockPage(cleanView){
    }
    case 'panel':
     if(g('paintbackground','1')!=='0'&&g('bgcolor_override'))box(x,y,w,h,css(g('bgcolor_override')));
-    if(g('paintborder','1')!=='0')drawBorder(g('border'),[x,y,w,h]);
+    if(g('paintborder','1')!=='0')(isScore?scoreDrawBorder:drawBorder)(g('border'),[x,y,w,h]);
     break;
+   case 'scoreDecoration':case 'scoreVisual':{
+    const rect=[x,y,w,h];if(g('fillcolor'))box(...rect,css(g('fillcolor')));if(g('paintbackground','1')!=='0'&&g('bgcolor_override'))box(...rect,css(g('bgcolor_override')));if(g('image'))panelImage(b,rect);if(g('paintborder','1')!=='0')scoreDrawBorder(g('border'),rect);break
+   }
    case 'fill':box(x,y,w,h,css(g('fillcolor')));break;
    case 'image':case 'emblem':panelImage(b,[x,y,w,h]);break;
    case 'prompt':
     y=parent[1]+px(val(root,'selectlabely_default'));
     hudLabel(b,stockText(g('labelText'),sample),[x,y,w,h],cream);break;
    case 'label':{
-    const shadow=findBlock(tree(l[1]),l[2]+'Dropshadow');
-    if(visibleControl(shadow))hudLabel(shadow,sample,localRect(shadow,parent));
-    const caption=stockText(g('labelText',sample),sample).replace(/%loadoutclass%/gi,db.names[role]);
+    const shadow=isScore?scoreNode(l[2]+'Dropshadow'):findBlock(tree(l[1]),l[2]+'Dropshadow');
+    if(!isScore&&visibleControl(shadow))hudLabel(shadow,sample,localRect(shadow,parent));else if(isScore&&!db.customResources?.includes(score)&&scoreVisible(shadow))hudLabel(shadow,sample,scoreRect(shadow));
+    const caption=isScore?scoreSample(b,sample):stockText(g('labelText',sample),sample).replace(/%loadoutclass%/gi,db.names[role]);
     hudLabel(b,caption,[x,y,w,h],cream);break
    }
    case 'button':case 'toggle':drawButton(b,[x,y,w,h],sample);break;
@@ -2651,19 +2729,21 @@ function drawStockPage(cleanView){
    case 'stat': {
     const id=l[2],nodes=statNodes(id),rect=statRect(id);
     ctx.save();ctx.beginPath();ctx.rect(...rootRect);ctx.clip();ctx.beginPath();ctx.rect(...parent);ctx.clip();
-    for(const [j,node] of nodes.entries())if(visibleControl(node))hudLabel(node,j?sample:stockText(val(node,'labelText'),l[0]),localRect(node,parent));ctx.restore();
+    for(const [j,node] of nodes.entries())if(scoreVisible(node))hudLabel(node,j?sample:stockText(val(node,'labelText'),l[0]),scoreRect(node));ctx.restore();
     [x,y,w,h]=rect; // stock labels overlap vertically; target the actual centered row text
     if(h>12){y+=(h-10)/2;h=10}
     break
    }
    case 'players': {
-    const blue=l[2].startsWith('Blue'),own=blue===(team==='BLU');
+    const blue=/^blue/i.test(l[2]),own=blue===(team==='BLU');
     const unit=k=>Math.max(0,px(val(root,k))),row=px(g('linespacing')),gap=px(g('linegap'));
     const widths=scoreColumns.flatMap(([k])=>k==='nemesis_width'?[unit(k),unit(k)]:[unit(k)]);
     const [medal,avatar,space,streak,streakIcon,dom,nem,points,cls,ping]=widths;
     const nameWidth=Math.max(0,w-widths.reduce((a,b)=>a+b,0)-space-10);
     const cols=[['medal',medal],['avatar',avatar],['spacer',space],['name',nameWidth],['killstreak',streak],['killstreak_icon',streakIcon],['domination',dom],['nemesis',nem],['score',points],['class',cls],['ping',ping]];
-    const font='ScoreboardSmall',size=fontHeight(font,10),fg=css(blue?'TeamBlue':'TeamRed');
+    const font=g('font','ScoreboardSmall'),size=fontHeight(font,10),fg=css(g('fgcolor'),css(blue?'TeamBlue':'TeamRed'));
+    if(row<=0)break;
+    ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
     for(let j=-1;j<teamSize;j++){
      const cy=y+row/2+(j+1)*row+(j>=0?gap:0);
      if(cy+row/2>y+h)break;
@@ -2680,7 +2760,7 @@ function drawStockPage(cleanView){
       tx+=cw
      }
     }
-    break
+    ctx.restore();break
    }
    case 'slotStyle':case 'itemStyle':case 'promptPosition':return
   }
@@ -2689,7 +2769,7 @@ function drawStockPage(cleanView){
  if(!isPicker&&!isScore&&scene!=='Equipment')drawTitle(titleRect);
  if(isScore){
   const image=findBlock(tree(score),'ClassImage');
-  if(image)sprite(classImage(role,team==='RED'?'red':'blue'),localRect(image,rootRect))
+  if(image&&(!db.customResources?.includes(score)||scoreVisible(image)))sprite(classImage(role,team==='RED'?'red':'blue'),scoreRect(image))
  }
  effects.forEach(args=>hit(...args));
  for(const [i,rect] of captionHits){const h=hits.find(v=>v.kind===scene&&v.i===i);if(h)h.caption=rect}
@@ -4454,7 +4534,7 @@ function transformBox(){
  if(tab==='Layers'&&eligible(activeArt()))return bounds(activeArt());
  const layer=stockPages[tab]?.[sel];
  // The stock header extends behind the opaque body; use its full numeric size, not clipped canvas bounds, to resize.
- if(layer?.[2]==='BackgroundHeader')return;
+ if(layer?.[2]==='BackgroundHeader'||scorePinnedLayer(layer))return;
  if(nativeSharedMoveLayer(layer)&&!['card','presets','presetButton'].includes(layer[3]))return;
  const keys=layer?.[5];
  if(tab==='Buttons'||tab==='Menu & pause'||tab==='Gameplay'&&(gameBackgroundLayer(game[sel])||game[sel]?.[3]==='meterBg')||previewGeometryLayer(layer)||keys?.includes('xpos')&&keys.includes('wide'))return hits.find(h=>h.kind===tab&&h.i===sel)
@@ -4556,11 +4636,11 @@ function capturePageMoveGroup(refs=pageSelected()){
    const id=previewGeometryId(l),v=previewOffsets(l);
    candidates.push({r,l,rect,type:'preview',key:'preview:'+id,id,start:{...v}});continue
   }
-  if(globalThis.__studioAssetPack&&r.t==='Menu & pause'&&nativeMenuRuntimeMove(l)){skipped.push(r);continue}
+  if(globalThis.__studioAssetPack&&r.t==='Menu & pause'&&nativeMenuRuntimeMove(l)||scorePinnedLayer(l)){skipped.push(r);continue}
   if(r.t==='Gameplay'&&['cross','damage'].includes(l[3])){skipped.push(r);continue}
   if(l[3]==='stat'){
-   const nodes=[l[2]+'Label',l[2]].map(id=>({id,b:findBlock(statsPanel(),id)})).filter(v=>v.b),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=localRect(findBlock(tree(score),'scores'));
-   candidates.push({r,l,rect,type:'stat',key:'stat:'+l[2],nodes:nodes.map(({id,b})=>({id,rawX:val(b,'xpos','0'),rawY:val(b,'ypos','0')})),bounds:[Math.max(ax,fx,0),Math.max(ay,fy,0),Math.min(ax+aw,fx+fw,W),Math.min(ay+ah,fy+fh,H)]});continue
+   const nodes=statNodes(l[2]).filter(Boolean).map(b=>({id:b.name,b})),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=scoreLayout().frame;
+   candidates.push({r,l,rect,type:'stat',key:'stat:'+l[2],nodes:nodes.map(({id,b})=>({id,rawX:val(b,'xpos','0'),rawY:val(b,'ypos','0'),factor:val(b,'pin_to_sibling')?-1:1})),bounds:[Math.max(ax,fx,0),Math.max(ay,fy,0),Math.min(ax+aw,fx+fw,W),Math.min(ay+ah,fy+fh,H)]});continue
   }
   const axes=r.t==='Gameplay'&&l[3]==='target'?['ypos']:stockPages[r.t]?(l[5]||[]).filter(k=>['xpos','ypos'].includes(k)):['xpos','ypos'];
   if(!axes.length){skipped.push(r);continue}
@@ -4600,7 +4680,7 @@ function moveNativePageGroup(group,dx,dy){
   if(c.type==='object'){c.r.o.x=c.start.x+dx;c.r.o.y=c.start.y+dy}
   else if(c.type==='preview')setPreviewGeometry(c.l,{...c.start,dx:c.start.dx+dx,dy:c.start.dy+dy});
   else if(c.type==='presetNative')moveNativePreset(c.l,dx,dy);
-  else if(c.type==='stat'){for(const n of c.nodes){const values={};if(dx)values.xpos=groupMoveAnchor(n.rawX,dx);if(dy)values.ypos=groupMoveAnchor(n.rawY,dy);if(Object.keys(values).length)patch(score,findBlock(statsPanel(),n.id),values)}}
+  else if(c.type==='stat'){for(const n of c.nodes){const values={};if(dx)values.xpos=groupMoveAnchor(n.rawX,dx*n.factor);if(dy)values.ypos=groupMoveAnchor(n.rawY,dy*n.factor);if(Object.keys(values).length)patch(score,scoreDirect(statsPanel(),n.id),values)}}
   else if(c.type==='native'){
    const values={};if(dx&&c.axes.includes('xpos'))values.xpos=groupMoveAnchor(c.rawX,dx);if(dy&&c.axes.includes('ypos'))values.ypos=groupMoveAnchor(c.rawY,dy);
    if(Object.keys(values).length)patch(c.l[1],info(c.l),values)
@@ -4614,7 +4694,7 @@ const popup=$('popup');
 function dismiss(){popup.hidden=true;popup.replaceChildren()}
 function selectOnly(a){
  if(globalThis.__studioAssetPack&&a.kind==='Menu & pause'&&!a.resize&&nativeMenuRuntimeMove(menu[a.i]))return true;
- if(stockPages[a.kind]){const l=stockPages[a.kind][a.i];return !nativeSharedMoveLayer(l)&&!previewGeometryLayer(l)&&l[3]!=='stat'&&!l[5].includes('xpos')}
+ if(stockPages[a.kind]){const l=stockPages[a.kind][a.i];return scorePinnedLayer(l)||!nativeSharedMoveLayer(l)&&!previewGeometryLayer(l)&&l[3]!=='stat'&&!l[5].includes('xpos')}
  return a.kind==='Gameplay'&&['cross','damage'].includes(game[a.i][3])
 }
 function hitUnder(x,y,multi=false){
@@ -4981,7 +5061,7 @@ function defaultFolder(t,i,l){
  if(t==='Scoreboard'){
   if(['statistics','stat'].includes(kind))return 'Player statistics';
   if(kind==='players'||/PlayerList|Columns/i.test(id))return 'Team rosters';
-  if(/^(Blue|Red)/.test(id))return 'Team headers';
+  if(/^(?:bh_)?(?:BGscore)?(?:Blue|Red)/i.test(id))return 'Team headers';
   return 'Scoreboard frame & details'
  }
  if(t==='Loadout'){
@@ -5056,7 +5136,7 @@ function populateStack(){
    if(t==='Menu & pause'&&!nativeHere(i))return;
    if(!hasControl(l))return;
    const folder=defaultFolder(t,i,l);
-   item(t,i,names[i],'UI',previewHideable(l)?effectivePreviewHidden(l):decorativeLayer(l)?!decorationVisible(l):globalThis.__studioAssetPack&&t==='Menu & pause'&&nativeMenuRuntimeVisibility(l)?false:val(info(l),'visible')==='0',l[2],null,folder);
+   item(t,i,names[i],'UI',previewHideable(l)?effectivePreviewHidden(l):decorativeLayer(l)?!decorationVisible(l):globalThis.__studioAssetPack&&t==='Menu & pause'&&nativeMenuRuntimeVisibility(l)?false:t==='Scoreboard'&&l[3]==='stat'?!statVisible(l[2]):val(info(l),'visible')==='0',l[2],null,folder);
    if(t==='Gameplay'&&(i===0||i===2)){
     for(const [name,id] of i===0?[['Health value','PlayerStatusHealthValue']]:[['Clip count','AmmoInClip'],['Reserve ammo','AmmoInReserve']])
      item('Resource',-1,name,'↳',false,id,()=>openRes(i===0?pfile:afile,id),folder)
@@ -5521,7 +5601,7 @@ function prepareBaseline(){
 async function start(){
  db=globalThis.__studioAssetPack.database;
  if(!globalThis.__studioAssetPack)prepareBaseline();
- else {const extra=extraNativeMenuRows();menu.push(...extra);stockNames.push(...extra.map(l=>l[0]));menuGlyphs.push(...extra.map(()=> 'sliders'))}
+ else {const extra=extraNativeMenuRows();menu.push(...extra);stockNames.push(...extra.map(l=>l[0]));menuGlyphs.push(...extra.map(()=> 'sliders'));stockPages.Scoreboard.push(...extraScoreRows())}
  const font=new FontFace('Barlow',bytes(db.fixed['resource/fonts/barlowcondensed-semibold.ttf']).buffer);try{await font.load();document.fonts.add(font)}catch(e){console.warn('Preview font unavailable',e)}
  await setupIcons();
  await Promise.all(Object.entries(preview.fonts).map(async ([name,data])=>{
