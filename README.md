@@ -1,15 +1,16 @@
 # TF2 HUD Studio - hosted editor
 
-Unofficial fan-made, noncommercial HUD editing tool for Team Fortress 2. This static site contains the editor code only; it does not redistribute Valve retail resource archives, extracted textures/fonts, localization files, screenshots, maps, or music.
+Unofficial fan-made, noncommercial HUD editing tool for Team Fortress 2. This static site contains editor/generator code and licensed Font Awesome/Barlow assets. It does not redistribute Valve retail resource archives, extracted textures/fonts, localization files, screenshots, maps, or music.
 
 ## First use
 
-1. Keep a compatible local portable HUD-Studio.html from your own TF2 setup. The current compatible version has the native Screens and Text tabs.
-2. Download make-local-pack.mjs from this site and install Node.js (v22 or newer recommended). Run locally:
-       node make-local-pack.mjs "path/to/HUD-Studio.html" "HUD-Studio-Local-Assets.hudpack"
-3. Open this site and choose that .hudpack file. The file is decoded in your browser and cached in browser-local IndexedDB. No asset pack or design is uploaded. You can forget the cached pack using the Asset pack button. If browser storage is disabled, import again next session.
+1. Download HUD-Studio-Pack-Generator.zip from the site and extract it to a normal folder. Install Node.js 22+ if needed (https://nodejs.org/en/download/).
+2. Double-click Generate-Pack.cmd. It detects the game through your local Steam libraries or asks you to paste the Team Fortress 2 folder. No existing HUD or portable editor is required. The generator prints the exact .hudpack path beside the launcher.
+3. Open the site and choose that .hudpack. The file is decoded in your browser and cached in browser-local IndexedDB. No asset pack or design is uploaded. You can forget the cached pack using the Asset pack button. If browser storage is disabled, import again next session.
 
-The converter does not create a pack directly from a Steam installation yet; it converts a compatible local portable editor you already have. Keep asset packs private. Do not upload retail game assets, private designs, or packs to this repository. Only load packs and designs you created or trust.
+Advanced: run node hud-projects/podium-probe/studio/generate-stock-pack.mjs "path/to/Team Fortress 2" "output.hudpack" from the extracted generator. For users with a compatible portable HUD-Studio.html, the older make-local-pack.mjs converter remains available.
+
+Keep asset packs private. Do not upload retail game assets, private designs, or packs to this repository. Only load packs and designs you created or trust. The generator reads stock resources, not Steam inventory or custom mods; it never modifies TF2.
 
 ## Editor and export
 

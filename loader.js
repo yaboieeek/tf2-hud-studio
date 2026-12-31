@@ -6,7 +6,7 @@
  const b64=v=>typeof v==='string'&&v.length<=32*1024*1024&&/^[A-Za-z0-9+/]*={0,2}$/.test(v);
  const safePath=p=>typeof p==='string'&&p.length<=220&&/^[a-z0-9_./ -]+$/i.test(p)&&!p.split('/').some(s=>!s||s.trim()!==s||s.endsWith('.')||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s));
  const fixedPath=p=>['info.vdf','scripts/hudanimations_manifest.txt','resource/fonts/barlowcondensed-semibold.ttf'].includes(p)||/^materials\/vgui\/(?:cs2_|five_)[a-z0-9_]+\.(?:vmt|vtf)$/i.test(p);
- const resourcePath=p=>safePath(p)&&(/^(?:resource|scripts)\/.+\.res$/i.test(p)||['scripts/hudanimations_tf.txt','scripts/hudanimations_custom.txt','scripts/mod_textures.txt'].includes(p));
+ const resourcePath=p=>safePath(p)&&(/^(?:resource|scripts)\/.+\.res$/i.test(p)||['scripts/hudanimations_tf.txt','scripts/hudanimations_custom.txt','scripts/hudanimations_manifest.txt','scripts/hudanimations.txt','scripts/chapterbackgrounds.txt','scripts/mod_textures.txt'].includes(p));
  function validatePack(p){
   if(!isObj(p)||p.format!==FORMAT||!isObj(p.database)||!isObj(p.preview)||!isObj(p.localization))throw Error('Choose a compatible HUD Studio local asset pack.');
   const d=p.database,q=p.preview;
@@ -38,18 +38,25 @@
  function setup(message=''){
   loading.replaceChildren();loading.style.color='#f1eee8';
   const panel=node('div');panel.className='packSetup';
-  panel.append(node('h1','TF2 HUD Studio'),node('p','Use your own local TF2 asset pack to edit and export HUDs. This website contains the original editor code only; Valve game resources and screenshots are not supplied.'));
+  panel.style.maxHeight='90vh';panel.style.overflow='auto';
+  const link=(text,href,download)=>{const a=node('a',text);a.href=href;if(download)a.download=download;else{a.target='_blank';a.rel='noopener noreferrer'}return a};
+  const getPack=link('Download Pack Generator for Windows','./HUD-Studio-Pack-Generator.zip','HUD-Studio-Pack-Generator.zip');getPack.id='downloadGenerator';
+  Object.assign(getPack.style,{display:'inline-block',background:'#efcc50',color:'#181817',fontWeight:'700',padding:'10px 15px',borderRadius:'5px',textDecoration:'none'});
+  panel.append(node('h1','TF2 HUD Studio'),node('p','First time here? Create a local asset pack from the copy of Team Fortress 2 you already have installed through Steam. You do not need an existing HUD or portable editor.'),getPack);
   const steps=node('ol');
-  for(const text of ['Keep a compatible portable HUD-Studio.html from your local TF2 setup.','Download the code-only pack converter and run it locally with Node.js.','Choose the resulting .hudpack file here. It stays in your browser and is never uploaded.'])steps.append(node('li',text));
-  const converter=node('a','Download local pack converter');converter.href='./make-local-pack.mjs';converter.download='make-local-pack.mjs';
-  const docs=node('a','Setup instructions and limitations');docs.href='./README.md';docs.target='_blank';docs.rel='noopener';
-  const input=node('input');input.type='file';input.accept='.hudpack,.json,.gz,application/json,application/gzip';input.setAttribute('aria-label','Open local TF2 asset pack');input.id='localAssetPicker';
-  const select=node('button','Choose local asset pack');select.className='hot wide';select.onclick=()=>input.click();
+  const first=node('li','Extract the ZIP to a normal folder. If Node.js is not installed, ');first.append(link('install Node.js 22 or newer','https://nodejs.org/en/download/'),node('span',' first.'));
+  const second=node('li','Open the extracted folder and double-click Generate-Pack.cmd. It looks for your Steam TF2 installation and asks you to provide the folder path if needed.');
+  const third=node('li','When the generator finishes, find the .hudpack at the location printed in the window. Import that file below.');
+  steps.append(first,second,third);panel.append(steps);
+  const input=node('input');input.type='file';input.accept='.hudpack,.json,.gz,application/json,application/gzip';input.setAttribute('aria-label','Open local TF2 asset pack');input.id='localAssetPicker';input.hidden=true;
+  const select=node('button','Choose .hudpack and open editor');select.className='hot wide';select.id='openPack';select.onclick=()=>input.click();
   const status=node('p',message);status.id='packStatus';status.setAttribute('role','status');
-  panel.append(steps,converter,node('p','No compatible local portable editor? This hosted version cannot generate the game data from Steam directly yet.'),docs,node('hr'),select,input,status,node('p','Only import packs you created or trust. Exported HUD resource commands may run inside TF2. The custom live-player showcase map and startup configuration are disabled in this hosted edition.'));
-  loading.append(panel);input.style.maxWidth='100%';
+  panel.append(node('h2','Already have a .hudpack?'),select,input,status,node('p','The generator reads your local TF2 installation and creates a separate file. Nothing is uploaded; your pack is cached only in this browser (if storage is available), and can be forgotten later. Steam and TF2 are not modified.'));
+  const optional=node('details');optional.append(node('summary','Alternative setup / help'),node('p','If you already have a compatible portable HUD-Studio.html, the older converter still works.'),link('Download portable-HTML converter','./make-local-pack.mjs','make-local-pack.mjs'),node('p','Read the full setup instructions for platform requirements and troubleshooting. Only import packs you created or trust.'),link('Setup instructions and limitations','./README.md'));
+  optional.append(node('p','The hosted editor does not package or launch the live showcase map or startup configuration. HUD export still uses game-native resources, which require retail testing. Keep your local pack private.'));
+  panel.append(optional);loading.append(panel);
   input.onchange=async()=>{
-   const f=input.files[0];if(!f)return;select.disabled=input.disabled=true;status.textContent='Reading local asset pack…';
+   const f=input.files[0];if(!f)return;select.disabled=input.disabled=true;status.textContent='Reading local asset pack:';
    try{
     if(f.size>50*1024*1024)throw Error('Local pack exceeds 50 MB.');
     const data=new Uint8Array(await f.arrayBuffer());
@@ -59,7 +66,7 @@
     for(;;){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>LIMIT){await reader.cancel();throw Error('Decoded asset pack exceeds 96 MB.')}text+=decoder.decode(part.value,{stream:true})}
     text+=decoder.decode();const pack=validatePack(JSON.parse(text));
     let saved=true;try{await cache('readwrite',s=>s.put(pack,KEY))}catch{saved=false}
-    launch(pack,saved?'Opening locally cached asset pack…':'Opening pack for this session; browser storage is unavailable.');
+    launch(pack,saved?'Opening locally cached asset pack:':'Opening pack for this session; browser storage is unavailable.');
    }catch(e){status.textContent=e.message||String(e);select.disabled=input.disabled=false;input.value=''}
   };
  }
@@ -73,5 +80,5 @@
   const script=node('script');script.src='./studio.js';script.onerror=()=>errorScreen(Error('Editor code failed to load.'));document.body.append(script);
  }
  if(assetButton)assetButton.onclick=async()=>{if(confirm('Forget the locally cached asset pack? Saved design JSON and editor autosave are not removed. You will need to import a compatible pack again.')){await forget();location.reload()}};
- (async()=>{try{const p=await cache('readonly',s=>s.get(KEY));if(p){launch(validatePack(p),'Opening locally cached asset pack…');return}}catch(e){await forget()}setup()})();
+ (async()=>{try{const p=await cache('readonly',s=>s.get(KEY));if(p){launch(validatePack(p),'Opening locally cached asset pack:');return}}catch(e){await forget()}setup()})();
 })();
