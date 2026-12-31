@@ -691,7 +691,7 @@ const menu=[
 const list=()=>stockPages[tab]||(tab==='Menu & pause'?menu:game);
 // Older designs may intentionally omit stock blocks using the source editor.
 const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg','speedometer'].includes(l[3])),...menu.slice(0,9)];
-function layerBlock(l){const imported=importedNativeBackground(l);if(imported)return imported.node;return /^mode(?:Root|Frame|Native|Runtime)$/.test(l[3])?contextModeNode(l):/^round/.test(l[3])?contextRoundNode(l):/^special/.test(l[3])?contextSpecialNode(l):l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
+function layerBlock(l){const imported=importedNativeBackground(l);if(imported)return imported.node;return /^mode(?:Root|Frame|Native|Runtime)$/.test(l[3])?contextModeNode(l):/^round/.test(l[3])?contextRoundNode(l):/^special/.test(l[3])?contextSpecialNode(l):/^inspection/.test(l[3])?contextInspectionNode(l):l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
 function hasControl(l){return !!layerBlock(l)}
 function info(l){const b=layerBlock(l);if(!b)throw Error('Missing '+l[2]);return b}
 function num(v,total,size=0){
@@ -1007,25 +1007,18 @@ function materialKey(path){
 }
 function className(n){return n===4?'demo':db.names[n].toLowerCase()}
 function classImage(n,side){return 'hud/class_'+(n===9?'engi':className(n))+side}
-function schemeFont(name){
- if(!name)return;
- const fonts=findBlock(tree(SCHEME),'Fonts');
- const group=childBlocks(fonts).find(b=>b.name.toLowerCase()===name.toLowerCase());
- return childBlocks(group).find(b=>{
-  if(/X360|PS3|LINUX|OSX/.test(b.condition))return false;
-  const [lo,hi]=val(b,'yres','0 99999').split(/\s+/).map(Number);
-  return canvas.height>=lo&&canvas.height<=hi
- })
-}
+function schemeFont(name){return nativeTypographyFont(name)}
 function fontHeight(name,fallback){
  const b=schemeFont(name);
- return px(quickPaletteFontValue(name,'tall')||val(b,'tall'))/(val(b,'yres')?scale:1)||fallback
+ return px(val(b,'tall'))/(val(b,'yres')?scale:1)||fallback
 }
 function canvasFont(name,size){
  const b=schemeFont(name),face=val(b,'name');
- const family=S.fontData&&name.startsWith('HudFont_')?'MyHud':
-  Object.hasOwn(preview.fonts,face)||['Arial','Verdana','Tahoma'].includes(face)?face:'Barlow';
- return (px(val(b,'weight'))>=700?'bold ':'')+size+'px "'+family+'", sans-serif'
+ const family=S.fontData&&face===S.family?'MyHud':
+  face==='Barlow Condensed'?'Barlow':
+  Object.hasOwn(preview.fonts,face)||['Arial','Verdana','Tahoma','Trebuchet MS','Impact','Segoe UI'].includes(face)?face:'Barlow';
+ const weight=Number(val(b,'weight','500'))||400,style=val(b,'italic')==='1'?'italic ':'';
+ return style+Math.max(100,Math.min(900,Math.round(weight/100)*100))+' '+size+'px "'+family.replace(/"/g,'')+'", sans-serif'
 }
 function sprite(key,rect,tint,source){
  const img=stockImage(key);
@@ -2318,7 +2311,7 @@ function inspectPresets(l){
 const backpackFile=UI+'econ/backpackpanel.res',globalItemFile=UI+'econ/itemmodelpanel.res';
 const itemTemplateKinds=['slotStyle','card','itemStyle','items'];
 const inventoryStyleKeys=['wide','tall','bgcolor_override','paintborder','noitem_textcolor','model_xpos','model_ypos','model_wide','model_tall','model_center_x','model_center_y','text_xpos','text_ypos','text_wide','text_yoffset','text_center','text_forcesize','name_only','model_only','inset_eq_x','inset_eq_y'];
-const inventoryIconFiles=()=>[equipmentFile,itemPickerFile,backpackFile,globalItemFile,UI+'econ/itemmodelpanelcollectionitem.res',UI+'econ/itemmodelpanelcollectioncosmeticitem.res'];
+const inventoryIconFiles=()=>[equipmentFile,itemPickerFile,backpackFile,globalItemFile,UI+'econ/itemmodelpanelcollectionitem.res',UI+'econ/itemmodelpanelcollectioncosmeticitem.res',UI+'itemquickswitch.res',UI+'hudinspectpanel.res',UI+'econ/inspectionpanel.res',UI+'econ/inspectionpanel_cosmetic.res',UI+'econ/store/v2/storepreviewitempanel.res',UI+'econ/store/v2/storepreviewitempanel_fullscreen.res',UI+'econ/store/v2/storepage.res'];
 function itemStyleNode(l){if(!itemTemplateKinds.includes(l?.[3]))return null;return l[3]==='items'?findBlock(info(l),'modelpanels_selection_kv'):info(l)}
 function inventoryImageNode(l){const root=itemStyleNode(l);if(!root)return null;return findBlock(root,'itemmodelpanel')||(l[1]===itemPickerFile?findBlock(findBlock(tree(l[1]),'modelpanels_kv'),'itemmodelpanel'):null)}
 function setInventoryImageType(l,type){const b=inventoryImageNode(l);if(!b||![0,1,2].includes(+type))throw Error('Invalid inventory image type');patch(l[1],b,{inventory_image_type:+type})}
@@ -2403,7 +2396,7 @@ function inspectImages(l){
   const valNow=sample&&validSrc(value)?'__uploaded':value||'';
   const current=sample?sampleImage(l,originalSample):stockImage(materialKey(value||''));
   if(current){const cv=el('canvas');cv.width=90;cv.height=48;const z=Math.min(90/current.width,48/current.height);cv.getContext('2d').drawImage(current,(90-current.width*z)/2,(48-current.height*z)/2,current.width*z,current.height*z);cv.setAttribute('aria-label',title+' preview');fieldHost.append(cv)}
-  fieldHost.append(field(title,select([['',sample?'Default sample':'Choose a stock material'],...(valNow&&!options.includes(valNow)?[[valNow,valNow==='__uploaded'?'Uploaded image':valNow]]:[]),...options],valNow,x=>{if(x&&x!=='__uploaded')set(x);else if(!x&&sample)set('')})));
+  fieldHost.append(field(title,select([['',sample?'Default sample':'Choose a stock material'],...(valNow&&!options.includes(valNow)?[[valNow,valNow==='__uploaded'?'Uploaded image':advancedProperties?valNow:friendlyMaterialLabel(valNow)]]:[]),...options.map(p=>[p,advancedProperties?p:friendlyMaterialLabel(p)])],valNow,x=>{if(x&&x!=='__uploaded')set(x);else if(!x&&sample)set('')})));
   fieldHost.append(row(btn('Upload '+title.toLowerCase(),()=>chooseControlPng(src=>set(sample?src:id,sample?null:src))),btn('Restore '+title.toLowerCase(),()=>set(sample?'':val(baseLayer,k).replaceAll('\\','/')))));
   if(!sample){const target=nativeActionRow(l[1],b,k,'image',title);if(target)mountAnimationImport(fieldHost,{label:'Animation: '+title,material:value,apply:(frames,fps)=>change(()=>{if(file(target.file)!==target.source||draft)throw Error('Native image changed. Reopen the inspector.');const aid=registerAnimatedTexture(frames,fps);setNativeActionValue(target,aid);checkStockImages(S);checkAnimatedTextures(S)},'Animated native image applied.')})}
  }
@@ -2720,20 +2713,146 @@ function scoreLayout(){
  const src=tree(score),prior=scoreLayoutCache;
  if(prior?.src===src&&prior.w===W&&prior.h===H)return prior;
  const wrapper=scoreChildren(src).find(b=>scoreDirect(b,'scores')),root=scoreDirect(wrapper,'scores');
- const viewport=[0,0,W,H],frame=root?nativeMenuLocalRect(root,viewport):viewport,rects=new Map(),parents=new Map(),owners=new Map();
+ const viewport=[0,0,W,H],frame=root?nativeMenuLocalRect(root,viewport):viewport,rects=new Map(),parents=new Map(),owners=new Map(),siblingsOf=new Map();
  function walk(nodes,parent,owner,top=false){
   const local=new Map();
   for(const b of nodes){
    const r=top&&b===root?frame:nativeMenuPinnedRect(b,parent,nodes,local);
-   rects.set(b,r);parents.set(b,b===root?viewport:parent);owners.set(b,owner);
+   rects.set(b,r);parents.set(b,b===root?viewport:parent);owners.set(b,owner);siblingsOf.set(b,nodes);
    walk(scoreChildren(b),r,b)
   }
  }
  walk(scoreChildren(wrapper),frame,root,true);
- return scoreLayoutCache={src,w:W,h:H,root,wrapper,frame,rects,parents,owners}
+ return scoreLayoutCache={src,w:W,h:H,root,wrapper,frame,rects,parents,owners,siblingsOf}
 }
 const scoreRect=b=>scoreLayout().rects.get(b)||[0,0,0,0];
 const scorePinnedLayer=l=>l?.[1]===score&&hasControl(l)&&!!nativeMenuValue(info(l),'pin_to_sibling');
+// Native scoreboard positions are resource-owned. The client updates dialog variables and
+// roster/badge content at runtime, not the team-score labels' authored offsets.
+function scorePinTarget(b,layout=scoreLayout()){
+ const pin=nativeMenuValue(b,'pin_to_sibling');if(!pin)return null;
+ const matches=(layout.siblingsOf.get(b)||[]).filter(n=>n!==b&&scoreCondition(n)&&(n.name.toLowerCase()===pin.toLowerCase()||nativeMenuValue(n,'fieldName').toLowerCase()===pin.toLowerCase()));
+ return matches.length===1?matches[0]:null
+}
+function scoreValidPin(b,layout=scoreLayout()){
+ const seen=new Set([b]);let p=b;
+ while(nativeMenuValue(p,'pin_to_sibling')){
+  p=scorePinTarget(p,layout);if(!p||seen.has(p))return false;seen.add(p)
+ }
+ return true
+}
+function scoreNodeMoveAxes(b,layout=scoreLayout()){
+ if(!b||!scoreCondition(b)||!layout.rects.has(b)||!scoreValidPin(b,layout))return [];
+ const pinned=!!nativeMenuValue(b,'pin_to_sibling'),corners=['pin_corner_to_sibling','pin_to_sibling_corner'].map(k=>nativeMenuValue(b,k));
+ if(pinned&&corners.some(v=>v!==''&&!/^[0-7]$/.test(v)&&!nativePinNames.includes(v.toUpperCase())))return [];
+ return ['xpos','ypos'].filter(k=>{
+  const e=nativeMenuSourcePair(b,k);return !!e&&(pinned?nativeMenuLiteral.test(e.value):!!e.value&&nativeMenuAnchorPattern.test(e.value))
+ })
+}
+const scorePrimaryName=id=>/^(?:Blue|Red)TeamScore$/i.test(id||'');
+const scoreShadowName=id=>/^(?:Blue|Red)TeamScoreDropshadow$/i.test(id||'');
+// A visible, same-parent matching score drop-shadow belongs to the score's visual pair.
+// Do not resurrect hidden imported shadows or move arbitrarily duplicated token labels.
+function scoreLinkedShadow(b,layout=scoreLayout()){
+ if(!b||!scorePrimaryName(b.name))return null;
+ const matches=(layout.siblingsOf.get(b)||[]).filter(n=>n.name.toLowerCase()===(b.name+'Dropshadow').toLowerCase()&&scoreVisible(n));
+ if(matches.length!==1)return null;const shadow=matches[0],token=nativeMenuValue(b,'labelText').toLowerCase();
+ if(!token||nativeMenuValue(shadow,'labelText').toLowerCase()!==token)return null;
+ if(!scoreValidPin(b,layout)||!scoreValidPin(shadow,layout))return null;
+ const anchor=scorePinTarget(b,layout),shadowAnchor=scorePinTarget(shadow,layout);
+ return shadowAnchor===b||anchor===shadowAnchor?shadow:null
+}
+function scoreMoveAxes(l){
+ if(!l||l[1]!==score||l[3]==='stat'||!hasControl(l))return [];
+ const b=info(l),layout=scoreLayout(),axes=scoreNodeMoveAxes(b,layout),shadow=scoreLinkedShadow(b,layout);
+ if(!shadow||scorePinTarget(shadow,layout)===b)return axes;
+ const secondary=scoreNodeMoveAxes(shadow,layout);return axes.filter(k=>secondary.includes(k))
+}
+function scoreMoveHint(l){
+ if(!l||l[1]!==score||l[3]==='stat'||!hasControl(l))return '';
+ const b=info(l),axes=scoreMoveAxes(l);
+ if(scoreLinkedShadow(b))return 'Drag the native score and its visible matching drop-shadow together. Their original relative offset and sibling pins are preserved.';
+ if(scorePinnedLayer(l))return axes.length?'This native sibling pin is retained. Dragging edits its signed offsets; the anchor’s own movement still carries this control.':'The native sibling pin is ambiguous or uses an unsupported offset. Edit the resource directly.';
+ if(!axes.length)return 'This control has no independently editable native position here.';
+ return ''
+}
+function scorePatchValues(edits){
+ const ops=[];let source=file(score);
+ for(const [b,values] of edits)for(const [k,v] of Object.entries(values)){
+  const e=nativeMenuSourcePair(b,k);if(!e||String(v)===e.value)continue;
+  if(!/^[a-z0-9+.-]+$/i.test(String(v))||!Number.isInteger(e.start)||!Number.isInteger(e.end))throw Error('Invalid scoreboard position value.');
+  ops.push([e.start,e.end,'"'+String(v)+'"'])
+ }
+ if(!ops.length)return false;
+ for(const [a,z,v] of ops.sort((a,b)=>b[0]-a[0]))source=source.slice(0,a)+v+source.slice(z);
+ parseKv(source);if(source===db.files[score])delete S.files[score];else S.files[score]=source;return true
+}
+function scoreTranslateNode(b,axes,dx,dy){
+ const pinned=!!nativeMenuValue(b,'pin_to_sibling'),values={};
+ for(const [k,d] of [['xpos',dx],['ypos',dy]])if(axes.includes(k)&&Number.isFinite(d)&&d)values[k]=nativeMenuPositionValue(nativeMenuSourcePair(b,k).value,d,pinned);
+ return values
+}
+function scoreMoveLayer(l,dx,dy){
+ const axes=scoreMoveAxes(l);if(!axes.length)return false;
+ const b=info(l),layout=scoreLayout(),shadow=scoreLinkedShadow(b,layout),edits=[[b,scoreTranslateNode(b,axes,dx,dy)]];
+ if(shadow&&scorePinTarget(shadow,layout)!==b)edits.push([shadow,scoreTranslateNode(shadow,axes,dx,dy)]);
+ return scorePatchValues(edits)
+}
+function scoreMoveOwner(l){
+ if(!l||l[1]!==score||!hasControl(l))return null;
+ const rows=stockPages.Scoreboard,layout=scoreLayout(),rowFor=b=>b&&rows.find(v=>v!==l&&v[3]!=='stat'&&hasControl(v)&&info(v)===b);
+ if(l[3]==='stat')return rows.find(v=>v[3]==='statistics')||null;
+ let b=info(l);if(b===layout.root)return null;
+ if(scoreShadowName(b.name)){
+  const parent=layout.owners.get(b),main=(layout.siblingsOf.get(b)||[]).find(n=>n.name.toLowerCase()===b.name.toLowerCase().replace(/dropshadow$/,''));
+  if(main&&scoreLinkedShadow(main,layout)===b){const row=rowFor(main);if(row)return row}
+ }
+ const seen=new Set();
+ while(b&&!seen.has(b)){
+  seen.add(b);const pin=scorePinTarget(b,layout),parent=layout.owners.get(b),owner=pin&&scoreValidPin(b,layout)?pin:parent;
+  if(!owner||owner===b)return null;const row=rowFor(owner);if(row)return row;b=owner
+ }
+ return null
+}
+function scoreResizePlan(b,axes,goal,horizontal,vertical,layout,targetShift=[0,0]){
+ const old=layout.rects.get(b),parent=layout.parents.get(b)||[0,0,W,H],pinned=!!nativeMenuValue(b,'pin_to_sibling'),values={};
+ if(!old||!axes.length)return {values,rect:old||[0,0,0,0]};
+ const dw=horizontal&&nativeMenuSourcePair(b,'wide'),dh=vertical&&nativeMenuSourcePair(b,'tall');
+ const nw=dw?Math.max(1,Math.round(goal[2])):old[2],nh=dh?Math.max(1,Math.round(goal[3])):old[3],newRect=[axes.includes('xpos')?goal[0]:old[0],axes.includes('ypos')?goal[1]:old[1],nw,nh];
+ if(dw)values.wide=nativeMenuPositionValue(dw.value,nw-nativeMenuNum(dw.value,parent[2],0,nh));
+ if(dh)values.tall=nativeMenuPositionValue(dh.value,nh-nativeMenuNum(dh.value,parent[3],0,nw));
+ const ownOld=pinned?nativeMenuPinCorner(nativeMenuValue(b,'pin_corner_to_sibling'),old[2],old[3]):null,ownNew=pinned?nativeMenuPinCorner(nativeMenuValue(b,'pin_corner_to_sibling'),nw,nh):null;
+ for(const [axis,k,size,other] of [[0,'xpos',nw,nh],[1,'ypos',nh,nw]]){
+  if(!axes.includes(k))continue;
+  const raw=nativeMenuSourcePair(b,k).value,current=pinned?old[axis]+targetShift[axis]+ownOld[axis]-ownNew[axis]:parent[axis]+nativeMenuNum(raw,parent[axis+2],size,other);
+  values[k]=nativeMenuPositionValue(raw,newRect[axis]-current,pinned)
+ }
+ return {values,rect:newRect}
+}
+function scoreResizeLayer(l,x,y,w,h,horizontal,vertical){
+ const axes=scoreMoveAxes(l);if(!axes.length)return false;
+ const b=info(l),layout=scoreLayout(),old=layout.rects.get(b),p=scoreResizePlan(b,axes,[x,y,w,h],horizontal,vertical,layout),shadow=scoreLinkedShadow(b,layout),edits=[[b,p.values]];
+ if(shadow){
+  const sr=layout.rects.get(shadow),sa=scoreNodeMoveAxes(shadow,layout),delta=p.rect.map((v,i)=>v-old[i]),goal=sr.map((v,i)=>v+delta[i]),shift=[0,0];
+  if(scorePinTarget(shadow,layout)===b){
+   const corner=nativeMenuValue(shadow,'pin_to_sibling_corner'),a=nativeMenuPinCorner(corner,old[2],old[3]),z=nativeMenuPinCorner(corner,p.rect[2],p.rect[3]);
+   shift[0]=delta[0]+z[0]-a[0];shift[1]=delta[1]+z[1]-a[1]
+  }
+  edits.push([shadow,scoreResizePlan(shadow,sa,goal,horizontal,vertical,layout,shift).values])
+ }
+ return scorePatchValues(edits)
+}
+function scorePreferredHit(candidates,x,y){
+ const rows=stockPages.Scoreboard,top=candidates.at(-1),selected=tab==='Scoreboard'&&candidates.find(h=>h.kind==='Scoreboard'&&h.i===sel);
+ if(selected&&scorePrimaryName(rows[selected.i]?.[2]))return selected;
+ // A stock matching shadow overlaps the number by one pixel. Prefer the foreground
+ // score, while retaining the shadow's separate layer for fine inspector edits.
+ if(top&&scoreShadowName(rows[top.i]?.[2])){
+  const id=rows[top.i][2].replace(/dropshadow$/i,'').toLowerCase(),primary=candidates.find(h=>h.kind==='Scoreboard'&&rows[h.i]?.[2].toLowerCase()===id);
+  if(primary)return primary
+ }
+ return top
+}
 function scoreVisible(b){
  if(!b||nativeMenuValue(b,'visible','1')==='0'||!scoreCondition(b))return false;
  const layout=scoreLayout(),parent=layout.owners.get(b);
@@ -2995,16 +3114,17 @@ const editableScreens={
  Items:'The item picker opened from an equipment slot. TF2 supplies the inventory, filtering and page count.'
 };
 function missingControl(l){
- right.append(el('h2',l[0]),hint('This design omits '+l[2]+'.'),btn('Inspect resource',()=>openRes(l[1]),'wide'))
+ right.append(el('h2',l[0]),hint('This control is not present in the selected HUD.'),propertyAdvancedAction('Inspect resource',()=>openRes(l[1])))
 }
 function inspectStockPage(){
  const l=stockPages[scene][sel];
  if(!hasControl(l))return missingControl(l);
  const b=info(l);
- right.append(el('h2',l[0]),fileLabel(l[1]+' / '+l[2]),props(l[1],b,l[5]),
-  btn('Inspect resource',()=>openRes(l[1],l[1]===score?b.name:l[2]),'wide'),
-  btn('Revert this file',()=>resetResource(l[1]),'wide'),hint(editableScreens[scene]));
- if(scorePinnedLayer(l)||characterPinnedLayer(l)&&!dashboardLayer(l))right.append(hint('This native control is pinned to a sibling. Edit its source offsets here; the anchor determines its actual position. Negative pinned offsets move right/down.'));
+ right.append(el('h2',l[0]),propertySource(l[1],l[2]),props(l[1],b,l[5]));
+ mountNativeTypography(right,l);
+ if(advancedProperties)right.append(btn('Inspect resource',()=>openRes(l[1],l[1]===score?b.name:l[2]),'wide'),btn('Revert this file',()=>resetResource(l[1]),'wide'));
+ right.append(hint(editableScreens[scene]));
+ if(scene==='Scoreboard'){const moveHint=scoreMoveHint(l);if(moveHint)right.append(hint(moveHint))}else if(characterPinnedLayer(l)&&!dashboardLayer(l))right.append(hint('This native control is pinned to a sibling. Edit its offsets here; the anchor determines its actual position.'));
  if(previewHideable(l))right.append(previewEditingAllowed()?btn(effectivePreviewHidden(l)?'Restore preview layer':'Delete preview layer',()=>change(()=>setPreviewHidden(l,!effectivePreviewHidden(l))),'wide'):btn('Open Experimental preview to hide sample',()=>setExperimentalMode(true),'wide'),hint('Preview visibility only. TF2 native controls, values and layout are unchanged.'));
  inspectCharacterNavigation(l);inspectDecoration(l);inspectNativeLayerOptions(l);
  if(contextPage(scene)){inspectImages(l);inspectContextPage(l);return}
@@ -4401,7 +4521,7 @@ function mountAnimationImport(host,{label='Native animation',apply,material}={})
  host.append(panel);
  const native=nativeAnimationInfo(material);
  if(native){
-  panel.append(fileLabel(native.material+' / '+native.width+' x '+native.height+' / '+native.frames+' frames / '+native.fps+' FPS'),hint('Actual existing local AnimatedTexture material, unchanged.'));
+  panel.append(fileLabel((advancedProperties?native.material+' / ':'')+native.width+' x '+native.height+' / '+native.frames+' frames / '+native.fps+' FPS'),hint('Actual existing local AnimatedTexture material, unchanged.'));
   const p=animationPreviewPane(panel,{count:native.frames,fps:native.fps,decode:i=>decodeNativeAnimationFrame(native,i)});panel.addEventListener('toggle',()=>{if(panel.open)p.show(0)})
  }
  if(typeof apply!=='function')return true;
@@ -4568,20 +4688,23 @@ function openNativeActionSource(row){
  if(tab==='Resources'&&res===row.file){const b=nativeActionLocate(tree(row.file),row.path),i=blocks(tree(row.file)).findIndex(v=>v.b===b);if(i>=0){blockId=i;render()}}
 }
 function nativeActionFieldInfo(row,host){
- host.append(fileLabel(row.file+' / '+row.path.map(p=>p.name).join(' / ')+' / '+row.key+(row.condition?' '+row.condition:'')));
- if(row.owner.file!==row.file)host.append(hint('Imported definition: '+row.owner.file+' / '+row.owner.node+'. This edits the effective native resource; the original imported definition remains available for restore.'));
- const original=nativeActionBaseline(row),buttons=rowOfNativeActionButtons(row,original);host.append(buttons)
+ if(advancedProperties){host.append(fileLabel(row.file+' / '+row.path.map(p=>p.name).join(' / ')+' / '+row.key+(row.condition?' '+row.condition:'')));
+ if(row.owner.file!==row.file)host.append(hint('Imported definition: '+row.owner.file+' / '+row.owner.node+'. This edits the effective native resource; the original imported definition remains available for restore.'))}
+ const original=nativeActionBaseline(row),buttons=rowOfNativeActionButtons(row,original);if(buttons.children.length)host.append(buttons)
 }
 function rowOfNativeActionButtons(target,original){
- const buttons=row(btn('Inspect source',()=>openNativeActionSource(target)));
+ const buttons=row(...(advancedProperties?[btn('Inspect source',()=>openNativeActionSource(target))]:[]));
  if(original&&original.value!==target.value)buttons.append(btn('Restore original',()=>change(()=>{restoreNativeAction(target);if(target.kind==='image'){checkVisualUploads(S);checkAnimatedTextures(S)}},'Native value restored.')));
  return buttons
 }
 function inspectNativeActions(l,host=right){
  const actions=nativeActionRows(l);if(!actions.length){if(l&&hasControl(l)&&nativeActionControl(info(l)))host.append(hint('No existing native action field found for this button.'));return false}
- const panel=el('details');panel.open=true;panel.append(el('summary','Native action'),hint('Native command values are exported only; Studio does not run them. GameMenu bindings take precedence for registered main-menu SubButtons. Semicolon chains are shown exactly as defined.'));
- for(const target of actions){
-  const control=input(target.value,v=>change(()=>setNativeActionValue(target,v),'Native action updated.'));control.setAttribute('aria-label',target.label);panel.append(field(target.label,control));nativeActionFieldInfo(target,panel)
+ const panel=el('details');panel.open=true;panel.append(el('summary','Button action'),hint(advancedProperties?'Native command values are exported only; Studio does not run them. GameMenu bindings take precedence for registered main-menu SubButtons. Semicolon chains are shown exactly as defined.':'Choose an existing game action. This editor never runs it. Custom commands are preserved and editable in Advanced Properties.'));
+ for(const target of advancedProperties?actions:[actions[0]]){
+  const apply=v=>change(()=>setNativeActionValue(target,v),'Native action updated.');
+  const known=commands.filter((a,i)=>i!==custom).map(a=>[(a[3]?'':'engine ')+a[1],a[0]]);for(const [v,label] of [['jointeam blue','Join BLU'],['jointeam red','Join RED'],['jointeam auto','Auto assign'],['jointeam spectate','Spectate'],...Array.from({length:9},(_,i)=>['select '+(i+1),'Select '+db.names[i+1]]),['select 12','Random class'],['vguicancel','Cancel'],['openloadout','Edit loadout']])known.push([v,label]);
+  if(!known.some(([v])=>v===target.value))known.unshift([target.value,'Keep current custom action']);
+  const control=advancedProperties?input(target.value,apply):select(known,target.value,apply);control.setAttribute('aria-label',target.label);panel.append(field(advancedProperties?target.label:'Action',control));nativeActionFieldInfo(target,panel)
  }
  host.append(panel);return true
 }
@@ -4627,12 +4750,12 @@ function inspectNativeButtonArt(l,host=right){
   panel.append(field('Existing image state',select(imageRows.map(r=>[id(r),r.label]),id(selected),v=>{nativeButtonArtState=v;render()})));
   const imgSrc=S.visualUploads?.[visualTextureId(selected.value)]||stockImage(materialKey(selected.value))?.src;
   if(imgSrc){const img=el('img');img.src=imgSrc;img.alt=selected.label;Object.assign(img.style,{display:'block',width:'64px',height:'64px',objectFit:'contain'});panel.append(img)}
-  panel.append(field('Local material',select(nativeButtonMaterialChoices(selected.value),selected.value,v=>change(()=>{setNativeActionValue(selected,v);checkVisualUploads(S);checkAnimatedTextures(S)},'Native material changed.'))));
+  panel.append(field('Local material',select(nativeButtonMaterialChoices(selected.value).map(([v,label])=>[v,advancedProperties?label:friendlyMaterialLabel(label)]),selected.value,v=>change(()=>{setNativeActionValue(selected,v);checkVisualUploads(S);checkAnimatedTextures(S)},'Native material changed.'))));
   panel.append(btn('Upload PNG / image',()=>chooseControlPng(png=>{if(file(selected.file)!==selected.source||draft){noticeStudio('Native image changed. Choose the file again.',true);return}change(()=>nativeButtonUpload(selected,png),'Native button image replaced.')}),'wide'));
   mountAnimationImport(panel,{label:'Animated artwork',material:selected.value,apply:(frames,fps)=>change(()=>{if(file(selected.file)!==selected.source||draft)throw Error('Native image changed. Reopen the inspector.');const id=registerAnimatedTexture(frames,fps);setNativeActionValue(selected,id);checkVisualUploads(S);checkAnimatedTextures(S)},'Animated native image applied.')});
   nativeActionFieldInfo(selected,panel)
  }
- for(const target of records.filter(r=>r.kind==='glyph')){
+ for(const target of records.filter(r=>r.kind==='glyph'&&(advancedProperties||r.key.toLowerCase()!=='font'))){
   const control=target.key.toLowerCase()==='font'?select([...new Set([target.value,...fonts()])],target.value,v=>change(()=>setNativeActionValue(target,v),'Native glyph font changed.')):input(target.value,v=>change(()=>setNativeActionValue(target,v),'Native glyph text changed.'));
   panel.append(field(target.label,control));nativeActionFieldInfo(target,panel)
  }
@@ -5273,6 +5396,196 @@ function contextSpecialFolder(t,l){
  return /Template|Root/.test(l[3])?'Shared card & screen layout':'Acquired item controls'
 }
 
+// Native economy inspection contexts. All items/classes shown are representative stock schema samples.
+// No user inventory, purchase, equip, game execution or fabricated 3D rendering.
+const contextInspectionNames=['QuickSwitch','HudInspect','ItemInspect'];
+const contextInspectionState={quickSlot:'primary',quickEmpty:false,inspectKind:'weapon'};
+const inspectionFiles={quick:UI+'itemquickswitch.res',preset:UI+'loadoutpresetpanel.res',hud:UI+'hudinspectpanel.res',weapon:UI+'econ/inspectionpanel.res',cosmetic:UI+'econ/inspectionpanel_cosmetic.res'};
+const inspectionSpecs={
+ QuickSwitch:[{id:'quick',file:inspectionFiles.quick,folder:'Quickswitch',frame:'ItemQuickSwitchPanel'},{id:'preset',file:inspectionFiles.preset,folder:'Shared loadout presets'}],
+ HudInspect:[{id:'hud',file:inspectionFiles.hud,folder:'Inspected teammate item',layout:'HudInspectPanel'}],
+ ItemInspect:[{id:'weapon',file:inspectionFiles.weapon,folder:'Weapon inspection'},{id:'cosmetic',file:inspectionFiles.cosmetic,folder:'Cosmetic inspection'}]
+};
+const inspectionField=/^(?:xpos|ypos|wide|tall|zpos|visible|enabled|alpha|pin_to_sibling|pin_to_sibling_corner|pin_corner_to_sibling|font|labeltext|textalignment|textinset[xy]|image|image_default|image_armed|image_selected|image_drawcolor|image_armedcolor|image_selectedcolor|drawcolor|scaleimage|tileimage|fillcolor|paintbackground(?:type)?|paintborder|border(?:_[a-z]+)?|[a-z0-9_]*(?:fgcolor|bgcolor)(?:_override)?|model_(?:xpos|ypos|wide|tall|center_x|center_y|hide|only|rotate_yaw_speed)|text_(?:xpos|ypos|wide|center|forcesize)|itempanel_xpos|itempanel_ydelta|name_only|model_only|noitem_use_fullpanel|noitem_textcolor|padding_height|max_text_height|resize_to_text|inventory_image_type|use_item_rendertarget|allow_rot|allow_manip|useparentbg|auto_wide_tocontents|autohide_buttons|auto_layout|auto_scale|display_vertically|auto_layout_vertical_buffer|auto_layout_horizontal_buffer|small_vertical_break_size|medium_vertical_break_size|big_vertical_break_size|horizontal_break_size)$/i;
+const inspectionWrapper=f=>db.files[f]?childBlocks(tree(f))[0]:null;
+const inspectionPathNode=(file,path)=>path.reduce((b,i)=>childBlocks(b)[i],inspectionWrapper(file));
+const inspectionSpec=l=>inspectionSpecs[l[6]?.page]?.find(s=>s.id===l[6]?.spec);
+const inspectionKey=(b,name,fallback='')=>nativeMenuValue(b,name,fallback);
+const inspectionKeys=b=>[...new Set((b?.entries||[]).filter(e=>e.type==='pair'&&inspectionField.test(e.key)&&!/\$_disabled_|LINUX|OSX|PS3|X360/i.test(e.condition||'')).map(e=>e.key))];
+const inspectionCardIds=new Set(['itemskv','itempanel','ItemName','PreviewItemModelPanel']);
+const inspectionIgnore=/^(?:model|lights|animation|attached_model|fixed_item|fixed_paintkit|consume_mode|if_|\$_disabled_)$/i;
+function inspectionAllowed(s,b,path){
+ if(inspectionIgnore.test(b.name))return false;
+ if(s.id==='weapon'&&path.length===1&&b.name==='PaintkitPreviewContainer')return false;
+ if(s.id==='cosmetic'&&path.length===1&&/^(?:storepreviewitem|ItemIcon[2-9]|ClassUsageImage[2-9])$/i.test(b.name))return false;
+ return true
+}
+function contextInspectionRows(page){
+ const out=[];
+ for(const spec of inspectionSpecs[page]||[]){
+  const root=inspectionWrapper(spec.file);if(!root)continue;
+  if(spec.layout){const w=inspectionWrapper(LAY),i=childBlocks(w).findIndex(b=>b.name===spec.layout),b=childBlocks(w)[i];if(i>=0)out.push(['Native HUD anchor (Y follows item height)',LAY,b.name,'inspectionRoot','',inspectionKeys(b).filter(k=>!/^ypos$/i.test(k)),{page,spec:spec.id,path:[i]}])}
+  const walk=(owner,path=[],names=[])=>childBlocks(owner).forEach((b,i)=>{
+   const p=[...path,i],chain=[...names,b.name];if(!inspectionAllowed(spec,b,p))return;
+   const ctrl=inspectionKey(b,'ControlName')||inspectionKey(b,'fieldName'),keys=inspectionKeys(b);
+   const nav=names.includes("TeamNavPanel"),special=inspectionCardIds.has(b.name)||b.name.toLowerCase()==='itemmodelpanel'||spec.id==='preset'&&b.name==='presetbutton_kv'||nav&&["ButtonSettings","all","scout","SubImage"].includes(b.name);
+   if((ctrl||special)&&keys.length){
+    const kind=b.name==='itemskv'||spec.id==='preset'&&b.name==='presetbutton_kv'?'inspectionTemplate':b.name.toLowerCase()==='itemmodelpanel'?'inspectionImageStyle':nav&&['ButtonSettings','all','scout','SubImage'].includes(b.name)?'inspectionNavTemplate':'inspectionNative';
+    let nativeKeys=keys;if(spec.id==='cosmetic'&&['DetailsView','ScrollableChild'].includes(b.name))nativeKeys=keys.filter(k=>!/^[xy]pos$/i.test(k)||b.name==='DetailsView');
+    if(spec.id==='cosmetic'&&/^(?:ItemLevelInfoLabel|Restrictions(?:Text)?Label|UsedBy(?:Text)?Label|Slot(?:Text)?Label|ArmoryTextLabel|AttributesLabel|ItemWikiPageButton)$/i.test(b.name))nativeKeys=keys.filter(k=>!/^[xy]pos$/i.test(k));
+    if(/^(?:ModelInspectionPanel|classmodelpanel)$/i.test(b.name)){for(const k of ['allow_rot','allow_manip','inventory_image_type'])if(!nativeKeys.includes(k)&&inspectionKey(b,k)!=='')nativeKeys.push(k)}
+    out.push([spec.folder+' / '+chain.join(' / '),spec.file,b.name,kind,'',nativeKeys,{page,spec:spec.id,path:p}])
+   }
+   walk(b,p,chain)
+  });
+  walk(root)
+ }
+ return out
+}
+function contextInspectionPages(){return Object.fromEntries(contextInspectionNames.map(p=>[p,contextInspectionRows(p)]))}
+function contextInspectionNode(l){return l?.[6]?.path?inspectionPathNode(l[1],l[6].path):null}
+function inspectionDirect(f,name){return scoreDirect(inspectionWrapper(f),name)}
+function inspectionQuickRect(){const b=inspectionDirect(inspectionFiles.quick,'ItemQuickSwitchPanel');return b?nativeMenuLocalRect(b,[0,0,W,H]):[(W-275)/2,280,275,160]}
+function inspectionPresetHost(){const b=inspectionDirect(inspectionFiles.quick,'loadout_preset_panel');return b?nativeMenuLocalRect(b,inspectionQuickRect()):[0,0,0,0]}
+function inspectionHudHeight(){const b=inspectionDirect(inspectionFiles.hud,'itempanel');return b?Math.max(1,nativeMenuNum(inspectionKey(b,'tall','100'),H)):100}
+function inspectionHudRect(){const b=scoreDirect(inspectionWrapper(LAY),'HudInspectPanel'),r=b?nativeMenuLocalRect(b,[0,0,W,H]):[W-200,0,190,H];r[1]=H-12-inspectionHudHeight();return r}
+function inspectionRootRect(spec){return spec.id==='quick'?inspectionQuickRect():spec.id==='preset'?inspectionPresetHost():spec.id==='hud'?inspectionHudRect():[0,0,W,H]}
+function inspectionQuickItems(){return contextInspectionState.quickSlot==='secondary'?['shotgun','pistol']:contextInspectionState.quickSlot==='melee'?['shovel','wrench','fists']:['rocketlauncher','directhit','scattergun']}
+function inspectionSampleKey(spec){return spec.id==='cosmetic'?'ghastly_gibus':'rocketlauncher'}
+function inspectionQuickCardRects(){
+ const root=inspectionDirect(inspectionFiles.quick,'ItemQuickSwitchPanel'),style=scoreDirect(root,'itemskv'),scroll=inspectionDirect(inspectionFiles.quick,'itemcontainerscroller'),container=inspectionDirect(inspectionFiles.quick,'itemcontainer');if(!root||!style||!scroll||!container||contextInspectionState.quickEmpty)return [];
+ const sr=nativeMenuLocalRect(scroll,inspectionQuickRect()),cr=nativeMenuLocalRect(container,sr),w=nativeMenuNum(inspectionKey(style,'wide','220'),cr[2]),h=nativeMenuNum(inspectionKey(style,'tall','40'),cr[3]),dx=px(inspectionKey(root,'itempanel_xpos')),gap=px(inspectionKey(root,'itempanel_ydelta'));
+ return inspectionQuickItems().map((_,i)=>[cr[0]+dx,cr[1]+i*(h+gap),w,h])
+}
+function inspectionPresetButtonRects(){
+ const b=inspectionDirect(inspectionFiles.preset,'loadout_preset_panel')||inspectionWrapper(inspectionFiles.preset),kv=scoreDirect(b,'presetbutton_kv')||scoreFind(b,'presetbutton_kv'),host=inspectionPresetHost();if(!kv)return [];
+ const w=nativeMenuNum(inspectionKey(kv,'wide','20'),host[2]),h=nativeMenuNum(inspectionKey(kv,'tall','20'),host[3]),y=px(inspectionKey(b,'item_ypos','0'));
+ return Array.from({length:4},(_,i)=>[host[0],host[1]+y+i*(h+2),w,h])
+}
+function inspectionPathParent(spec,path){
+ const root=inspectionWrapper(spec.file);let owner=root,parent=inspectionRootRect(spec);
+ for(const i of path){const b=childBlocks(owner)[i];if(!b)break;
+  if(spec.id==='quick'&&owner===root&&b.name==='ItemQuickSwitchPanel')parent=inspectionQuickRect();
+  else if(spec.id==='quick'&&b.name==='itemskv')parent=inspectionQuickCardRects()[0]||[...inspectionQuickRect().slice(0,2),220,40];
+  else if(spec.id==='quick'&&owner===root&&b.name==='itemcontainer'){const sc=inspectionDirect(spec.file,'itemcontainerscroller');parent=nativeMenuLocalRect(b,nativeMenuLocalRect(sc,inspectionQuickRect()))}
+  else if(spec.id==='cosmetic'&&b.name==='ScrollableChild')parent=[parent[0],parent[1],parent[2],Math.max(parent[3],nativeMenuNum(inspectionKey(b,'tall'),parent[3]))];
+  else if(spec.id==='preset'&&/loadout_?preset_?panel/i.test(b.name))parent=inspectionPresetHost();
+  else if(spec.id==='preset'&&b.name==='presetbutton_kv')parent=inspectionPresetButtonRects()[0]||inspectionPresetHost();
+  else parent=nativeMenuPinnedRect(b,parent,childBlocks(owner));owner=b
+ }
+ return parent
+}
+function contextInspectionParent(l){const spec=inspectionSpec(l);if(!spec||l[1]===LAY)return [0,0,W,H];if(spec.id==='quick'&&l[6].path.length===1&&l[2]==='ItemQuickSwitchPanel')return [0,0,W,H];return inspectionPathParent(spec,l[6].path.slice(0,-1))}
+function inspectionNavRects(spec){
+ const nav=inspectionDirect(spec.file,'TeamNavPanel');if(!nav)return [];
+ const host=nativeMenuLocalRect(nav,[0,0,W,H]),settings=scoreDirect(nav,'ButtonSettings'),buttons=scoreDirect(nav,'Buttons'),w=nativeMenuNum(inspectionKey(settings,'wide','19'),host[2]),h=nativeMenuNum(inspectionKey(settings,'tall','19'),host[3]),vertical=inspectionKey(nav,'display_vertically')==='1',gap=vertical?px(inspectionKey(nav,'auto_layout_vertical_buffer','-4')):px(inspectionKey(nav,'auto_layout_horizontal_buffer','0'));
+ return childBlocks(buttons).slice(0,2).map((b,i)=>({b,r:[host[0]+(vertical?0:i*(w+gap)),host[1]+(vertical?i*(h+gap):0),w,h]}))
+}
+function inspectionDetailsRect(spec,b,path,parent){
+ const owner=inspectionPathNode(spec.file,path.slice(0,-1));
+ if(owner?.name!=='ScrollableChild')return null;
+ const scroll=inspectionDirect(spec.file,'storepreviewitem'),small=px(inspectionKey(scroll,'small_vertical_break_size','0')),medium=px(inspectionKey(scroll,'medium_vertical_break_size','6')),big=px(inspectionKey(scroll,'big_vertical_break_size','7'));
+ let y=parent[1];for(const row of childBlocks(owner)){
+  const h=Math.max(1,nativeMenuNum(inspectionKey(row,'tall','10'),parent[3]));
+  if(row===b)return [parent[0],y,Math.max(1,nativeMenuNum(inspectionKey(row,'wide',String(parent[2])),parent[2])),h];
+  if(!contextVisible(row)||row.name==='collectionhighlight')continue;
+  y+=h+(/^(?:ItemLevelInfoLabel|RestrictionsTextLabel|UsedByTextLabel|SlotTextLabel)$/.test(row.name)?medium:/ArmoryTextLabel/.test(row.name)?big:small)
+ }return null
+}
+function contextInspectionPos(l){
+ const spec=inspectionSpec(l),b=contextInspectionNode(l);if(!spec||!b)return [0,0,0,0];if(l[1]===LAY)return inspectionHudRect();
+ if(spec.id==='quick'&&l[2]==='ItemQuickSwitchPanel')return inspectionQuickRect();
+ if(l[3]==='inspectionTemplate')return spec.id==='quick'?inspectionQuickCardRects()[0]||inspectionQuickRect():inspectionPresetButtonRects()[0]||inspectionPresetHost();
+ if(l[3]==='inspectionImageStyle')return contextInspectionParent(l);
+ if(l[3]==='inspectionNavTemplate'){const entries=inspectionNavRects(spec),owner=inspectionPathNode(spec.file,l[6].path.slice(0,-1));return (entries.find(x=>x.b===b||x.b===owner)||entries[0])?.r||contextInspectionParent(l)}
+ if(spec.id==='cosmetic'&&b.name==='ScrollableChild'){const p=contextInspectionParent(l);return [p[0],p[1],p[2],Math.max(p[3],nativeMenuNum(inspectionKey(b,'tall'),p[3]))]}
+ if(spec.id==='cosmetic'){const r=inspectionDetailsRect(spec,b,l[6].path,contextInspectionParent(l));if(r)return r}
+ if(spec.id==='quick'&&l[2]==='itemcontainer'){const sc=inspectionDirect(spec.file,'itemcontainerscroller');return nativeMenuLocalRect(b,nativeMenuLocalRect(sc,inspectionQuickRect()))}
+ const owner=inspectionPathNode(spec.file,l[6].path.slice(0,-1));
+ return nativeMenuPinnedRect(b,contextInspectionParent(l),childBlocks(owner))
+}
+function contextInspectionFixed(l){const b=contextInspectionNode(l);return !!b&&(['inspectionRoot','inspectionTemplate','inspectionImageStyle','inspectionNavTemplate'].includes(l[3])||!!inspectionKey(b,'pin_to_sibling')||l[6]?.spec==='cosmetic'&&/^(?:ItemLevelInfoLabel|Restrictions(?:Text)?Label|UsedBy(?:Text)?Label|Slot(?:Text)?Label|ArmoryTextLabel|AttributesLabel|ItemWikiPageButton|ScrollableChild)$/i.test(b.name))}
+function contextInspectionFolder(page,l){return inspectionSpec(l)?.folder||'Native inspection'}
+function inspectionDrawCard(b,r,key,caption=true,afterBg=()=>{}){
+ if(!contextRectOnscreen(r))return;
+ const [x,y,w,h]=r,fill=inspectionKey(b,'bgcolor_override');if(fill&&inspectionKey(b,'paintbackground','1')!=='0')box(...r,css(fill,'rgba(0,0,0,0)'));if(inspectionKey(b,'paintborder','1')!=='0'&&inspectionKey(b,'border'))drawBorder(inspectionKey(b,'border'),r);
+ afterBg();
+ if(inspectionKey(b,'model_hide','0')!=='1'&&art[key])itemImage(b,key,x,y,w);
+ if(caption&&inspectionKey(b,'model_only','0')!=='1'){
+  const label=preview.inventory?.[key]?.name||key.replaceAll('_',' '),f=inventoryCaptionFont(b),size=fontHeight(f,10),tx=px(inspectionKey(b,'text_xpos','4')),ty=px(inspectionKey(b,'text_ypos',String(Math.max(5,h-size-4)))),tw=Math.max(1,Math.min(w-tx,px(inspectionKey(b,'text_wide',String(w-tx-3)))));text(label,x+tx+(inspectionKey(b,'text_center')==='1'?tw/2:0),y+ty+size/2,size,css('TanLight'),tw,inspectionKey(b,'text_center')==='1'?'center':'left',f)
+ }
+}
+function inspectionDrawModel(b,r,key){
+ if(!contextRectOnscreen(r))return;const img=art[key];if(!img)return;
+ const [x,y,w,h]=r,pad=Math.min(w,h)*.15,iw=Math.max(1,w-pad*2),ih=Math.max(1,h-pad*2),scale=Math.min(iw/(img.naturalWidth||img.width||1),ih/(img.naturalHeight||img.height||1)),dw=(img.naturalWidth||img.width||1)*scale,dh=(img.naturalHeight||img.height||1)*scale;
+ ctx.drawImage(img,x+(w-dw)/2,y+(h-dh)/2,dw,dh)
+}
+function inspectionLabel(spec,b){const sample=inspectionSampleKey(spec),key=preview.inventory?.[sample]?.name||'Sample item';
+ const names={ClassLabel:'SOLDIER',ItemSlotLabel:contextInspectionState.quickSlot==='secondary'?'SECONDARY WEAPON':contextInspectionState.quickSlot==='melee'?'MELEE WEAPON':'PRIMARY WEAPON',CurrentlyEquippedBackground:'Equipped',NoItemsLabel:'No items to equip',ItemLabel:'Sample teammate',ItemNameLabel:key,ItemLevelInfoLabel:'Level 1 (sample)',UsedByLabel:'Used by:',UsedByTextLabel:'Soldier (sample)',SlotLabel:'Slot:',SlotTextLabel:'Cosmetic',AttributesLabel:'Sample attributes',RestrictionsLabel:'Restrictions'};
+ return names[b.name]||stockText(inspectionKey(b,'labelText'),inspectionKey(b,'labelText'))
+}
+function inspectionPaint(b,r,spec,force=false){
+ if(!contextRectOnscreen(r)||!contextVisible(b,force))return;const ctrl=inspectionKey(b,'ControlName').toLowerCase(),id=b.name;
+ if(/^(?:modelinspectionpanel|classmodelpanel)$/.test(id.toLowerCase())){if(id==='ModelInspectionPanel')inspectionDrawModel(b,r,inspectionSampleKey(spec));return}
+ if(inspectionCardIds.has(id)&&id!=='itemskv'){inspectionDrawCard(b,r,inspectionSampleKey(spec));return}
+ if(ctrl.includes('button')){nativeMenuButton(b,r,inspectionLabel(spec,b));return}
+ if(ctrl.includes('label')){hudLabel(b,inspectionLabel(spec,b),r);return}
+ const fill=inspectionKey(b,'fillcolor',inspectionKey(b,'bgcolor_override'));if(fill&&inspectionKey(b,'paintbackground','1')!=='0')box(...r,css(fill,'rgba(0,0,0,0)'));
+ if(inspectionKey(b,'border'))drawBorder(inspectionKey(b,'border'),r);if(nativeRestMaterial(b))paintNativeControlImage(b,r);
+}
+function inspectionActive(spec){return spec.id!=='weapon'&&spec.id!=='cosmetic'||contextInspectionState.inspectKind===spec.id}
+function drawContextInspectionPage(cleanView=false){
+ const page=scene,rows=stockPages[page]||contextInspectionRows(page);
+ if(page==='ItemInspect')box(0,0,W,H,css('Black','rgba(25,25,25,1)'));else drawContextGameBackdrop(page);
+ for(const spec of inspectionSpecs[page]||[]){
+  const root=inspectionWrapper(spec.file);if(!root||!inspectionActive(spec))continue;
+  const group=rows.map((l,i)=>({l,i,b:contextInspectionNode(l)})).filter(x=>x.b&&x.l[6]?.spec===spec.id);
+  if(spec.id==='preset'){
+   const kv=group.find(x=>x.l[3]==='inspectionTemplate'),r=inspectionPresetButtonRects();for(const [i,p] of r.entries()){const style=kv?.b,fill=style&&inspectionKey(style,'bgcolor_override');if(fill)box(...p,css(fill));if(style)drawBorder(inspectionKey(style,'border_default',inspectionKey(style,'border')),p);const f=style&&inspectionKey(style,'font','HudFontSmallestBold');text('ABCD'[i],p[0]+p[2]/2,p[1]+p[3]/2,fontHeight(f,10),css('TanLight'),p[2],'center',f)}if(kv&&!cleanView&&r.length)hit(page,kv.i,...r[0],tab===page&&sel===kv.i);continue
+  }
+  const draw=(owner,path=[],filter=()=>true)=>{
+   const children=childBlocks(owner).map((b,i)=>({b,i})).sort((a,b)=>px(inspectionKey(a.b,'zpos'))-px(inspectionKey(b.b,'zpos')));
+   for(const {b,i} of children){const p=[...path,i];if(!filter(b)||!inspectionAllowed(spec,b,p))continue;
+    const row=group.find(x=>x.l[1]===spec.file&&x.l[6].path.join(',')===p.join(',')),cho=row&&tab===page&&sel===row.i;
+    if(!row){continue}
+    const r=contextInspectionPos(row.l);
+    if(row.l[3]==='inspectionTemplate'&&spec.id==='quick'){
+     const cardRects=inspectionQuickCardRects(),scroll=inspectionDirect(spec.file,'itemcontainerscroller'),sr=nativeMenuLocalRect(scroll,inspectionQuickRect());ctx.save();ctx.beginPath();ctx.rect(...sr);ctx.clip();cardRects.forEach((rect,k)=>inspectionDrawCard(b,rect,inspectionQuickItems()[k]));ctx.restore();if(!cleanView&&cardRects.length&&contextRectOnscreen(r))hit(page,row.i,...r,cho);continue
+    }
+    if(['inspectionImageStyle','inspectionNavTemplate'].includes(row.l[3]))continue;
+    const force=spec.id==='quick'&&b.name==='ItemQuickSwitchPanel'||spec.id==='hud'&&b.name==='itempanel'||spec.id==='quick'&&b.name==='NoItemsLabel'&&contextInspectionState.quickEmpty;
+    const hidden=spec.id==='quick'&&(b.name==='NoItemsLabel'&&!contextInspectionState.quickEmpty||b.name==='CurrentlyEquippedBackground'&&contextInspectionState.quickEmpty);
+    if(hidden||!contextVisible(b,force)){if(cho&&!cleanView&&contextRectOnscreen(r))hit(page,row.i,...r,true);continue}
+    if(spec.id==='hud'&&b.name==='itempanel'){
+     inspectionDrawCard(b,r,inspectionSampleKey(spec),true,()=>draw(b,p,n=>px(inspectionKey(n,'zpos'))<0));
+     draw(b,p,n=>px(inspectionKey(n,'zpos'))>=0)
+    }else if(b.name==='TeamNavPanel'){
+     inspectionPaint(b,r,spec,force);
+     for(const {b:button,r:br} of inspectionNavRects(spec)){
+      const key=materialKey(inspectionKey(button,'image_default',inspectionKey(scoreDirect(button,'SubImage'),'image')));if(stockImage(key))sprite(key,br);
+      if(!cleanView){const target=group.find(x=>x.b===button);if(target&&contextRectOnscreen(br))hit(page,target.i,...br,tab===page&&sel===target.i)}
+     }
+    }else inspectionPaint(b,r,spec,force);
+    if(!cleanView&&contextRectOnscreen(r))hit(page,row.i,...r,cho);
+    // Child controls are drawn in actual ordinal source order, except the engine-generated card template.
+    if(!inspectionCardIds.has(b.name)&&b.name!=='TeamNavPanel')draw(b,p)
+   }
+  };
+  draw(root);
+  if(!cleanView)for(const {l,i} of group.filter(x=>x.l[1]===LAY)){const r=contextInspectionPos(l);if(tab===page&&sel===i&&contextRectOnscreen(r))hit(page,i,...r,true)}
+ }
+}
+function inspectContextInspection(l){
+ const page=l[6]?.page||scene,b=contextInspectionNode(l),spec=inspectionSpec(l),refresh=()=>{render();autosave()};if(!b||!spec)return;
+ if(l[3]==='inspectionRoot')right.append(hint('Game sets inspect Y from the actual item height, 12 units above the bottom. Native X and the child card geometry remain editable.'));
+ if(l[3]==='inspectionTemplate')right.append(hint('Shared native template. TF2 creates actual entries; editing changes shared size/presentation, not individual items.'));
+ if(l[3]==='inspectionImageStyle'){if(!pcs(b,'inventory_image_type').length)right.append(field('Inventory image quality',select([[0,'Small (stock)'],[1,'Large / high resolution'],[2,'Detailed (large fallback)']],0,v=>change(()=>patch(l[1],contextInspectionNode(l),{inventory_image_type:String(v)}),'Native inventory image quality changed.'))));right.append(hint('Native inventory image quality. Browser uses available installed sample artwork; TF2 supplies actual item texture.'))}
+ if(page==='QuickSwitch')detail.append(title('Quickswitch sample'),field('Item slot',select([['primary','Primary'],['secondary','Secondary'],['melee','Melee']],contextInspectionState.quickSlot,v=>{contextInspectionState.quickSlot=v;refresh()})),field('Sample state',select([['items','Items available'],['empty','No items']],contextInspectionState.quickEmpty?'empty':'items',v=>{contextInspectionState.quickEmpty=v==='empty';refresh()})),hint('Game owns list population, equipped item and input. Preview only uses stock sample items. Native card size, spacing and text remain editable.'));
+ if(page==='HudInspect')detail.append(title('Teammate inspect sample'),hint('Runtime card height follows actual item attributes; this preview uses its authored dimensions. The game positions the root vertically. Only source geometry and styling export.'));
+ if(page==='ItemInspect')detail.append(title('Item inspection sample'),field('Item kind',select([['weapon','Weapon'],['cosmetic','Cosmetic']],contextInspectionState.inspectKind,v=>{contextInspectionState.inspectKind=v;const rows=stockPages.ItemInspect||[];const i=rows.findIndex(x=>x[6]?.spec===v&&hasControl(x)&&visibleControl(info(x)));if(i>=0)sel=i;refresh()})),hint('Uses representative 2D item artwork, not a live 3D model or an owned item. Real team, model, zoom and button actions remain native game behavior.'));
+}
+function restoreContextInspectionState(p){const s=p?.contextInspectionState||p;if(!s||typeof s!=='object')return;if(['primary','secondary','melee'].includes(s.quickSlot))contextInspectionState.quickSlot=s.quickSlot;if(typeof s.quickEmpty==='boolean')contextInspectionState.quickEmpty=s.quickEmpty;if(['weapon','cosmetic'].includes(s.inspectKind))contextInspectionState.inspectKind=s.inspectKind}
+
 // Imported native speedometer sample. Only the selected local HUD's own supported PlayerSpeed/Clamp material is accepted.
 // No game command, shader execution or generated animation. Decode one actual VTF frame at a time.
 const speedometerFile='resource/ui/hudplayerclass.res';
@@ -5423,19 +5736,19 @@ function mountNativeSpeedometer(host){
  if(!meta.active){
   card.append(hint('This native local preset is available but not applied.'),btn('Apply local speedometer preset',()=>change(()=>{const result=applyQuickVariant(meta.variantId);if(!result.changed)throw Error('Preset already matches this design.')},'Applied native speedometer preset'),'wide'))
  }else{
-  for(const b of meta.nodes)card.append(title(/shadow/i.test(b.name)?'Native shadow':'Native position and color'),fileLabel(speedometerFile+' / '+b.name),props(speedometerFile,b,[...layoutKeys,'visible','drawcolor'].filter(k=>pcs(b,k).length)));
+  for(const b of meta.nodes)card.append(title(/shadow/i.test(b.name)?'Native shadow':'Native position and color'),propertySource(speedometerFile,b.name),props(speedometerFile,b,[...layoutKeys,'visible','drawcolor'].filter(k=>pcs(b,k).length)));
   card.append(hint('Native resource geometry/color edits export normally. The sample speed is editor-only.'));
  }
  const range=el('input');range.type='range';range.min=meta.min;range.max=meta.max;range.step=1;range.value=speedometerFrame(meta);range.setAttribute('aria-label','Native speedometer sample speed');
  const value=el('span',String(range.value)+' u/s');const canvas=el('canvas');canvas.width=meta.width;canvas.height=meta.height;canvas.style.width='100%';canvas.style.maxWidth='256px';canvas.style.imageRendering='pixelated';canvas.setAttribute('aria-label','Actual local speedometer frame');
  const status=hint('');speedometerPreviewCanvas=canvas;speedometerPreviewStatus=status;
  const refresh=()=>{const n=setSpeedometerSample(range.value);value.textContent=n+' u/s';paintSpeedometerSample(meta,n);requestNativeSpeedometer(meta,n)};
- range.oninput=refresh;range.onchange=()=>{refresh();autosave()};card.append(field('Sample speed (u/s)',range),value,canvas,status,fileLabel('Local material '+meta.material+' / '+meta.width+' x '+meta.height+' / '+meta.frames+' stored frames'));
+ range.oninput=refresh;range.onchange=()=>{refresh();autosave()};card.append(field('Sample speed (u/s)',range),value,canvas,status,fileLabel((advancedProperties?'Local material '+meta.material+' / ':'Local speedometer / ')+meta.width+' x '+meta.height+' / '+meta.frames+' stored frames'));
  host.append(card);paintSpeedometerSample(meta,speedometerFrame(meta));requestNativeSpeedometer(meta,speedometerFrame(meta));return true
 }
 
 // Contextual scene navigation stays compact. Native source edits use the same editor/undo/export pipeline.
-const contextPageNames={Backpack:'Backpack',Crafting:'Crafting',TeamPicker:'Team picker (join game)',ClassPicker:'Class picker (join game)',EngineerBuild:'Engineer build menu',EngineerDestroy:'Engineer destroy menu',Medic:'Medic / ÜberCharge',Payload:'Payload',ControlPoints:'Control points',PassTime:'PASS Time',Arena:'Arena',MvM:'Mann vs. Machine',Spectator:'Spectator / tournament',Killcam:'Killcam / death',RoundEnd:'Round end / match summary',EngineerStatus:'Engineer building status',SpyDisguise:'Spy disguise menu',ItemPickup:'Item pickup'};
+const contextPageNames={Backpack:'Backpack',Crafting:'Crafting',TeamPicker:'Team picker (join game)',ClassPicker:'Class picker (join game)',EngineerBuild:'Engineer build menu',EngineerDestroy:'Engineer destroy menu',Medic:'Medic / ÜberCharge',Payload:'Payload',ControlPoints:'Control points',PassTime:'PASS Time',Arena:'Arena',MvM:'Mann vs. Machine',Spectator:'Spectator / tournament',Killcam:'Killcam / death',RoundEnd:'Round end / match summary',EngineerStatus:'Engineer building status',SpyDisguise:'Spy disguise menu',ItemPickup:'Item pickup',QuickSwitch:'Quick switch',HudInspect:'Inspect player item',ItemInspect:'Item inspection'};
 const contextPageDescriptions={
  Backpack:'Native backpack panel: shared 10 × 5 grid, filter controls, page-button templates and stock sample items. No live inventory.',
  Crafting:'Native Crafting recipe list, filter and input/output card templates. Representative stock recipe; no items consumed or game command run.',
@@ -5454,20 +5767,23 @@ const contextPageDescriptions={
  RoundEnd:'Native round-end and match summary templates with sample outcomes.',
  EngineerStatus:'Native built building status panel templates with representative health and levels.',
  SpyDisguise:'Native disguise selection menu and actual team/class choices, no game action.',
- ItemPickup:'Native acquired-item dialog and card templates, sample stock items only.'
+ ItemPickup:'Native acquired-item dialog and card templates, sample stock items only.',
+ QuickSwitch:'Native quick switch frame and shared item card template. Sample stock items; no actual equip.',
+ HudInspect:'Native player item inspection HUD. Runtime text and bottom positioning are sampled.',
+ ItemInspect:'Native weapon/cosmetic item inspection. Real source controls, stock item art samples; no actual 3D model or purchase.'
 };
 const contextPage=page=>Object.hasOwn(contextPageNames,page)&&!!stockPages[page];
 function setupContextPages(){
- const pages={...contextGamePages(),...contextJoinPages(),...contextModePages(),...contextRoundPages(),...contextSpecialPages()};
+ const pages={...contextGamePages(),...contextJoinPages(),...contextModePages(),...contextRoundPages(),...contextSpecialPages(),...contextInspectionPages()};
  const backpack=contextBackpackRows();if(backpack.length)pages.Backpack=backpack;
  const crafting=contextCraftingRows();if(crafting.length)pages.Crafting=crafting;
  for(const [page,rows] of Object.entries(pages))if(rows.length){stockPages[page]=rows;pageNames[page]=contextPageNames[page];editableScreens[page]=contextPageDescriptions[page]}
 }
 function contextLayerInPage(l,page=scene){return contextPage(page)&&stockPages[page].includes(l)}
-function contextPageParent(l){return scene==='Backpack'?contextBackpackParent(l):scene==='Crafting'?contextCraftingParent(l):contextJoinNames.includes(scene)?contextJoinParent(l):contextModeNames.includes(scene)?contextModeParent(l):contextRoundNames.includes(scene)?contextRoundParent(l):contextSpecialNames.includes(scene)?contextSpecialParent(l):contextGameParent(l)}
-function contextPagePos(l){return scene==='Backpack'?contextBackpackPos(l):scene==='Crafting'?contextCraftingPos(l):contextJoinNames.includes(scene)?contextJoinPos(l):contextModeNames.includes(scene)?contextModePos(l):contextRoundNames.includes(scene)?contextRoundPos(l):contextSpecialNames.includes(scene)?contextSpecialPos(l):contextGamePos(l)}
+function contextPageParent(l){return scene==='Backpack'?contextBackpackParent(l):scene==='Crafting'?contextCraftingParent(l):contextJoinNames.includes(scene)?contextJoinParent(l):contextModeNames.includes(scene)?contextModeParent(l):contextRoundNames.includes(scene)?contextRoundParent(l):contextSpecialNames.includes(scene)?contextSpecialParent(l):contextInspectionNames.includes(scene)?contextInspectionParent(l):contextGameParent(l)}
+function contextPagePos(l){return scene==='Backpack'?contextBackpackPos(l):scene==='Crafting'?contextCraftingPos(l):contextJoinNames.includes(scene)?contextJoinPos(l):contextModeNames.includes(scene)?contextModePos(l):contextRoundNames.includes(scene)?contextRoundPos(l):contextSpecialNames.includes(scene)?contextSpecialPos(l):contextInspectionNames.includes(scene)?contextInspectionPos(l):contextGamePos(l)}
 function contextPageFixed(l,page=scene){
- return contextLayerInPage(l,page)&&hasControl(l)&&(page==='Backpack'?contextBackpackFixed(l):page==='Crafting'?contextCraftingFixed(l):contextJoinNames.includes(page)?contextJoinFixed(l):contextModeNames.includes(page)?contextModeFixed(l):contextRoundNames.includes(page)?contextRoundFixed(l):contextSpecialNames.includes(page)?contextSpecialFixed(l):contextGameFixed(l))
+ return contextLayerInPage(l,page)&&hasControl(l)&&(page==='Backpack'?contextBackpackFixed(l):page==='Crafting'?contextCraftingFixed(l):contextJoinNames.includes(page)?contextJoinFixed(l):contextModeNames.includes(page)?contextModeFixed(l):contextRoundNames.includes(page)?contextRoundFixed(l):contextSpecialNames.includes(page)?contextSpecialFixed(l):contextInspectionNames.includes(page)?contextInspectionFixed(l):contextGameFixed(l))
 }
 function contextPageGroupOwner(ref,l){
  if(!contextLayerInPage(l,ref.t))return null;
@@ -5476,6 +5792,7 @@ function contextPageGroupOwner(ref,l){
  search(tree(l[1]));for(const b of ancestors.reverse()){
   const i=rows.findIndex(x=>x[1]===l[1]&&x!==l&&hasControl(x)&&info(x)===b);if(i>=0)return {t:ref.t,i}
  }
+ if(ref.t==='HudInspect'&&l[3]!=='inspectionRoot'){const i=rows.findIndex(x=>x[3]==='inspectionRoot');if(i>=0)return {t:ref.t,i}}
  if(contextSpecialNames.includes(ref.t)&&l[3]!=='specialRoot'){const i=rows.findIndex(x=>x[3]==='specialRoot');if(i>=0)return {t:ref.t,i}}
  if(ref.t!=='Backpack'){
   const i=rows.findIndex(x=>x[3]==='contextRoot'||x[2]==='ObjectiveStatusEscort');
@@ -5483,13 +5800,13 @@ function contextPageGroupOwner(ref,l){
  }
  return null
 }
-function drawContextPage(cleanView){if(scene==='Backpack')drawContextBackpackPage(cleanView);else if(scene==='Crafting')drawContextCraftingPage(cleanView);else if(contextJoinNames.includes(scene))drawContextJoinPage(cleanView);else if(contextModeNames.includes(scene))drawContextModePage(cleanView);else if(contextRoundNames.includes(scene))drawContextRoundPage(cleanView);else if(contextSpecialNames.includes(scene))drawContextSpecialPage(cleanView);else drawContextGamePage(cleanView)}
-function inspectContextPage(l){if(scene==='Backpack')inspectContextBackpack(l);else if(scene==='Crafting')inspectContextCrafting(l);else if(contextJoinNames.includes(scene))inspectContextJoin(l);else if(contextModeNames.includes(scene))inspectContextMode(l);else if(contextRoundNames.includes(scene))inspectContextRound(l);else if(contextSpecialNames.includes(scene))inspectContextSpecial(l);else inspectContextGame(l)}
+function drawContextPage(cleanView){if(scene==='Backpack')drawContextBackpackPage(cleanView);else if(scene==='Crafting')drawContextCraftingPage(cleanView);else if(contextJoinNames.includes(scene))drawContextJoinPage(cleanView);else if(contextModeNames.includes(scene))drawContextModePage(cleanView);else if(contextRoundNames.includes(scene))drawContextRoundPage(cleanView);else if(contextSpecialNames.includes(scene))drawContextSpecialPage(cleanView);else if(contextInspectionNames.includes(scene))drawContextInspectionPage(cleanView);else drawContextGamePage(cleanView)}
+function inspectContextPage(l){if(scene==='Backpack')inspectContextBackpack(l);else if(scene==='Crafting')inspectContextCrafting(l);else if(contextJoinNames.includes(scene))inspectContextJoin(l);else if(contextModeNames.includes(scene))inspectContextMode(l);else if(contextRoundNames.includes(scene))inspectContextRound(l);else if(contextSpecialNames.includes(scene))inspectContextSpecial(l);else if(contextInspectionNames.includes(scene))inspectContextInspection(l);else inspectContextGame(l)}
 function drawContextGameBackdrop(page){
  const prior={scene,tab,role,mode};
  try{
   scene='Gameplay';tab='Layers';mode='Round';
-  if(page==='EngineerBuild'||page==='EngineerDestroy')role=9;else if(page==='Medic')role=5;
+  if(page==='EngineerBuild'||page==='EngineerDestroy')role=9;else if(page==='Medic')role=5;else if(page==='QuickSwitch')role=3;
   drawGame(true,{skipKinds:page==='Medic'?['ammo','medic','flag','teams','target']:['Arena','MvM'].includes(page)?['flag','teams','timer','koth']:['flag','teams']});
  }finally{({scene,tab,role,mode}=prior)}
 }
@@ -5497,6 +5814,7 @@ function contextPageFolder(t,l){
  if(contextModeNames.includes(t))return contextModeFolder(t,l);
  if(contextRoundNames.includes(t))return contextRoundFolder(t,l);
  if(contextSpecialNames.includes(t))return contextSpecialFolder(t,l);
+ if(contextInspectionNames.includes(t))return contextInspectionFolder(t,l);
  if(t==='Backpack'){
   if(dashboardLayer(l))return 'Shared dashboard navigation';
   if(l[1]===characterFile)return 'Shared frame & tabs';
@@ -5523,7 +5841,7 @@ function contextPageFolder(t,l){
  return l[3]==='contextRoot'?'Native panel position':t==='Payload'?'Payload track & cart':'Control point & capture progress'
 }
 function restoreContextPreview(p){
- restoreContextModeState(p.contextModeState);restoreContextRoundState(p.contextRoundState);restoreContextSpecialState(p.contextSpecialState);restoreSpeedometerSample(p);
+ restoreContextModeState(p.contextModeState);restoreContextRoundState(p.contextRoundState);restoreContextSpecialState(p.contextSpecialState);restoreContextInspectionState(p.contextInspectionState);restoreSpeedometerSample(p);
  backpackPreviewCount=[1,5,10,20,30,50].includes(p.backpackPreviewCount)?p.backpackPreviewCount:20;
  backpackPreviewPage=Number.isInteger(p.backpackPreviewPage)?clamp(p.backpackPreviewPage,1,backpackPreviewCount):1;
  contextCraftingCategory=Number.isInteger(p.contextCraftingCategory)?clamp(p.contextCraftingCategory,0,contextCraftingCategoryNames.length-1):0;
@@ -6165,6 +6483,461 @@ function mountLocalization(host){
  host.replaceChildren(heading,intro,row(field('Resource',chooser),field('Category',category)),query,count,body);refresh()
 }
 
+// Friendly native inspector. The preference belongs to the editor workspace, not a HUD design.
+const propertyModeStorage='tf2.hud.studio.advanced-properties.v1';
+function readPropertyMode(){try{return localStorage.getItem(propertyModeStorage)==='1'}catch{return false}}
+let advancedProperties=readPropertyMode();
+function setAdvancedProperties(value){
+ const next=value===true||value==='advanced';if(next===advancedProperties)return;
+ advancedProperties=next;try{localStorage.setItem(propertyModeStorage,next?'1':'0')}catch{}
+ render()
+}
+function mountPropertyMode(host=right){
+ const wrap=el('div',null,'row property-mode'),mode=select([['simple','Simple'],['advanced','Advanced']],advancedProperties?'advanced':'simple',setAdvancedProperties);
+ mode.setAttribute('aria-label','Properties mode');wrap.append(field('Properties mode',mode));host.append(wrap);return wrap
+}
+function propertySource(f,id='',label='Native layer'){
+ if(advancedProperties)return fileLabel(id?f+' / '+id:f);
+ const n=el('span',label==='Native layer'?'':label,'native-property-label');if(!n.textContent)n.hidden=true;return n
+}
+function propertyAdvancedAction(label,fn,cls='wide'){
+ if(advancedProperties)return btn(label,fn,cls);
+ const n=el('span');n.hidden=true;return n
+}
+const nativePropertyTitle=s=>String(s??'').replace(/([a-z0-9])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim().replace(/^\w/,c=>c.toUpperCase());
+function friendlyMaterialLabel(path){
+ const p=String(path??'').replaceAll('\\','/').replace(/\.(?:vmt|vtf)$/i,'');if(!p)return 'None';
+ const stem=p.split('/').filter(Boolean).at(-1)||p;
+ return nativePropertyTitle(stem)||'Local image'
+}
+function friendlyFontLabel(alias){
+ if(!alias)return 'Default';
+ let b;try{b=schemeFont(alias)}catch{}
+ const actual=k=>{try{return (typeof quickPaletteFontValue==='function'&&quickPaletteFontValue(alias,k))||val(b,k)}catch{return ''}};
+ const face=actual('name'),size=actual('tall'),weight=Number(actual('weight'));
+ const useful=String(alias).replace(/^(?:bh_|HudFont_?|Font_?)/i,'');
+ const variant=nativePropertyTitle(useful),parts=[face||variant||'HUD font'];
+ if(face&&variant&&variant.toLowerCase()!==face.toLowerCase())parts.push(variant);
+ if(size)parts.push(size+' units');if(weight>=700&&!/bold/i.test(parts.join(' ')))parts.push('Bold');
+ return parts.join(' · ')
+}
+const nativePropertyNames={
+ xpos:'X position',ypos:'Y position',wide:'Width',tall:'Height',zpos:'Layer order',visible:'Visibility',enabled:'Enabled',alpha:'Opacity',opacity:'Opacity',font:'Font',labeltext:'Text',text:'Text',textalignment:'Alignment',textinsetx:'Horizontal text inset',textinsety:'Vertical text inset',
+ bgcolor_override:'Background color',fgcolor_override:'Text color',fgcolor:'Text color',bgcolor:'Background color',fillcolor:'Fill color',drawcolor:'Image tint',iconcolor:'Icon tint',
+ defaultfgcolor_override:'Text color',defaultbgcolor_override:'Button fill',armedbgcolor_override:'Hover fill',armedfgcolor_override:'Hover text',depressedbgcolor_override:'Pressed fill',depressedfgcolor_override:'Pressed text',
+ infocus_bgcolor_override:'Focused fill',outoffocus_bgcolor_override:'Unfocused fill',titlebarfgcolor_override:'Title color',titlebarbgcolor_override:'Title bar fill',
+ paintbackground:'Fill background',paintborder:'Draw border',paintbackgroundtype:'Background style',scaleimage:'Scale artwork',tileimage:'Repeat artwork',border:'Border style',border_default:'Default border',border_armed:'Hover border',border_depressed:'Pressed border',
+ class_ypos:'Class row Y',class_xdelta:'Class spacing',class_wide_min:'Rest width',class_tall_min:'Rest height',class_wide_max:'Hover width',class_tall_max:'Hover height',class_wide:'Class width',class_tall:'Class height',class_dist_min:'Full-size distance',class_dist_max:'Rest-size distance',
+ item_ypos:'First row Y',item_ydelta:'Row spacing',item_backpack_offcenter_x:'Grid X from center',item_backpack_xdelta:'Column spacing',item_backpack_ydelta:'Row spacing',item_xpos_offcenter_a:'Left column offset',item_xpos_offcenter_b:'Right column offset',
+ selectlabely_default:'Default Y',selectlabely_onchanges:'Pending changes Y',modelpanels_spacing:'Card spacing',modelpanels_width:'Card width',modelpanels_height:'Card height',modelpanels_ypos:'Card Y',model_xpos:'Model X',model_ypos:'Model Y',model_wide:'Model width',model_tall:'Model height',model_center_x:'Center model horizontally',model_center_y:'Center model vertically',
+ text_xpos:'Text X',text_ypos:'Text Y',text_wide:'Text width',text_tall:'Text height',text_center:'Center text',text_forcesize:'Native text size mode',inventory_image_type:'Inventory image size',allow_manip:'Allow model rotation',model_only:'Model only',name_only:'Name only',hide_collection_panel:'Hide collection',
+ healthbonusposadj:'Health glow size',healthdeathwarning:'Low-health threshold',healthdeathwarningcolor:'Low-health color',meterfg:'Meter fill color',meterbg:'Meter background color',
+ minmode:'Minimal HUD',wrap:'Wrap text',centerwrap:'Center wrapped text',dulltext:'Dim text',brighttext:'Bright text',rightjustify:'Align to right',maxdeathnotices:'Maximum killfeed rows',iconscale:'Icon scale',lineheight:'Line height',linespacing:'Line spacing',cornerradius:'Corner radius',
+ linegap:'Line spacing',icon:'HUD icon',fg_image:'Progress fill image',bg_image:'Progress background image',image_lodef:'Low-resolution image',teambg_2_lodef:'RED low-resolution image',teambg_3_lodef:'BLU low-resolution image',title:'Title text',title_font:'Title font',textfont:'Text font',titletextinsetx:'Title horizontal inset',titletextinsety:'Title vertical inset',selectedcolor:'Selected color',unselectedcolor:'Unselected color',activeborder_override:'Selected border',normalborder_override:'Resting border',
+ draw_corner_width:'Corner width',draw_corner_height:'Corner height',src_corner_width:'Source corner width',src_corner_height:'Source corner height',count_ypos:'Count Y',count_offset:'Count offset',support_label_yoffset:'Support label Y offset',width_spacer:'Width spacing',normal_height:'Normal height',verbose_height:'Expanded height',verbose_height_no_numbers:'Expanded height without numbers',spacer:'Spacing',horiz_inset:'Horizontal inset',page_button_y:'Page button Y',page_button_x_delta:'Page button horizontal spacing',page_button_y_delta:'Page button vertical spacing',page_button_per_row:'Page buttons per row',page_button_height:'Page button height',output_item_ypos:'Output item Y',autohide_buttons:'Automatically hide buttons',verbose:'Expanded view',use_proportional_insets_minmode:'Minimal HUD proportional insets',team1_base_x:'BLU roster X',team2_base_x:'RED roster X',max_size:'Maximum portrait size',team1_max_expand:'BLU maximum expansion',team2_max_expand:'RED maximum expansion',
+ tabxindent:'Tabs left inset',tabxdelta:'Tab spacing',tabwidth:'Tab width',tabheight:'Tab height',yoffset:'Vertical offset'
+};
+const nativePropertyBoolean=/^(?:visible|enabled|paintbackground|paintborder|scaleimage|tileimage|wrap|centerwrap|dulltext|brighttext|rightjustify|allow_manip|model_center_[xy]|text_center|name_only|model_only|hide_collection_panel|minmode|autohide_buttons|verbose|use_proportional_insets)(?:_(?:minmode|hidef|lodef))?$/i;
+const nativePropertyColor=/^(?:(?:[a-z0-9_]*(?:fgcolor|bgcolor|fillcolor|drawcolor|iconcolor|textcolor))(?:_override)?|color_[a-z0-9_]+|healthdeathwarningcolor|meterfg|meterbg|selectedcolor|unselectedcolor|image_(?:armed|selected|draw|depressed)color)(?:_(?:minmode|hidef|lodef))?$/i;
+const nativePropertyGeometry=/^(?:xpos|ypos|wide|tall)(?:_(?:minmode|hidef|lodef))?$/i;
+const nativePropertyNumeric=/^(?:zpos|textinset[xy]|(?:class|item|model|text|filter|tab|row|column|grid|avatar|medal|name|nemesis|score|ping|killstreak|killstreak_image|team[12]|blue|red|active|inactive|progress|weapon|preset|ammo|health|meter)[a-z0-9_]*(?:width|height|wide|tall|spacing|gap|delta|distance|offset|indent|xpos|ypos|_x|_y|_min|_max)|[a-z0-9_]+_width|(?:6v6|12v12)_gap|selectlabely_(?:default|onchanges)|healthbonusposadj|healthdeathwarning|maxdeathnotices|iconscale|lineheight|linespacing|cornerradius|tabxindent|tabxdelta|tabwidth|tabheight|yoffset|modelpanels_(?:spacing|width|height|ypos))$/i;
+function nativePropertyName(key){
+ const l=String(key).toLowerCase();if(nativePropertyNames[l])return nativePropertyNames[l];
+ const m=l.match(/^([a-z0-9_]+)_(minmode|hidef|lodef)$/);
+ if(m)return ({minmode:'Minimal HUD',hidef:'High resolution',lodef:'Low resolution'}[m[2]])+' '+(nativePropertyNames[m[1]]||nativePropertyTitle(m[1]));
+ return nativePropertyTitle(key)
+}
+function nativePropertySimpleKind(k){
+ const l=String(k).toLowerCase();
+ if(nativePropertyGeometry.test(l))return 'geometry';if(nativePropertyColor.test(l))return 'color';
+ if(nativePropertyBoolean.test(l))return 'boolean';if(l==='alpha'||l==='opacity')return 'opacity';
+ if(/^(?:font|textfont|title_font)(?:_(?:minmode|hidef|lodef))?$/.test(l))return 'font';if(/^(?:labeltext|text|title)(?:_(?:minmode|hidef|lodef))?$/.test(l))return 'text';if(/^textalignment(?:_(?:minmode|hidef|lodef))?$/.test(l))return 'align';
+ if(l==='icon')return 'icon';if(/^(?:fg_image|bg_image|image_lodef|teambg_[23]_lodef)$/.test(l))return 'material';if(l==='inventory_image_type')return 'choice';if(l==='paintbackgroundtype'||l==='text_forcesize')return '';if(/^border(?:_[a-z]+)?$|^(?:active|normal)border_override$/i.test(l))return 'border';
+ if(nativePropertyNumeric.test(l.replace(/_(?:minmode|hidef|lodef)$/,''))||Object.hasOwn(nativePropertyNames,l))return 'number';
+ return ''
+}
+const nativePropertyNumRe=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+function nativePropertyGeometrySpec(value,key){
+ const raw=String(value??'').trim(),m=raw.match(/^(cs|rs|c|r|f|p|o)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))?((?:[+-](?:\d+(?:\.\d*)?|\.\d+))*)$/i);
+ if(!m||(!m[1]&&!m[2]))return null;
+ const mode=(m[1]||'fixed').toLowerCase(),number=Number(m[2]||0),suffix=m[3]||'';
+ if(!Number.isFinite(number)||Math.abs(number)>100000)return null;
+ const size=/(?:^|_)(?:wide|tall|width|height)(?:_|$)/i.test(key),allowed=size?['fixed','f','p','o']:['fixed','c','r','cs','rs','p'];
+ if(!allowed.includes(mode))return null;
+ return {raw,mode,number,suffix,size}
+}
+function nativePropertyGeometryValue(spec,number,mode=spec.mode){
+ if(!Number.isFinite(number)||Math.abs(number)>100000)throw Error('Use a finite HUD value between -100000 and 100000.');
+ // Editing only the numeric component preserves the existing anchor and supplemental offsets.
+ const n=String(Object.is(number,-0)?0:number),prefix=mode==='fixed'?'':mode,suffix=mode===spec.mode?spec.suffix:'';
+ return prefix+n+suffix
+}
+function nativePropertyNumber(value,set,{min=-100000,max=100000,step='any'}={}){
+ const n=el('input');n.type='number';n.step=String(step);n.min=min;n.max=max;n.value=String(value);
+ n.onchange=()=>{const v=Number(n.value);if(!String(n.value).trim()||!Number.isFinite(v)||v<min||v>max){n.value=String(value);noticeStudio('Enter a value between '+min+' and '+max+'.',true);return}set(v)};return n
+}
+function nativePropertyGeometryControl(value,key,set){
+ const spec=nativePropertyGeometrySpec(value,key);
+ if(!spec){const out=el('div',null,'native-property-relative');out.append(hint('Relative layout · use Advanced for its native expression.'));return out}
+ const modeNames=spec.size?{fixed:'Fixed size',f:'Fill available space',p:'Parent proportion',o:'Aspect ratio'}:{fixed:'From left / top',c:'From center',r:'From right / bottom',cs:'Centered relative to own size',rs:'Far edge relative to own size',p:'Parent proportion'};
+ // No silent expression conversion: editing a numeric field preserves the existing mode exactly.
+ const holder=el('div',null,'native-property-relative'),num=nativePropertyNumber(spec.number,n=>set(nativePropertyGeometryValue(spec,n)));
+ if(spec.mode==='fixed'&&!spec.suffix){holder.append(num);return holder}
+ holder.append(hint(modeNames[spec.mode]),num);
+ if(spec.suffix)holder.append(hint('Additional native offsets are preserved.'));
+ return holder
+}
+function nativePropertyRgba(value){
+ const literal=String(value??'').trim();if(/^\d+(?:\s+\d+){2,3}$/.test(literal)){const n=literal.split(/\s+/).map(Number);return [n[0],n[1],n[2],n[3]??255].map(v=>Math.max(0,Math.min(255,v)))}
+ let c;try{c=css(value,'rgba(239,235,222,1)')}catch{c='rgba(239,235,222,1)'}
+ const hex=String(c).match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/i);if(hex)return [parseInt(hex[1].slice(0,2),16),parseInt(hex[1].slice(2,4),16),parseInt(hex[1].slice(4,6),16),hex[2]?parseInt(hex[2],16):255];
+ const m=String(c).match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+ if(!m)return [239,235,222,255];return [Number(m[1]),Number(m[2]),Number(m[3]),Math.round((m[4]===undefined?1:Number(m[4]))*255)].map(v=>Math.max(0,Math.min(255,v)))
+}
+function nativePropertyColorControl(value,name,set){
+ const rgba=nativePropertyRgba(value),hex='#'+rgba.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join(''),swatch=el('input'),holder=el('div',null,'native-property-color');
+ swatch.type='color';swatch.value=hex;swatch.setAttribute('aria-label',name+' picker');swatch.onchange=()=>{const c=swatch.value;if(/^#[0-9a-f]{6}$/i.test(c))set([parseInt(c.slice(1,3),16),parseInt(c.slice(3,5),16),parseInt(c.slice(5,7),16),rgba[3]].join(' '))};
+ const a=nativePropertyNumber(Math.round(rgba[3]/255*100),n=>set([...rgba.slice(0,3),Math.round(n*255/100)].join(' ')),{min:0,max:100,step:1});a.setAttribute('aria-label',name+' opacity percent');
+ holder.append(row(swatch,a),hint('Color · opacity %'));return holder
+}
+function nativePropertyIconChoices(value){
+ const found=new Map();try{const visit=node=>{for(const child of childBlocks(node)){const material=val(child,'file');if(material)found.set(child.name,nativePropertyTitle(child.name.replace(/^(?:hud_menu_|obj_status_|hud_|ico_)/i,'')));visit(child)}};visit(tree(iconFile))}catch{}
+ if(value&&!found.has(value))found.set(value,nativePropertyTitle(value));return [...found].sort((a,b)=>a[1].localeCompare(b[1]))
+}
+function nativePropertyMaterialChoices(value){
+ try{return nativeButtonMaterialChoices(value).map(([v])=>[v,friendlyMaterialLabel(v)])}catch{return [[value,friendlyMaterialLabel(value)]]}
+}
+function nativePropertyBorderChoices(value){
+ let names=[];try{names=childBlocks(findBlock(tree(SCHEME),'Borders')).map(b=>b.name)}catch{}
+ return [...new Set([value,...names])].filter(Boolean).map(v=>[v,nativePropertyTitle(v)])
+}
+function nativePropertyFontControl(value,name,set){
+ const options=[...new Set([value,...fonts()])].filter(Boolean).map(v=>[v,friendlyFontLabel(v)]),holder=el('div',null,'native-property-font');
+ const chooser=select(options,value,set);chooser.setAttribute('aria-label',name);holder.append(chooser);
+ let owner;try{owner=typeof quickPaletteFontOwner==='function'&&quickPaletteFontOwner(value,'tall')}catch{}
+ if(owner&&typeof setQuickPaletteFontSize==='function'){
+  const n=Number(owner.e?.value);if(Number.isInteger(n)&&n>=1&&n<=250){
+   const size=nativePropertyNumber(n,v=>{const target=Math.round(v);if(target===n)return;if(!confirm('This native font is shared. Change its size for all controls using it?')){size.value=String(n);return}change(()=>setQuickPaletteFontSize(value,target),'Shared native font size changed.')},{min:1,max:250,step:1});
+   size.setAttribute('aria-label','Shared font size');holder.append(field('Shared size',size))
+  }
+ }
+ return holder
+}
+// Suppress only fields actually covered by the selected layer's typography editor.
+// Nested owners and unresolved aliases keep their normal friendly fallback.
+function nativePropertyTypographyOwned(f,b){
+ const owned=new Set();
+ if(typeof nativeTypographyTargets!=='function'||typeof nativeTypographyNode!=='function'||typeof nativeTypographyInfo!=='function'||typeof list!=='function'||typeof sel!=='number')return owned;
+ try{
+  const layer=list()?.[sel];if(!layer)return owned;
+  for(const target of nativeTypographyTargets(layer)){
+   const data=nativeTypographyInfo(target);if(!data)continue;
+   for(const ref of target.refs||[]){
+    if(ref.f!==f||nativeTypographyNode(ref)!==b)continue;
+    owned.add(String(ref.key).toLowerCase());
+    if(data.hasAlignment){const k=nativeTypographyAlignmentKey(ref);if(k)owned.add(k.toLowerCase())}
+    if(data.hasColor&&!/(?:shadow|dropshadow)/i.test(b.name||'')){const k=nativeTypographyColorKey(ref);if(k)owned.add(k.toLowerCase())}
+   }
+   if(data.hasColor&&target.colorRef?.f===f&&nativeTypographyNode(target.colorRef)===b){const k=nativeTypographyColorKey(target.colorRef);if(k)owned.add(k.toLowerCase())}
+  }
+ }catch{}
+ return owned
+}
+function friendlyNativeProps(f,b,keys,rawProps){
+ if(advancedProperties&&typeof rawProps==='function')return rawProps(f,b,keys);
+ const fields=el('div',null,'grid friendly-native-properties'),seen=new Set(),typography=nativePropertyTypographyOwned(f,b);
+ for(const k of keys||[]){
+  const id=String(k).toLowerCase();if(seen.has(id)||typography.has(id)||!pcs(b,k).length)continue;seen.add(id);
+  const v=val(b,k),kind=nativePropertySimpleKind(k),name=nativePropertyName(k);if(!kind)continue;
+  const set=x=>change(()=>patch(f,b,{[k]:String(x)}));let control;
+  if(kind==='geometry')control=nativePropertyGeometryControl(v,k,set);
+  else if(kind==='number'){
+   if(!nativePropertyNumRe.test(String(v).trim())){const spec=nativePropertyGeometrySpec(v,k);control=spec?nativePropertyGeometryControl(v,k,set):null}
+   else control=nativePropertyNumber(Number(v),set)
+  }else if(kind==='boolean'){
+   if(!/^[01]$/.test(v))continue;
+   control=select([['1',id==='visible'?'Visible':'On'],['0',id==='visible'?'Hidden':'Off']],v,set)
+  }else if(kind==='opacity'){
+   if(!nativePropertyNumRe.test(String(v).trim()))continue;const max=id==='alpha'?255:100,n=Math.round(Math.max(0,Math.min(max,Number(v)))*100/max);
+   control=nativePropertyNumber(n,x=>set(Math.round(x*max/100)),{min:0,max:100,step:1})
+  }else if(kind==='color')control=nativePropertyColorControl(v,name,set);
+  else if(kind==='font')control=nativePropertyFontControl(v,name,set);
+  else if(kind==='text'){
+   if(/%[A-Za-z0-9_]+%/.test(v)){control=el('div',null,'native-property-relative');control.append(hint('Game-managed text · edit native placeholders in Advanced.'))}
+   else{const shown=v.startsWith('#')&&typeof stockText==='function'?stockText(v,nativePropertyTitle(v.slice(1))):v;control=input(shown,set);control.setAttribute('aria-label','Display text')}
+  }
+  else if(kind==='align'){
+   const vals=[['north-west','Top left'],['north','Top center'],['north-east','Top right'],['west','Left'],['center','Center'],['east','Right'],['south-west','Bottom left'],['south','Bottom center'],['south-east','Bottom right'],['left','Left'],['right','Right']];
+   control=select([...(!vals.some(x=>x[0]===v)?[[v,nativePropertyTitle(v)||'Default']]:[]),...vals],v,set)
+  }else if(kind==='choice'){
+   const vals=[['0','Small'],['1','Large'],['2','Detailed (large fallback)']];
+   control=select([...(!vals.some(x=>x[0]===v)?[[v,'Current native setting']]:[]),...vals],v,set)
+  }else if(kind==='border')control=select(nativePropertyBorderChoices(v),v,set);
+  else if(kind==='icon')control=select(nativePropertyIconChoices(v),v,set);
+  else if(kind==='material')control=select(nativePropertyMaterialChoices(v),v,set);
+  if(control){control.setAttribute('aria-label',name);fields.append(field(name,control))}
+ }
+ return fields
+}
+
+// Photoshop-style Character controls backed by actual native VGUI font aliases/label fields.
+const nativeTypographyFontFields=/^(?:font(?:_minmode|_hidef|_lodef)?|textfont|title_font|tffont|delta_item_font(?:_big)?)$/i;
+const nativeTypographyAlignments=['north-west','north','north-east','west','center','east','south-west','south','south-east'];
+const nativeTypographyStyles=['italic','underline','antialias','outline','dropshadow','additive'];
+let nativeTypographySelected='',nativeTypographyLinked=false;
+function nativeTypographyHash(value){
+ let a=2166136261,b=3335557771;for(const c of String(value)){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b^c.charCodeAt(0),2246822519)}
+ return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0')
+}
+function nativeTypographyGroups(alias,f=SCHEME){
+ if(!alias||!Object.hasOwn(db.files,f))return [];
+ return childBlocks(findBlock(tree(f),'Fonts')).filter(b=>b.name.toLowerCase()===String(alias).toLowerCase())
+}
+function nativeTypographyVariant(groups,height=canvas?.height||Number(S.screen?.split('x')[1])||1080){
+ const variants=groups.filter(windowsSchemeBlock).flatMap(g=>childBlocks(g).filter(windowsSchemeBlock));
+ return variants.find(b=>{const y=val(b,'yres');if(!y)return false;const [lo,hi]=y.split(/\s+/).map(Number);return Number.isFinite(lo)&&Number.isFinite(hi)&&height>=lo&&height<=hi})||variants.find(b=>!val(b,'yres'))||variants[0]
+}
+function nativeTypographyOwnerScheme(alias,scheme){
+ if(scheme!==SCHEME||Object.hasOwn(S.files,SCHEME)||!db.customResources?.length)return scheme;
+ try{const owner=quickPaletteFontOwner(alias,'tall');if(owner?.f&&owner.f!==scheme&&nativeTypographyGroups(alias,owner.f).length)return owner.f}catch{}
+ return scheme
+}
+function nativeTypographyFont(name){
+ if(!name)return null;
+ const own=nativeTypographyScheme(name)||SCHEME,groups=nativeTypographyGroups(name,own),b=nativeTypographyVariant(groups);
+ if(b)return b;
+ for(const f of [typeof sourceSchemeFile==='string'?sourceSchemeFile:'resource/sourcescheme.res',typeof sourceSchemeBaseFile==='string'?sourceSchemeBaseFile:'resource/sourceschemebase.res',typeof chatSchemeFile==='string'?chatSchemeFile:'resource/chatscheme.res']){
+  const g=nativeTypographyGroups(name,f),v=nativeTypographyVariant(g);if(v)return v
+ }
+ return null
+}
+function nativeTypographyScheme(alias){
+ if(db?.customResources?.length&&!Object.hasOwn(S.files,SCHEME)){
+  try{const owner=quickPaletteFontOwner(alias,'tall');if(owner?.f&&nativeTypographyGroups(alias,owner.f).length&&nativeTypographyVariant(nativeTypographyGroups(alias,owner.f)))return owner.f}catch{}
+ }
+ for(const f of [SCHEME,'resource/sourcescheme.res','resource/sourceschemebase.res','resource/chatscheme.res']){
+  const groups=nativeTypographyGroups(alias,f);if(groups.length&&nativeTypographyVariant(groups))return f
+ }
+ return ''
+}
+function nativeTypographyRef(f,b,key='font'){
+ if(!b||!Object.hasOwn(db.files,f))return null;
+ const e=windowsSchemePairs(b,key).at(-1),path=nativeActionLocator(tree(f),b);
+ if(!path||!e||!e.value||!nativeTypographyScheme(e.value))return null;
+ return {f,path,key:e.key}
+}
+function nativeTypographyNode(ref){return nativeActionLocate(tree(ref.f),ref.path)}
+function nativeTypographyAlias(ref){const b=nativeTypographyNode(ref);return windowsSchemePairs(b,ref.key).at(-1)?.value||''}
+function nativeTypographyRebind(ref,alias){
+ const b=nativeTypographyNode(ref),e=windowsSchemePairs(b,ref.key).at(-1);
+ if(!b||!e||!nativeTypographyScheme(alias))throw Error('Missing native font binding.');
+ const src=file(ref.f),next=src.slice(0,e.start)+'"'+alias+'"'+src.slice(e.end);parseKv(next);S.files[ref.f]=next
+}
+function nativeTypographyTarget(label,refs,{colorRef=null}={}){
+ refs=refs.filter(Boolean);if(!refs.length)return null;
+ const id='type_'+nativeTypographyHash(refs.map(r=>r.f+'|'+JSON.stringify(r.path)+'|'+r.key).join('|'));
+ return {id,label,refs,colorRef:colorRef||refs[0]}
+}
+function nativeTypographyTargets(l){
+ if(!l||!hasControl(l))return [];
+ const targets=[],seen=new Set(),add=t=>{if(t&&!seen.has(t.id)){seen.add(t.id);targets.push(t)}};
+ const find=(f,id,key='font')=>Object.hasOwn(db.files,f)?nativeTypographyRef(f,findBlock(tree(f),id),key):null;
+ const group=(label,f,ids,key='font')=>add(nativeTypographyTarget(label,ids.map(id=>find(f,id,key))));
+ const direct=(f,b,label)=>{for(const key of new Set((b?.entries||[]).filter(e=>e.type==='pair'&&nativeTypographyFontFields.test(e.key)).map(e=>e.key.toLowerCase()))){
+  const r=nativeTypographyRef(f,b,key);if(r)add(nativeTypographyTarget(label+(key==='font'?'':key==='font_minmode'?' (minimal HUD)':' ('+r.key+')'),[r]))
+ }};
+ if(l[3]==='health'||l[3]==='healthBg'){
+  group('Health number',pfile,['PlayerStatusHealthValue','PlayerStatusHealthValueShadow']);
+  group('Maximum health',pfile,['PlayerStatusMaxHealthValue']);
+  group('Health shadow',pfile,['PlayerStatusHealthValueShadow']);
+ }
+ if(l[3]==='ammo'||l[3]==='ammoBg'){
+  group('Main ammo',afile,['AmmoInClip','AmmoNoClip','AmmoInClipShadow','AmmoNoClipShadow']);
+  group('Reserve ammo',afile,['AmmoInReserve','AmmoInReserveShadow']);
+  group('Main ammo shadow',afile,['AmmoInClipShadow','AmmoNoClipShadow']);
+  group('Reserve shadow',afile,['AmmoInReserveShadow']);
+ }
+ if(l[3]==='medic'||l[3]==='meterBg'&&l[1]===UI+'hudmediccharge.res'){
+  group('UberCharge percentage',UI+'hudmediccharge.res',['ChargeLabel']);
+  group('Vaccinator charge count',UI+'hudmediccharge.res',['IndividualChargesLabel']);
+ }
+ if(l[3]==='meter'||l[3]==='meterBg'){
+  group('Item meter label',l[1],['ItemEffectMeterLabel']);
+  group('Item meter count',l[1],['ItemEffectMeterCount']);
+ }
+ if(l[3]==='chat')group('Chat message text',UI+'basechat.res',['HudChatHistory']);
+ if(l[3]==='target'){
+  group('Target name',UI+'targetid.res',['TargetNameLabel']);
+  group('Target information',UI+'targetid.res',['TargetDataLabel'])
+ }
+ if(l[3]==='damage'){
+  direct(UI+'huddamageaccount.res',findBlock(tree(UI+'huddamageaccount.res'),'CDamageAccountPanel'),'Damage and healing')
+ }
+ if(l[3]==='stat'){
+  const nodes=statNodes(l[2]).filter(Boolean);for(const [i,b] of nodes.entries())direct(l[1],b,i?'Statistic value':'Statistic label');
+  return targets
+ }
+ const b=info(l);direct(l[1],b,l[0]);
+ // Native nested glyphs and button fonts, not a scan of arbitrary page-wide controls.
+ if(['top','button','label','prompt','toggle','nativeImage','nativeImportedChild','nativeImported','scoreVisual','search'].includes(l[3])||nativeActionControl(b)){
+  const walk=(node,depth)=>{if(depth>2||targets.length>=12)return;for(const c of childBlocks(node)){
+   const control=val(c,'ControlName');if(/label|button|textentry/i.test(control)||/subbutton|glyph|subimage/i.test(c.name))direct(l[1],c,/glyph|subimage|icon/i.test(c.name)?'Icon / glyph':/subbutton/i.test(c.name)?'Button label':'Text component '+(targets.length+1));walk(c,depth+1)
+  }};walk(b,1)
+ }
+ return targets
+}
+function nativeTypographyColorKey(ref){
+ const b=nativeTypographyNode(ref),ctrl=val(b,'ControlName');
+ const keys=ref.key.toLowerCase()==='title_font'?['titlebarfgcolor_override']: /button/i.test(ctrl)?['defaultFgColor_override','fgcolor_override','fgcolor']:['fgcolor_override','fgcolor','defaultFgColor_override','titlebarfgcolor_override'];
+ return keys.find(k=>windowsSchemePairs(b,k).length)||null
+}
+function nativeTypographyAlignmentKey(ref){const b=nativeTypographyNode(ref);return windowsSchemePairs(b,'textAlignment').at(-1)?.key||null}
+function nativeTypographyInfo(target){
+ const ref=target?.refs?.[0],alias=ref&&nativeTypographyAlias(ref);if(!alias)return null;
+ const scheme=nativeTypographyScheme(alias),owner=nativeTypographyOwnerScheme(alias,scheme),groups=nativeTypographyGroups(alias,owner),variant=nativeTypographyVariant(groups);if(!variant)return null;
+ const sourceFont=val(variant,'name'),size=Number(val(variant,'tall')),weight=Number(val(variant,'weight','500'));
+ const colors=nativeTypographyColorKey(target.colorRef),node=nativeTypographyNode(target.colorRef),color=colors?val(node,colors):'',alignmentKey=nativeTypographyAlignmentKey(target.colorRef);
+ const alignment=alignmentKey?val(node,alignmentKey):'';
+ return {id:target.id,alias,scheme,variant:variant.name,family:sourceFont,size:Number.isFinite(size)?size:16,weight:Number.isFinite(weight)?weight:500,
+  ...Object.fromEntries(nativeTypographyStyles.map(k=>[k,val(variant,k,'0')==='1'])),color,alignment,hasColor:!!colors,hasAlignment:!!alignmentKey,
+  variantCount:groups.reduce((sum,g)=>sum+childBlocks(g).length,0),selectedOnly:/^StudioType_[a-f0-9]{16}$/i.test(alias)}
+}
+function nativeTypographyFamilies(scheme=SCHEME){
+ const common=['Arial','Verdana','Tahoma','Trebuchet MS','Impact','Segoe UI'];
+ const known=new Set([...common,...Object.keys(preview.fonts||{}),...(S.fontData&&S.family?[S.family]:[])]);
+ for(const g of childBlocks(findBlock(tree(scheme),'Fonts')))for(const b of childBlocks(g))if(clean(val(b,'name'),80))known.add(val(b,'name'));
+ return [...known].filter(v=>clean(v,80)).sort((a,b)=>a.localeCompare(b))
+}
+function nativeTypographyAliasUses(alias){
+ const hits=[];const lower=alias.toLowerCase();
+ for(const f of new Set([...Object.keys(db.files||{}),...Object.keys(S.files||{})])){
+  if(!f.endsWith('.res')||typeof file(f)!=='string'||!file(f).toLowerCase().includes(lower))continue;
+  try{for(const {b} of blocks(tree(f)))for(const e of b.entries||[])if(e.type==='pair'&&nativeTypographyFontFields.test(e.key)&&windowsSchemeBlock(e)&&e.value.toLowerCase()===lower){
+   const path=nativeActionLocator(tree(f),b);if(path)hits.push(f+'|'+JSON.stringify(path)+'|'+e.key.toLowerCase())
+  }}catch{}
+ }
+ return new Set(hits)
+}
+function nativeTypographyChangeAlias(scheme,alias,newAlias){
+ const owner=nativeTypographyOwnerScheme(alias,scheme),groups=nativeTypographyGroups(alias,owner),fontRoot=findBlock(tree(scheme),'Fonts'),source=file(scheme),groupSource=file(owner);
+ if(!groups.length||!fontRoot)throw Error('Missing native font group.');
+ if(nativeTypographyGroups(newAlias,scheme).length)throw Error('A private font alias already exists but is not bound to this control.');
+ const fragments=groups.map(g=>'"'+newAlias+'"'+groupSource.slice(g.start+groupSource.slice(g.start).match(/^(?:"(?:\\.|[^"])*"|[^\s{}[\]]+)/)?.[0].length,g.close+1));
+ const text=source.slice(0,fontRoot.close)+'\n\t\t'+fragments.join('\n\t\t')+'\n\t'+source.slice(fontRoot.close);parseKv(text);S.files[scheme]=text
+}
+function nativeTypographyWriteAlias(scheme,alias,values,ratio){
+ const groups=nativeTypographyGroups(alias,scheme).filter(windowsSchemeBlock),variants=groups.flatMap(g=>childBlocks(g).filter(windowsSchemeBlock)),active=nativeTypographyVariant(groups);
+ if(!variants.length||!active)throw Error('No editable Windows font variants.');
+ const src=file(scheme),ops=[],effectiveFamily=val(active,'name');
+ function writeVariant(b,key,value){
+  const pairs=windowsSchemePairs(b,key),e=pairs.at(-1),raw='"'+String(value)+'"';
+  if(e){if(e.value!==String(value))ops.push([e.start,e.end,raw])}
+  else{
+   // Add a Windows-only native value without altering existing other-platform alternatives.
+   ops.push([b.close,b.close,'\n\t\t\t"'+key+'" '+raw+' [$WIN32]\n\t\t'])
+  }
+ }
+ for(const b of variants){
+  if(ratio!==undefined)for(const key of ['tall','tall_hidef','tall_lodef']){
+   const e=windowsSchemePairs(b,key).at(-1),n=Number(e?.value);
+   if(e&&Number.isFinite(n)&&n>0)writeVariant(b,key,Math.max(1,Math.min(250,Math.round(n*ratio))))
+  }
+  // Preserve distinct fallback families and language-range variants when changing family/style.
+  if(val(b,'name')!==effectiveFamily)continue;
+  for(const [key,value] of Object.entries(values))writeVariant(b,key,value)
+ }
+ if(!ops.length)return;
+ let next=src;for(const [a,z,v] of ops.sort((a,b)=>b[0]-a[0]))next=next.slice(0,a)+v+next.slice(z);
+ parseKv(next);S.files[scheme]=next
+}
+function setNativeTypography(target,patchValues,{linked=false}={}){
+ if(!target?.refs?.length||!patchValues||typeof patchValues!=='object'||Array.isArray(patchValues))throw Error('Select native text first.');
+ const current=nativeTypographyInfo(target);if(!current)throw Error('The native font is unavailable.');
+ const values={};let ratio;
+ for(const [key,v] of Object.entries(patchValues)){
+  if(key==='family'){
+   if(!nativeTypographyFamilies(current.scheme).includes(v))throw Error('Choose a known installed or registered font family.');values.name=v
+  }else if(key==='size'){
+   if(!Number.isInteger(v)||v<1||v>250)throw Error('Native font size must be 1-250.');if(current.size<=0)throw Error('Invalid original font size.');ratio=v/current.size
+  }else if(key==='weight'){
+   if(!Number.isInteger(v)||v<0||v>1000)throw Error('Native weight must be 0-1000.');values.weight=v
+  }else if(nativeTypographyStyles.includes(key)){
+   if(typeof v!=='boolean')throw Error('Invalid font style value.');values[key]=v?1:0
+  }else throw Error('Unsupported typography field.');
+ }
+ if(!Object.keys(values).length&&ratio===undefined)return false;
+ const groups=new Map();
+ for(const ref of target.refs){const alias=nativeTypographyAlias(ref),scheme=nativeTypographyScheme(alias);if(!alias||!scheme)throw Error('Missing font alias.');const k=scheme+'|'+alias.toLowerCase();if(!groups.has(k))groups.set(k,{scheme,alias,refs:[]});groups.get(k).refs.push(ref)}
+ for(const {scheme,alias,refs} of groups.values()){
+  let dest=alias;
+  if(!linked){
+   const key=target.id+'|'+scheme+'|'+alias.toLowerCase(),generated='StudioType_'+nativeTypographyHash(key);
+   // Already-private aliases only remain linked to the controls that use them. Clone again
+   // when editing a different semantic target (e.g. shadow independently).
+   const own=new Set(refs.map(r=>r.f+'|'+JSON.stringify(r.path)+'|'+r.key.toLowerCase()));
+   const existingPrivate=/^StudioType_[a-f0-9]{16}$/i.test(alias)&&[...nativeTypographyAliasUses(alias)].every(id=>own.has(id));
+   if(!existingPrivate){dest=generated;nativeTypographyChangeAlias(scheme,alias,dest);for(const ref of refs)nativeTypographyRebind(ref,dest)}
+  }
+  nativeTypographyWriteAlias(linked?nativeTypographyOwnerScheme(dest,scheme):scheme,dest,values,ratio)
+ }
+ return true
+}
+function nativeTypographyWriteControl(ref,key,value){
+ const b=nativeTypographyNode(ref),e=windowsSchemePairs(b,key).at(-1);if(!e)throw Error('This native control has no editable '+key+' field.');
+ const source=file(ref.f),next=source.slice(0,e.start)+'"'+value+'"'+source.slice(e.end);parseKv(next);S.files[ref.f]=next
+}
+function setNativeTypographyColor(target,rgba){
+ if(!target?.colorRef||!Array.isArray(rgba)||rgba.length!==4||!rgba.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Choose an RGBA text color.');
+ const key=nativeTypographyColorKey(target.colorRef);if(!key)throw Error('This control has no native text color field.');
+ const foreground=target.refs.filter(r=>!/(?:shadow|dropshadow)/i.test(nativeTypographyNode(r)?.name||'')),refs=foreground.length?foreground:[target.colorRef];
+ for(const ref of refs){const colorKey=nativeTypographyColorKey(ref);if(colorKey)nativeTypographyWriteControl(ref,colorKey,rgba.join(' '))}
+}
+function setNativeTypographyAlignment(target,alignment){
+ if(!nativeTypographyAlignments.includes(alignment))throw Error('Invalid VGUI text alignment.');
+ const key=nativeTypographyAlignmentKey(target?.colorRef);if(!key)throw Error('This control has no native alignment field.');
+ for(const ref of target.refs){const alignmentKey=nativeTypographyAlignmentKey(ref);if(alignmentKey)nativeTypographyWriteControl(ref,alignmentKey,alignment)}
+}
+function mountNativeTypography(host,l){
+ const targets=nativeTypographyTargets(l);if(!targets.length)return false;
+ const current=targets.find(t=>t.id===nativeTypographySelected)||targets[0],data=nativeTypographyInfo(current);if(!data)return false;
+ if(nativeTypographySelected!==current.id){nativeTypographySelected=current.id;nativeTypographyLinked=false}
+ const panel=el('details');panel.className='native-typography';panel.open=true;panel.append(el('summary','Character / typography'));
+ if(targets.length>1)panel.append(field('Text component',select(targets.map(t=>[t.id,t.label]),current.id,v=>{nativeTypographySelected=v;nativeTypographyLinked=false;render()})));
+ const link=el('input');link.type='checkbox';link.checked=nativeTypographyLinked;link.onchange=()=>{nativeTypographyLinked=link.checked;render()};
+ panel.append(field('Edit shared font alias',link),hint(nativeTypographyLinked?'Linked edits affect every control using this font alias.':'Selected text only. Font edits create a private native style and preserve the original shared aliases.'));
+ const edit=values=>change(()=>setNativeTypography(current,values,{linked:nativeTypographyLinked}),'Native typography changed.');
+ const families=nativeTypographyFamilies(data.scheme),family=select([...new Set([data.family,...families])],data.family,v=>edit({family:v}));
+ family.setAttribute('aria-label','Native font family');
+ const size=input(data.size,v=>edit({size:Number(v)}),'number',1,250);
+ const weights=[[0,'Default'],[100,'Thin'],[200,'Extra light'],[300,'Light'],[400,'Regular'],[500,'Medium'],[600,'Semibold'],[700,'Bold'],[800,'Extra bold'],[900,'Black'],[1000,'Extra black']];
+ if(!weights.some(([v])=>v===data.weight))weights.push([data.weight,'Custom weight '+data.weight]);
+ const weight=select(weights.sort((a,b)=>a[0]-b[0]),data.weight,v=>edit({weight:Number(v)}));
+ size.setAttribute('aria-label','Native font size');weight.setAttribute('aria-label','Native font weight');
+ panel.append(field('Font family',family),add(el('div',null,'grid'),field('Size',size),field('Weight',weight)));
+ const bold=el('input');bold.type='checkbox';bold.checked=data.weight>=700;bold.onchange=()=>edit({weight:bold.checked?700:500});bold.setAttribute('aria-label','Bold');
+ const ital=el('input');ital.type='checkbox';ital.checked=data.italic;ital.onchange=()=>edit({italic:ital.checked});ital.setAttribute('aria-label','Italic');
+ panel.append(add(el('div',null,'grid'),field('Bold',bold),field('Italic',ital)));
+ const effects=el('details');effects.append(el('summary','Font effects'));const toggles=el('div',null,'grid');
+ for(const [k,label] of [['underline','Underline'],['outline','Outline'],['dropshadow','Shadow'],['antialias','Antialias']]){
+  const c=el('input');c.type='checkbox';c.checked=data[k];c.onchange=()=>edit({[k]:c.checked});c.setAttribute('aria-label',label);toggles.append(field(label,c))
+ }effects.append(toggles);panel.append(effects);
+ if(data.hasColor){
+  const raw=css(data.color,'rgba(255,255,255,1)'),m=raw.match(/^rgba\(([^)]+)\)$/),rgba=m?m[1].split(',').map(Number):[255,255,255,1],hex='#'+rgba.slice(0,3).map(n=>Math.max(0,Math.min(255,Math.round(n))).toString(16).padStart(2,'0')).join(''),alpha=Math.round((rgba[3]??1)*100),nativeAlpha=Math.round((rgba[3]??1)*255);
+  const c=input(hex,v=>change(()=>setNativeTypographyColor(current,[1,3,5].map(i=>parseInt(v.slice(i,i+2),16)).concat(nativeAlpha))),'color'),a=input(alpha,v=>change(()=>setNativeTypographyColor(current,[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).concat(Math.round(Number(v)*255/100)))),'number',0,100);
+  c.setAttribute('aria-label','Native text color');a.setAttribute('aria-label','Native text alpha');panel.append(add(el('div',null,'grid'),field('Text color',c),field('Opacity %',a)))
+ }
+ if(data.hasAlignment){
+  const alignment=String(data.alignment).toLowerCase().replace(/^northwest$/,'north-west').replace(/^left$|^center-west$/,'west');
+  const choices=nativeTypographyAlignments.map((v,i)=>[v,['Top left','Top center','Top right','Left','Center','Right','Bottom left','Bottom center','Bottom right'][i]]);if(!choices.some(([v])=>v===alignment))choices.unshift([alignment,'Current alignment']);
+  panel.append(field('Alignment',select(choices,alignment,v=>{if(nativeTypographyAlignments.includes(v))change(()=>setNativeTypographyAlignment(current,v))})))
+ }
+ const sample=el('div','125  •  Text sample','fontdemo');
+ const fam=data.family===S.family&&S.fontData?'MyHud':data.family==='Barlow Condensed'?'Barlow':data.family;
+ Object.assign(sample.style,{fontFamily:'"'+fam+'", sans-serif',fontSize:Math.min(48,Math.max(13,data.size))+'px',fontWeight:String(data.weight||400),fontStyle:data.italic?'italic':'normal',textDecoration:data.underline?'underline':'none',color:data.hasColor?css(data.color,'rgba(255,255,255,1)'):'',textAlign:/east|right/i.test(data.alignment)?'right':/west|left/i.test(data.alignment)?'left':'center',textShadow:data.dropshadow?'1px 1px 2px #111':'none'});
+ panel.append(sample,hint(data.variantCount+' native font variant'+(data.variantCount===1?'':'s')+'. Size changes preserve resolution proportions; native fallback glyph ranges remain. Actual TF2 rendering can differ.'));
+ host.append(panel);return true
+}
+
 // Semantic quick colors edit real native resource fields or reachable imported scheme owners.
 const quickPaletteMedic=UI+'hudmediccharge.res';
 const quickPaletteGroups={
@@ -6535,7 +7308,7 @@ function mountQuickCombat(host){
   if(group==='chat')section.append(row(btn('Upper chat',()=>change(()=>applyQuickChatPreset('upper'),'Chat moved up')),btn('Lower chat',()=>change(()=>applyQuickChatPreset('lower'),'Chat moved down'))));
   for(const r of quickCombatRows(group)){
    const fields=el('div',null,'grid');for(const k of r.keys)fields.append(quickCombatField(group,r,k));
-   section.append(title(r.label),fileLabel(r.f+' / '+r.id),fields);
+   section.append(title(r.label),fields);if(advancedProperties)section.append(fileLabel(r.f+' / '+r.id));
    if(group==='menu'&&r.keys.includes('visible')&&r.keys.includes('ypos'))section.append(row(btn('Hide '+r.label,()=>change(()=>setQuickMenuPanel(r.id,false),'Optional panel hidden')),btn('Restore source '+r.label,()=>change(()=>setQuickMenuPanel(r.id,true),'Source panel restored'))))
   }
   quickConsoleInfo(group,section);
@@ -6696,7 +7469,7 @@ function mountQuickReticle(host){
  const c=cv.getContext('2d');c.fillStyle='#25292e';c.fillRect(0,0,192,132);paintQuickReticle(c,96,66,q);if(q.hit&&quickHitSample)paintQuickReticle(c,96,66,q,true);
  section.append(cv,grid(check('Enable overlay', 'enabled'),field('Style',select([['cross','Cross'],['dot','Dot'],['ring','Ring'],['t','T'],['x','Diagonal X']],q.style,v=>edit('style',v))),num('Size (HUD units)','size',8,80),num('Gap','gap',0,28),num('Stroke','stroke',1,8),num('Opacity %','alpha',0,100),colors('Color','color'),check('Outline','outline'),colors('Outline color','outlineColor'),check('Native hitmarker','hit',!owners.length),colors('Hit color','hitColor'),num('Fade duration (ms)','hitMs',50,500)),btn(quickHitSample?'Hide hit sample':'Preview hit',()=>{quickHitSample=!quickHitSample;render()}),btn('Reset overlay',()=>change(()=>{S.quickReticle=quickReticleDefaults()},'Reticle overlay reset.'),'wide'));
  if(!owners.length)section.append(hint('This HUD has no safely mapped DamagedPlayer event; hitmarker export is unavailable.'));else section.append(hint('Native DamagedPlayer event: '+owners.join(', ')+'. Existing event commands are preserved; the new marker fades independently. Retail runtime still needs testing.'));
- const native=nativeQuickReticles();if(native.length){section.append(title('Existing HUD glyphs'),hint('Edit real installed glyph controls. Font choices use the installed scheme; not all characters render in custom crosshair fonts.'));for(const {f,b} of native){const d=el('details');d.append(el('summary',b.name),fileLabel(f),props(f,b,['visible','labeltext','font','fgcolor','xpos','ypos']));const alias=val(b,'fgcolor'),baseColor=quickReticleNamedColor(alias,'Native glyph color'),flashColor=quickAnimationFiles('HitMarker').some(f=>file(f).includes(alias+'_flash'))?quickReticleNamedColor(alias+'_flash','Native hit flash color'):null;if(baseColor)d.append(baseColor);if(flashColor)d.append(flashColor);section.append(d)}}
+ const native=nativeQuickReticles();if(native.length){section.append(title('Existing HUD glyphs'),hint('Edit real installed glyph controls. Font choices use the installed scheme; not all characters render in custom crosshair fonts.'));for(const {f,b} of native){const d=el('details');d.append(el('summary',b.name),props(f,b,['visible','labeltext','fgcolor','xpos','ypos']),field('Glyph font',select([...new Set([val(b,'font'),...fonts()])].map(a=>[a,advancedProperties?a:friendlyFontLabel(a)]),val(b,'font'),v=>change(()=>patch(f,b,{font:v})))));if(advancedProperties)d.append(fileLabel(f));const alias=val(b,'fgcolor'),baseColor=quickReticleNamedColor(alias,'Native glyph color'),flashColor=quickAnimationFiles('HitMarker').some(f=>file(f).includes(alias+'_flash'))?quickReticleNamedColor(alias+'_flash','Native hit flash color'):null;if(baseColor)d.append(baseColor);if(flashColor)d.append(flashColor);section.append(d)}}
  host.append(section)
 }
 function mountQuickAnimations(host){
@@ -7548,7 +8321,8 @@ function background(){
  detail.append(el('h2','How the background works'),hint('A custom background is exported independently of player displays. Off leaves normal TF2 menu startup without the custom map. Stock models also need no map. Equipped showcase uses the custom stage; photo overlay blends over it.'),hint('Static image crop is baked at the target resolution. Animated frames retain alpha and use native image-panel bounds; static crop settings do not change them.'));
 }
 function fonts(){return [...new Set(['HudFont_body',...childBlocks(findBlock(tree(SCHEME),'Fonts')).map(b=>b.name)])]}
-function props(f,b,keys){
+function props(f,b,keys){return advancedEditorTab(tab)&&tab!=='Customize'?rawNativeProps(f,b,keys):friendlyNativeProps(f,b,keys,rawNativeProps)}
+function rawNativeProps(f,b,keys){
  const fields=el('div',null,'grid');
  for(const k of keys){
   const v=val(b,k,k==='fgcolor_override'?val(b,'fgcolor'):''),fn=x=>change(()=>patch(f,b,{[k]:x}));
@@ -7578,15 +8352,16 @@ function inspectLayer(){
  const b=info(l);
  const fixed=gameTab&&['cross','damage'].includes(l[3]);
  const runtime=gameTab&&['target','timer'].includes(l[3]),runtimeMenuVisibility=!gameTab&&globalThis.__studioAssetPack&&nativeMenuRuntimeVisibility(l);
- right.append(el('h2',(gameTab?gameNames:stockNames)[sel]),fileLabel(importedNativeBackground(l)?.id||l[2]),
+ right.append(el('h2',(gameTab?gameNames:stockNames)[sel]),propertySource(f,importedNativeBackground(l)?.id||l[2]),
   props(f,b,fixed?['visible']:l[3]==='target'?['ypos','tall']:['xpos','ypos','wide','tall','zpos',...(runtime||runtimeMenuVisibility||gameBackgroundLayer(l)||l[3]==='meterBg'?[]:['visible'])]));
  if(gameTab&&gameplayPinnedLayer(l))right.append(hint('This native HUD panel is pinned to another source control; edit its signed offsets or the anchor in the resource inspector. Independent canvas movement is disabled.'));
  if(runtimeMenuVisibility)right.append(hint('Visibility is controlled by TF2: this button appears in the applicable Main or Pause state.')); 
  if(!gameTab&&globalThis.__studioAssetPack){const moveHint=nativeMenuMoveHint(l);if(moveHint)right.append(hint(moveHint))} 
  if(!gameTab&&globalThis.__studioAssetPack&&l[3]==='nativeImage'){inspectImages(l);inspectDecoration(l)}
+ mountNativeTypography(right,l);
  if(!gameTab)inspectNativeLayerOptions(l);
- if(!gameTab&&l[3]!=='nativeImage'&&![0,3,5,8].includes(sel))right.append(props(f,b,['labeltext','font']),field('Fill',input(asHex(val(b,'defaultBgColor_override','#000000')),v=>change(()=>patch(f,b,{defaultBgColor_override:rgb(v)})),'color')));
- right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,importedNativeBackground(l)?.id||l[2]),'wide'));
+ if(!gameTab&&l[3]!=='nativeImage'&&![0,3,5,8].includes(sel))right.append(props(f,b,['labeltext','font','defaultBgColor_override']));
+ if(advancedProperties)right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,importedNativeBackground(l)?.id||l[2]),'wide'));
  if(gameTab){
   if(gameBackgroundLayer(l))inspectGameBackground(l);else inspectParentBackground(l);
   if(l[3]==='meterBg')inspectDecoration(l);
@@ -7633,7 +8408,7 @@ function inspectLayer(){
   if(sel===1)right.append(btn('Open Loadout preview',()=>switchPage('Loadout'),'wide'));
   if(sharedStock(sel))right.append(hint('Shared by both menus. TF2 uses the same control in both states.'));
  }
- detail.append(fileLabel(f),btn('Revert this file',()=>resetResource(f),'tiny'))
+ if(advancedProperties)detail.append(fileLabel(f),btn('Revert this file',()=>resetResource(f),'tiny'))
 }
 function resetResource(f){if(Object.hasOwn(S.files,f)&&confirm('Discard all changes to '+f+'?'))change(()=>{delete S.files[f];S.gameBackgrounds={...S.gameBackgrounds};for(const l of gameBackgroundLayers())if(l[1]===f)delete S.gameBackgrounds[l[2]];S.decorationBackups=Object.fromEntries(Object.entries(S.decorationBackups||{}).filter(([id])=>!id.startsWith(f+'|')));draft=false;blockId=0})}
 function schemeAlpha(v){return clamp(Math.round(255*+(css(v,'rgba(0,0,0,1)').split(',').at(-1).slice(0,-1))),0,255)}
@@ -7699,6 +8474,7 @@ function render(){
  $('undo').disabled=!historyBack.length;$('redo').disabled=!future.length;
  if(tab==='Layers'){if(!activeArt())sel=S.graphics.findLastIndex(g=>g.scene===scene)}else if(sel<0||sel>=({Buttons:S.buttons.length,Players:5,Gameplay:game.length,'Menu & pause':menu.length}[tab]||stockPages[tab]?.length||1))sel=0;
  drawPages();
+ if(!advancedEditorTab(tab))mountPropertyMode(right);
  if(pageSelection!==null)inspectPageSelection();else if(tab==='Layers')layersPanel();else if(tab==='Buttons')buttonPage();else if(tab==='Players')players();else if(tab==='Background')background();else if(tab==='Colors')scheme();else if(tab==='Typography')fontPage();else if(tab==='Resources')resources();else if(tab==='Screens')mountVisualResources(detail);else if(tab==='Text')mountLocalization(detail);else if(tab==='Customize')mountQuickCustomize(detail);else if(stockPages[tab])inspectStockPage();else inspectLayer();workspace();applyDockLayout();$('count').textContent=pageNames[scene]+' / '+[...$('stack').children].filter(n=>n.category!=='folder').length+' layers';
  draw();if(dirty)autosave();
 }
@@ -7941,7 +8717,7 @@ function transformBox(){
  if(tab==='Layers'&&eligible(activeArt()))return bounds(activeArt());
  const layer=stockPages[tab]?.[sel];
  // The stock header extends behind the opaque body; use its full numeric size, not clipped canvas bounds, to resize.
- if(layer?.[2]==='BackgroundHeader'||scorePinnedLayer(layer)||characterPinnedLayer(layer)||contextPageFixed(layer,tab)||tab==='Gameplay'&&gameplayPinnedLayer(game[sel]))return;
+ if(layer?.[2]==='BackgroundHeader'||(tab==='Scoreboard'&&layer?.[3]!=='stat'?!scoreMoveAxes(layer).length:scorePinnedLayer(layer))||characterPinnedLayer(layer)||contextPageFixed(layer,tab)||tab==='Gameplay'&&gameplayPinnedLayer(game[sel]))return;
  if(nativeSharedMoveLayer(layer)&&!['card','presets','presetButton'].includes(layer[3]))return;
  const keys=layer?.[5];
  if(tab==='Buttons'||tab==='Menu & pause'||tab==='Gameplay'&&(gameBackgroundLayer(game[sel])||game[sel]?.[3]==='meterBg')||previewGeometryLayer(layer)||keys?.includes('xpos')&&keys.includes('wide'))return hits.find(h=>h.kind===tab&&h.i===sel)
@@ -7983,6 +8759,7 @@ function resizeActive(m,dx,dy,e){
  else{
   const l=list()[sel],b=info(l),values={};
   if(globalThis.__studioAssetPack&&tab==='Menu & pause'){S.files={...m.prev.files};return nativeMenuResizeLayer(l,x,y,w,h,horizontal,vertical)}
+  if(tab==='Scoreboard'&&l[3]!=='stat'){S.files={...m.prev.files};return scoreResizeLayer(l,x,y,w,h,horizontal,vertical)}
   if(nativeSharedMoveLayer(l)){
    S.files={...m.prev.files};resizeNativeSharedLayer(l,w,h);return
   }
@@ -8022,6 +8799,7 @@ function groupMoveOwner(ref,l){
   if(owner>=0)return {t:'Gameplay',i:owner};
  }
  if(ref.t==='Scoreboard'){
+  const owner=scoreMoveOwner(l),i=stockPages.Scoreboard.indexOf(owner);if(i>=0&&i!==ref.i)return {t:ref.t,i};
   if(l[3]==='stat')return {t:ref.t,i:stockPages.Scoreboard.findIndex(v=>v[3]==='statistics')};
   if(l[3]!=='frame')return {t:ref.t,i:0};
  }
@@ -8052,6 +8830,7 @@ function capturePageMoveGroup(refs=pageSelected()){
    candidates.push({r,l,rect,type:'preview',key:'preview:'+id,id,start:{...v}});continue
   }
   if(globalThis.__studioAssetPack&&r.t==='Menu & pause'){const axes=nativeMenuMoveAxes(l);if(!axes.length){skipped.push(r);continue}candidates.push({r,l,rect,type:'menuNative',key:l[1]+'|'+l[2],axes});continue}
+  if(r.t==='Scoreboard'&&l[3]!=='stat'){const axes=scoreMoveAxes(l);if(!axes.length){skipped.push(r);continue}candidates.push({r,l,rect,type:'scoreNative',key:l[1]+'|'+l[2],axes});continue}
   if(scorePinnedLayer(l)||characterPinnedLayer(l)||contextPageFixed(l,r.t)){skipped.push(r);continue}
   if(r.t==='Gameplay'&&(['cross','damage'].includes(l[3])||gameplayPinnedLayer(l))){skipped.push(r);continue}
   if(l[3]==='stat'){
@@ -8086,7 +8865,7 @@ function moveNativePageGroup(group,dx,dy){
    else{restrict(0,-2048-x,2048-x);restrict(1,-1000-y,1000-y)}
   }else if(c.type==='stat'){
    const [x,y,r,b]=c.bounds;restrict(0,x-c.rect.x,r-c.rect.x-c.rect.w);restrict(1,y-c.rect.y,b-c.rect.y-c.rect.h)
-  }else if(c.type==='native'||c.type==='menuNative'){if(!c.axes.includes('xpos'))restrict(0,0,0);if(!c.axes.includes('ypos'))restrict(1,0,0)
+  }else if(c.type==='native'||c.type==='menuNative'||c.type==='scoreNative'){if(!c.axes.includes('xpos'))restrict(0,0,0);if(!c.axes.includes('ypos'))restrict(1,0,0)
   }else if(c.type==='preview'){
    restrict(0,-2048-c.start.dx,2048-c.start.dx);restrict(1,-2048-c.start.dy,2048-c.start.dy)
   }
@@ -8097,6 +8876,7 @@ function moveNativePageGroup(group,dx,dy){
   else if(c.type==='preview')setPreviewGeometry(c.l,{...c.start,dx:c.start.dx+dx,dy:c.start.dy+dy});
   else if(c.type==='presetNative')moveNativePreset(c.l,dx,dy);
   else if(c.type==='menuNative')nativeMenuMoveLayer(c.l,dx,dy);
+  else if(c.type==='scoreNative')scoreMoveLayer(c.l,dx,dy);
   else if(c.type==='stat'){for(const n of c.nodes){const values={};if(dx)values.xpos=groupMoveAnchor(n.rawX,dx*n.factor);if(dy)values.ypos=groupMoveAnchor(n.rawY,dy*n.factor);if(Object.keys(values).length)patch(score,scoreDirect(statsPanel(),n.id),values)}}
   else if(c.type==='native'){
    const values={};if(dx&&c.axes.includes('xpos'))values.xpos=groupMoveAnchor(c.rawX,dx);if(dy&&c.axes.includes('ypos'))values.ypos=groupMoveAnchor(c.rawY,dy);
@@ -8111,7 +8891,7 @@ const popup=$('popup');
 function dismiss(){popup.hidden=true;popup.replaceChildren()}
 function selectOnly(a){
  if(globalThis.__studioAssetPack&&a.kind==='Menu & pause'&&!a.resize&&nativeMenuRuntimeMove(menu[a.i]))return true;
- if(stockPages[a.kind]){const l=stockPages[a.kind][a.i];return scorePinnedLayer(l)||characterPinnedLayer(l)||contextPageFixed(l,a.kind)||!nativeSharedMoveLayer(l)&&!previewGeometryLayer(l)&&l[3]!=='stat'&&!l[5].includes('xpos')}
+ if(stockPages[a.kind]){const l=stockPages[a.kind][a.i];return (a.kind==='Scoreboard'&&l[3]!=='stat'?!scoreMoveAxes(l).length:scorePinnedLayer(l))||characterPinnedLayer(l)||contextPageFixed(l,a.kind)||!nativeSharedMoveLayer(l)&&!previewGeometryLayer(l)&&l[3]!=='stat'&&!l[5].includes('xpos')}
  return a.kind==='Gameplay'&&(['cross','damage'].includes(game[a.i][3])||gameplayPinnedLayer(game[a.i]))
 }
 function hitUnder(x,y,multi=false){
@@ -8119,6 +8899,7 @@ function hitUnder(x,y,multi=false){
  if(tab==='Layers'&&!multi&&!picked(x,y)&&scene==='Gameplay')return;
  if(tab==='Layers'&&picked(x,y))return picked(x,y)
  const candidates=hits.filter(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h||a.caption&&x>=a.caption[0]&&x<=a.caption[0]+a.caption[2]&&y>=a.caption[1]&&y<=a.caption[1]+a.caption[3]);
+ if(scene==='Scoreboard')return scorePreferredHit(candidates,x,y);
  if(stockPages[scene])return candidates.at(-1);
  const hit=candidates.find(a=>a.kind===tab&&a.i===sel)||candidates.at(-1);
  if(tab==='Layers'&&!multi)return hit;
@@ -8197,6 +8978,7 @@ function movePointer(e){
    else{
     const l=list()[sel],b=info(l);
     if(globalThis.__studioAssetPack&&tab==='Menu & pause'){S.files={...m.prev.files};m.changed=nativeMenuMoveLayer(l,Math.round(sx+half-a.x),Math.round(sy-a.y));draw();return}
+    if(tab==='Scoreboard'&&l[3]!=='stat'){S.files={...m.prev.files};m.changed=scoreMoveLayer(l,Math.round(sx+half-a.x),Math.round(sy-a.y));draw();return}
     if(nativeSharedMoveLayer(l)){
      S.files={...m.prev.files};m.changed=moveNativeSharedLayer(l,Math.round(sx+half-a.x),Math.round(sy-a.y));draw();return;
     }else if(previewGeometryLayer(l)){
@@ -8268,7 +9050,7 @@ canvas.oncontextmenu=e=>{
    item('Hide button',()=>change(()=>b.show=false));item('Delete button',()=>change(()=>S.buttons.splice(sel,1)))
   }else{
    const l=list()[sel];popup.append(title(l[0]));
-   item('Inspect resource',()=>openRes(l[1],l[2]));
+   if(advancedProperties)item('Inspect resource',()=>openRes(l[1],l[2]));
    if(previewHideable(l)||decorativeLayer(l))safeLayerMenu(l,item);
    else if(!stockPages[scene]&&!['target','timer'].includes(l[3]))item('Hide control',()=>change(()=>patch(l[1],info(l),{visible:0})))
   }
@@ -8316,7 +9098,7 @@ function loadDockLayout(){
 }
 let dockLayout=loadDockLayout(),dockGesture=null,dockReady=false;
 function saveDockLayout(){try{localStorage.setItem(dockLayoutKey,JSON.stringify(dockLayout))}catch{}}
-function resetDockLayout(){dockLayout=dockLayoutDefaults();applyDockLayout();saveDockLayout()}
+function resetDockLayout(){dockLayout=dockLayoutDefaults();applyDockLayout();saveDockLayout();if(advancedProperties)setAdvancedProperties(false)}
 const sidePanelIds=side=>dockPanelIds.filter(id=>dockLayout.panels[id].dock===side).sort((a,b)=>dockLayout.panels[a].order-dockLayout.panels[b].order);
 function updatePanelDock(id,side,order,save=true){
  if(!dockPanelIds.includes(id)||!['left','right','float'].includes(side))return false;
@@ -8751,7 +9533,7 @@ function layerMenu(e,t,i){
  }else if(t==='Players'){
   db.names.forEach((v,j)=>actionRow(v||'Empty',()=>change(()=>S.slots[i]=j),j===S.slots[i]?'check':'user'))
  }else if(t==='Background')actionRow('Choose image',()=>{requested=1;$('photo').click()});
- else{const l=list()[i];safeLayerMenu(l);actionRow('Inspect resource',()=>openRes(l[1],l[2]))}
+ else{const l=list()[i];safeLayerMenu(l);if(advancedProperties)actionRow('Inspect resource',()=>openRes(l[1],l[2]))}
  positionPopup(e)
 }
 let draggedRow=null;
@@ -8804,7 +9586,7 @@ async function autosave(){
  if(!readyForSave||moving||draft)return;
  const id=++revision;
  try{
-  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,gameClassPreview,gameFlagPreview,equipmentDesignPreview,contextState,backpackPreviewPage,backpackPreviewCount,contextCraftingCategory,contextCraftingRecipeIndex,contextJoinState,contextModeState,contextRoundState,contextSpecialState,speedometerSample,pause,tab,sel,res,blockId});
+  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,gameClassPreview,gameFlagPreview,equipmentDesignPreview,contextState,backpackPreviewPage,backpackPreviewCount,contextCraftingCategory,contextCraftingRecipeIndex,contextJoinState,contextModeState,contextRoundState,contextSpecialState,contextInspectionState,speedometerSample,pause,tab,sel,res,blockId});
   try{localStorage.setItem(storageKey,data)}
   catch(e){
    if(id!==revision)return;
@@ -8887,7 +9669,7 @@ function drawPages(){
  }
  const other=Object.entries(contextPageNames).filter(([page])=>contextPage(page));
  if(other.length){
-  const groups=[['Items',['Backpack','Crafting','ItemPickup']],['Joining',['TeamPicker','ClassPicker']],['Classes',['EngineerBuild','EngineerDestroy','EngineerStatus','Medic','SpyDisguise']],['Game modes',['Payload','ControlPoints','PassTime','Arena','MvM']],['Match views',['Spectator','Killcam','RoundEnd']]];
+  const groups=[['Items',['Backpack','Crafting','ItemPickup','QuickSwitch','HudInspect','ItemInspect']],['Joining',['TeamPicker','ClassPicker']],['Classes',['EngineerBuild','EngineerDestroy','EngineerStatus','Medic','SpyDisguise']],['Game modes',['Payload','ControlPoints','PassTime','Arena','MvM']],['Match views',['Spectator','Killcam','RoundEnd']]];
   const more=el('select');more.add(new Option('More screens...',''));
   const listed=new Set();
   for(const [label,pages] of groups){const group=el('optgroup');group.label=label;for(const [page,name] of other.filter(([page])=>pages.includes(page))){group.append(new Option(name,page));listed.add(page)}if(group.children.length)more.append(group)}

@@ -57,7 +57,7 @@ async function decodeMaterial(name,key=name){
  const src=(await resource('materials/'+name+'.vmt')).replaceAll('\\','/');
  const shader=childBlocks(parseKv(src))[0];
  const props=Object.fromEntries(shader.entries.filter(e=>e.key).map(e=>[e.key.toLowerCase(),e.value]));
- const base=await texture(props.$basetexture.toLowerCase());
+ const base=await texture(name==='vgui/item_carousel_bg'&&props.$basetexture.toLowerCase()==='vgui/item_carousel_bg.psd'?'vgui/item_carousel_bg':props.$basetexture.toLowerCase());
  if(!props.$detail)return save(key,base);
  if(props.$distancealphafromdetail!=='1')throw Error('Unsupported detail material '+name);
  const img=await texture(props.$detail.toLowerCase());
@@ -94,7 +94,7 @@ try{
   for(const id of ['ammo_@_bg','medic_charge_@_bg','misc_ammo_area_@','misc_ammo_area_horiz1_@','misc_ammo_area_horiz2_@','misc_ammo_area_horiz3_@','misc_ammo_area_@_lodef','ico_stickybomb_@','ico_stickybomb_@_faded','defense_buff_bullet_@','defense_buff_explosion_@','defense_buff_fire_@','character_@_bg','objectives_timepanel_@_bg','score_panel_@_bg_solid','team_@','objectives_flagpanel_compass_@'])await material('hud/'+id.replace('@',color))
  }
  for(const id of ['health_bg','health_color','health_over_bg','objectives_flagpanel_briefcase','objectives_flagpanel_ico_flag_home','objectives_flagpanel_bg_left','objectives_flagpanel_bg_right','objectives_flagpanel_bg_outline','objectives_flagpanel_bg_playingto','objectives_timepanel_progressbar','objectives_timepanel_active_bg','ico_health_cluster','tournament_panel_brown','color_panel_brown_opaque','color_panel_brown','color_panel_red','color_panel_blu','backpack_01_grey','ico_reel'])await material('hud/'+id);
- for(const id of ['crosshairs/default','close_button','glyph_message','glyph_options','glyph_quit','glyph_items','trading_parcel_gray','paintkit_tool_bw','crafting_anvil_gray','catalog_book_gray','loadout_rect','loadout_header','loadout_bottom_gradient','loadout_solid_line','loadout_dotted_line','loadout_round_rect','loadout_round_rect_selected','backpack_rect','backpack_rect_color','backpack_rect_mouseover','backpack_rect_mouseover_color','backpack_rect_selected'])await material('vgui/'+id);
+ for(const id of ['crosshairs/default','close_button','glyph_message','glyph_options','glyph_quit','glyph_items','trading_parcel_gray','paintkit_tool_bw','crafting_anvil_gray','catalog_book_gray','loadout_rect','loadout_header','loadout_bottom_gradient','loadout_solid_line','loadout_dotted_line','loadout_round_rect','loadout_round_rect_selected','backpack_rect','backpack_rect_color','backpack_rect_mouseover','backpack_rect_mouseover_color','backpack_rect_selected','item_carousel_bg','store/store_redteam','store/store_blueteam','glyph_workshop_edit','store/store_zoom','store/store_fullscreen','store/store_fullscreen_exit'])await material('vgui/'+id);
  // Stock paths are VGUI-relative. Normalize separators before parsing the Backpack reference.
  let classButtons;try{classButtons=parseKv((await resource('resource/ui/charinfoloadoutsubpanel.res')).replaceAll('\\','/'))}catch(e){warning('Class-picker resource',e)}
  for(const name of ['Backpack','Crafting','Armory','Trade','Paintkits']){
