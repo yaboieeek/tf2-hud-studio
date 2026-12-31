@@ -8150,16 +8150,17 @@ function aiEditorMediaChoices(){
  n=0;for(const id of Object.keys(S.animatedTextures||{}).sort())if(/^studio_animated\/anim_[a-f0-9]{16}$/.test(id))out.push([id,'Local animation '+(++n)]);
  return out.slice(0,12)
 }
-function aiEditorPageScope(prompt,pages,tags=[],locked=false){
- const known=['Gameplay','Menu','Pause',...Object.keys(stockPages)],supplied=[...new Set((Array.isArray(pages)?pages:[]).map(p=>known.find(k=>k.toLowerCase()===String(p).toLowerCase())).filter(Boolean))],active=supplied[0]||'Gameplay';
+function aiEditorPageScope(prompt,pages,tags=[],locked=false,allPages=false){
+ const known=['Gameplay','Menu','Pause',...Object.keys(stockPages).filter(p=>Array.isArray(stockPages[p])&&stockPages[p].length)],supplied=[...new Set((Array.isArray(pages)?pages:[]).map(p=>known.find(k=>k.toLowerCase()===String(p).toLowerCase())).filter(Boolean))],active=supplied[0]||'Gameplay';
  const intent=String(prompt||'').toLowerCase(),iconIntent=/\b(?:icons?|sprites?|glyphs?|minimalistic|minimalist)\b/.test(intent)&&/\b(?:icons?|sprites?|glyphs?|artwork)\b/.test(intent);
  const family=['Loadout','Equipment','Items'].filter(p=>known.includes(p)),familyPhrase=/\b(?:loadout|class equipment|item picker|equipment)\b/.test(intent);
  const colorWord=/\b(?:pink|purple|rose|blue|red|green|yellow|orange|cyan|teal|violet|black|white|grey|gray|neutral|dark(?:er)?|light(?:er)?|beige|gold|monochrome|pastel|colou?r(?:ful)?)\b/.test(intent),themeWord=/\b(?:theme[ds]?|colou?r scheme|palette|aesthetic|recolou?r)\b/.test(intent);
- const theme=(themeWord||colorWord&&(familyPhrase||/\bhud\b|\bmenu\b|\bscoreboard\b|\bbackpack\b/.test(intent)))&&(!iconIntent||themeWord&&/\b(?:loadout|hud|equipment|screen)\b/.test(intent));
+ const theme=(themeWord||colorWord&&(familyPhrase||allPages||/\bhud\b|\bmenu\b|\bscoreboard\b|\bbackpack\b/.test(intent)))&&(!iconIntent||themeWord&&/\b(?:loadout|hud|equipment|screen)\b/.test(intent));
  const joining=/\b(?:joining|join(?:ing)? (?:the |a )?(?:game|server))\b.*\bclass\b|\bclass (?:picker|selection)\b.*\bjoin(?:ing)?\b/.test(intent);
  const chosen=new Set(),extras=supplied.slice(1);let label='',note='';
  const add=(...ps)=>ps.forEach(p=>{if(known.includes(p))chosen.add(p)});
- if(locked){add(...supplied);label='Chosen screens'}
+ if(allPages){add(...known);label='All supported pages ('+chosen.size+')';note='Every supported scene is eligible, but only relevant, listed native targets can be changed. Unsupported game-owned controls remain unchanged.'}
+ else if(locked){add(...supplied);label='Chosen screens'}
  else{
   if(joining)add('ClassPicker');
   else if(theme&&familyPhrase){add(...family);label='Loadout family';note='Class carousel and utility tiles, class equipment, and item picker. Shared native tabs and economy styles can affect other screens; team and rarity colors stay intact.'}
@@ -8184,14 +8185,16 @@ function aiEditorPageScope(prompt,pages,tags=[],locked=false){
  if(!label)label=[...chosen].map(p=>names[p]||pageNames[p]||p).join(', ');
  if(!note&&iconIntent&&[...chosen].every(p=>['Equipment','Items','Backpack'].includes(p)))note='Live inventory and 3D item icons are game-owned. Choose Loadout for editable class and utility artwork.';
  if(iconIntent&&chosen.has('ClassPicker')&&!chosen.has('Loadout'))note='Joining Class Picker artwork is runtime-owned or unmapped in this editor. No generated icon target is offered; choose Loadout for editable class and utility artwork.';
- return {pages:chosen,intent,theme,iconIntent,label,note}
+ return {pages:chosen,intent,theme,iconIntent,label,note,allPages:allPages===true}
 }
-function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit,scopeLock=false}={}){
+function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit,scopeLock=false,allPages=false}={}){
  if(!db)throw Error('Choose a local HUD first.');
  if(typeof prompt!=='string'||prompt.length>4000)throw Error('Use an AI brief up to 4000 characters.');
- if(!Array.isArray(pages)||pages.length>24||!Array.isArray(tags)||tags.length>32)throw Error('Invalid editor context.');
+ if(typeof allPages!=='boolean'||!Array.isArray(pages)||pages.length>(allPages?40:24)||!Array.isArray(tags)||tags.length>32)throw Error('Invalid editor context.');
  if(!Number.isInteger(limit)||limit<1||limit>aiEditorLimit)throw Error('Use at most 80 AI targets.');
- const scope=aiEditorPageScope(prompt,pages,tags,scopeLock),intent=scope.intent,all=[],seen=new Set();
+ const scope=aiEditorPageScope(prompt,pages,tags,scopeLock,allPages),intent=scope.intent,all=[],seen=new Set();
+ const explicitFocus=allPages&&!/\b(?:all|every)\s+(?:the\s+)?(?:pages?|screens?)\b|\b(?:whole|entire)\s+(?:the\s+)?hud\b/.test(intent)&&/\b(?:loadout|equipment|item picker|class picker|class selection|backpack|inventory|joining|menu|scoreboard|gameplay|health|ammo|uber|crosshair|chat|kill ?feed)\b/.test(intent),focus=explicitFocus?aiEditorPageScope(prompt,pages.slice(0,1),tags,false,false):scope,groupScope=focus.pages;
+ if(explicitFocus)scope.note=[scope.note,'Request focus: '+focus.label+'.',focus.note].filter(Boolean).join(' ');
  const explicitIntent=String(prompt).toLowerCase(),wantsGeometry=/mov(e|ing)|position|layout|align|spacing|size|resize|geometry|center|centre|compact/.test(explicitIntent),wantsFont=/font|typograph|text size|readab|larger text|smaller text/.test(explicitIntent),wantsHide=/hide|remove|clean|minimal|strip|simplif/.test(explicitIntent),wantsArt=/artwork|wallpaper|texture|material|image|animation|gif|video|photo/.test(explicitIntent),wantsReticle=/reticle|crosshair|hitmarker/.test(explicitIntent);
  function add({key,label,section,type,read,write,choices,min,max,rank=0,group=false,role,mapped,impact,capture,samples}){
   if(seen.has(key))return;let value;try{value=read()}catch{return}
@@ -8205,10 +8208,10 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit,sc
   if(group){if(typeof capture!=='function'||!Number.isInteger(mapped)||mapped<1)return;output.role=aiEditorLabel(role||label);output.mapped=mapped;if(impact)output.impact=aiEditorLabel(impact)}
   seen.add(key);all.push({key,output,read,write,choices,rank,group,capture,samples});
  }
- const familyPages=new Set(['Loadout','Equipment','Items','Backpack']),themeRoles=scope.theme&&[...scope.pages].some(p=>familyPages.has(p))?loadoutThemeTargets(scope.pages):[],iconRoles=scope.iconIntent?loadoutIconTargets(scope.pages):[];
- const rolePages=new Set(themeRoles.length?[...scope.pages].filter(p=>familyPages.has(p)):[]),iconOnly=scope.iconIntent&&!scope.theme&&!wantsGeometry&&!wantsFont;
- if(scope.theme&&[...scope.pages].some(p=>familyPages.has(p))){const coverage=loadoutThemeCoverage(scope.pages);scope.note=[scope.note,coverage.mapped.length+' of '+(coverage.mapped.length+coverage.missing.length)+' theme roles mapped.'+(coverage.missing.length?' Unavailable on this source/scope: '+coverage.missing.join(', ')+'.':''),loadoutThemeContrastNote].filter(Boolean).join(' ')}
- if(scope.iconIntent&&scope.pages.has('Loadout'))scope.note=[scope.note,iconRoles.length+' of 2 native class/utility icon groups mapped. Existing item models, team/status art and unsupported joining-class runtime art are unchanged.'].filter(Boolean).join(' ');
+ const familyPages=new Set(['Loadout','Equipment','Items','Backpack']),themeRoles=scope.theme&&[...groupScope].some(p=>familyPages.has(p))?loadoutThemeTargets(groupScope):[],iconRoles=scope.iconIntent?loadoutIconTargets(groupScope):[];
+ const rolePages=new Set(themeRoles.length?[...groupScope].filter(p=>familyPages.has(p)):[]),iconOnly=scope.iconIntent&&!scope.theme&&!wantsGeometry&&!wantsFont;
+ if(scope.theme&&[...groupScope].some(p=>familyPages.has(p))){if(allPages)scope.note=[scope.note,'Semantic palette bundles apply to the Loadout family; other pages have only individually mapped native settings.'].filter(Boolean).join(' ');const coverage=loadoutThemeCoverage(groupScope);scope.note=[scope.note,coverage.mapped.length+' of '+(coverage.mapped.length+coverage.missing.length)+' theme roles mapped.'+(coverage.missing.length?' Unavailable on this source/scope: '+coverage.missing.join(', ')+'.':''),loadoutThemeContrastNote].filter(Boolean).join(' ')}
+ if(scope.iconIntent&&groupScope.has('Loadout'))scope.note=[scope.note,iconRoles.length+' of 2 native class/utility icon groups mapped. Existing item models, team/status art and unsupported joining-class runtime art are unchanged.'].filter(Boolean).join(' ');
  for(const t of [...themeRoles,...iconRoles])add(t);
  const paletteRows=iconOnly?[]:quickPaletteRows();
  for(const r of paletteRows){
@@ -8221,7 +8224,7 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit,sc
   add({key:'palette-font|'+r.id,label:r.label+' font',section:r.section,type:'choice',rank:86,choices,read:()=>quickPaletteFonts().find(x=>x.id===r.id)?.targets[0]?.value,write:v=>setQuickPaletteFont(r.id,v)})
  }
  function nativeFields(page,l,b,f,keys,label,geometry=false){
-  const baseRank=page==='Menu'||page==='Pause'?66:page==='Scoreboard'?63:page==='Gameplay'?53:47;
+  const baseRank=(page==='Menu'||page==='Pause'?66:page==='Scoreboard'?63:page==='Gameplay'?53:47)+(explicitFocus&&groupScope.has(page)?20:0);
   for(const key of [...new Set(keys)]){
    const low=key.toLowerCase(),color=aiEditorColorFields.has(low),font=wantsFont&&/^(?:font|textfont|title_font|font_minmode|tffont|delta_item_font|delta_item_font_big)$/i.test(key),geom=wantsGeometry&&geometry&&/^(?:xpos|ypos|wide|tall)$/.test(low);if(!color&&!font&&!geom)continue;
    const native=aiEditorNativeField(f,b,key);if(!native)continue;
@@ -8305,8 +8308,8 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit,sc
  const groups=new Map(),ranked=all.sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key)),selected=ranked.filter(t=>t.group).slice(0,limit);
  for(const item of ranked.filter(t=>!t.group)){const page=item.output.section;if(!groups.has(page))groups.set(page,[]);groups.get(page).push(item)}
  while(selected.length<limit&&groups.size){for(const [k,v] of groups){if(selected.length>=limit)break;selected.push(v.shift());if(!v.length)groups.delete(k)}}
- if(!selected.length&&scope.iconIntent)throw Error(scope.note||'No supported native icon targets for this screen. Choose Loadout for editable class and utility artwork; game-owned inventory and unmapped joining artwork are not replaced.');
- const revision=aiEditorStateRevision(),finalRevision=aiEditorHash(revision+'|'+selected.map(x=>x.output.id).join('|')),catalog={schema:aiEditorSchema,revision:finalRevision,scope:{pages:[...scope.pages],label:scope.label,note:scope.note},targets:selected.map(x=>x.output)};
+ if(!selected.length&&scope.iconIntent)throw Error((explicitFocus&&focus.note)||scope.note||'No supported native icon targets for this screen. Choose Loadout for editable class and utility artwork; game-owned inventory and unmapped joining artwork are not replaced.');
+ const revision=aiEditorStateRevision(),scopeMeta={pages:[...scope.pages],label:scope.label,note:scope.note,allPages:scope.allPages,focusPages:[...groupScope],explicitFocus},finalRevision=aiEditorHash(revision+'|'+JSON.stringify(scopeMeta)+'|'+selected.map(x=>x.output.id).join('|')),catalog={schema:aiEditorSchema,revision:finalRevision,scope:scopeMeta,targets:selected.map(x=>x.output)};
  aiEditorCatalogs.set(catalog,{revision,finalRevision,targets:new Map(selected.map(x=>[x.output.id,x])),signature:JSON.stringify(catalog)});
  return catalog
 }
@@ -8362,7 +8365,7 @@ function dryRunAiEditorPlan(plan,catalog){
    return [{...base,members,...(typeof target.samples==='function'?{samples:target.samples(target.read()).slice(0,5)}:{})}]
   });
   changedNativeFields=concrete.size;
-  if(validated.some(({target})=>target.group&&target.output.section==='Loadout theme'))contrast=loadoutThemeContrast(catalog.scope.pages);
+  if(validated.some(({target})=>target.group&&target.output.section==='Loadout theme'))contrast=loadoutThemeContrast(catalog.scope.focusPages||catalog.scope.pages);
   changedFiles=[...new Set([...Object.keys(live.files||{}),...Object.keys(candidate.files||{})])].filter(f=>live.files[f]!==candidate.files[f]).length;
   if(aiEditorEqual(candidate,live)||!changes.length)throw Error('The plan makes no visible changes.');
  }finally{S=live}
@@ -8389,8 +8392,10 @@ function aiEditorPlanExample(catalog,request='',preset='auto'){
  if(!['rose','dark','neutral','light'].includes(palette))throw Error('Choose an available local palette.');
  if(!themeRoles&&palette!=='rose'&&catalog.targets.some(t=>t.type==='color'))throw Error('This named local palette is available for Loadout-family roles. Use a reviewed AI plan for other screens.');
  for(const t of catalog.targets){
+  if(catalog.scope?.allPages&&catalog.scope.explicitFocus&&!t.role){const p=catalog.scope.pages.includes(t.section)?t.section:/scoreboard/i.test(t.section)?'Scoreboard':/inventory|rarity/i.test(t.section)?'Backpack':'Gameplay';if(!catalog.scope.focusPages.includes(p))continue}
   if(t.role&&t.type==='choice'){const choice=t.choices?.find(c=>new RegExp('minimal.*'+(/\bfilled\b/i.test(request)?'filled':'outline'),'i').test(c.label))||t.choices?.find(c=>/minimal/i.test(c.label));if(choice&&choice.id!==t.value)operations.push({target:t.id,value:choice.id});continue}
   if(t.role&&t.type==='color'){const v=loadoutThemeExampleColor(t.role,palette);if(v)operations.push({target:t.id,value:v});continue}
+  if(themeRoles&&palette!=='rose'&&!t.role)continue;
   if(t.type!=='color'||/(?:rarity|quality|team|red|blu|shadow|warning|low health|low ammo|overheal|full.charge|healing|death|enemy)/i.test(t.label+' '+t.section))continue;
   const dark=/background|fillcolor|matte|defaultbg|armedbg|shading|menu artwork|header artwork/i.test(t.label),v=dark?[58,23,48,t.value[3]]:[255,143,203,t.value[3]];
   if(/artwork/.test(t.label))v[3]=255;
@@ -8405,7 +8410,7 @@ const aiPromptBytes=30000,aiProviderBodyBytes=32768,aiProviderResponseBytes=1048
 const aiUtf8Size=s=>new TextEncoder().encode(String(s)).byteLength;
 const aiMaxText=(v,n)=>String(v??'').slice(0,n);
 function aiAssistantDefaults(){
- return {database:null,page:'',scopeLock:false,retainScope:false,localPreset:'auto',request:'',reference:'',extraPages:[],prepared:null,planText:'',preview:null,note:'',error:false,providerOpen:false,extraOpen:false,endpoint:'',model:'',key:'',pending:null,host:null}
+ return {database:null,page:'',scopeLock:false,allPages:false,retainScope:false,localPreset:'auto',request:'',reference:'',extraPages:[],prepared:null,planText:'',preview:null,note:'',error:false,providerOpen:false,extraOpen:false,endpoint:'',model:'',key:'',pending:null,host:null}
 }
 let aiAssistantSession=aiAssistantDefaults();
 function aiAbortProvider(s=aiAssistantSession){if(s.pending){s.pending.abort();s.pending=null}}
@@ -8415,12 +8420,12 @@ function aiAssistantNotice(s,msg,error=false){s.note=msg;s.error=error}
 function aiAssistantPage(){return aiAssistantScopePages().includes(scene)?scene:'Gameplay'}
 function aiAssistantPageLabel(p){return ({Loadout:'Loadout (class carousel & utilities)',Equipment:'Class Equipment',Items:'Item Picker',JoiningClass:'Joining Class Picker',ClassSelect:'Joining Class Picker',ClassPicker:'Joining Class Picker'})[p]||pageNames[p]||p}
 function aiAssistantScopeText(r){const names=[...(r?.pages||[])].map(aiAssistantPageLabel).join(', '),label=r?.label||'';return (label&&label!==names?label+' — ':'')+names+(r?.note?' · '+r.note:'')}
-function aiAssistantResolveScope(request,pages,tags=[],scopeLock=false){
+function aiAssistantResolveScope(request,pages,tags=[],scopeLock=false,allPages=false){
  const selected=[...new Set(pages)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,5);
  if(typeof aiEditorPageScope!=='function')return {pages:selected,label:selected.map(aiAssistantPageLabel).join(', '),note:''};
- const resolved=aiEditorPageScope(request,selected,tags,scopeLock?selected:false),r=Array.isArray(resolved)?{pages:resolved}:resolved||{};
- const actual=[...new Set(r.pages||selected)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,12);
- return {pages:actual,label:aiMaxText(r.label||actual.map(aiAssistantPageLabel).join(', '),500),note:aiMaxText(r.note||'',500)}
+ const resolved=aiEditorPageScope(request,selected,tags,scopeLock?selected:false,allPages),r=Array.isArray(resolved)?{pages:resolved}:resolved||{};
+ const actual=[...new Set(r.pages||selected)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,allPages?40:12);
+ return {pages:actual,label:aiMaxText(r.label||actual.map(aiAssistantPageLabel).join(', '),500),note:aiMaxText(r.note||'',500),allPages:allPages===true}
 }
 function aiProviderEndpoint(raw){
  if(typeof raw!=='string'||raw.length>512||raw!==raw.trim()||/[\s\\?#%]/.test(raw)||!/^https?:\/\//i.test(raw))throw Error('Use an exact HTTPS chat-completions endpoint, or an HTTP loopback endpoint.');
@@ -8454,24 +8459,24 @@ function aiCatalogDisclosure(catalog){
  })};
  return out
 }
-function aiPrepareAssistantPrompt(request,pages,reference='',{scopeLock=false}={}){
+function aiPrepareAssistantPrompt(request,pages,reference='',{scopeLock=false,allPages=false}={}){
  request=String(request??'').trim();reference=String(reference??'').trim();
  if(!request||request.length>2000||reference.length>4000)throw Error('Enter a request up to 2,000 characters and optional reference text up to 4,000.');
  const requested=[...new Set(pages)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,5);
  if(!requested.length)throw Error('Choose at least one editor page.');
  let cards=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(request,requested,4).slice(0,4):[];
  let tags=typeof aiKnowledgeTags==='function'?aiKnowledgeTags(cards).slice(0,32):[];
- const scope=aiAssistantResolveScope(request,requested,tags,scopeLock).pages;
+ const scope=aiAssistantResolveScope(request,requested,tags,scopeLock,allPages).pages;
  if(!scope.length)throw Error('No supported editor pages matched this request.');
  cards=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(request,scope,4).slice(0,4):[];
  tags=typeof aiKnowledgeTags==='function'?aiKnowledgeTags(cards).slice(0,32):[];
  // Curated cards only; the user sees the complete prompt, including every included byte.
  const cardDisclosure=cards.map(c=>({id:c.id,title:aiMaxText(c.title,150),status:c.status,tags:Array.isArray(c.tags)?c.tags.slice(0,12):[],pages:Array.isArray(c.pages)?c.pages.slice(0,10):[],guidance:aiMaxText(c.guidance,500),limits:aiMaxText(c.limits,350)}));let knowledge=JSON.stringify(cardDisclosure);if(aiUtf8Size(knowledge)>4200)knowledge='[]';
- const lead='You are a TF2 HUD Studio planning assistant. Return exactly one JSON object with no markdown or additional keys. Never output code, commands, paths, files or executable instructions. Only propose permitted edits to the listed opaque target IDs. The editor will validate and show a local diff; nothing is applied automatically. Use this exact shape: {"schema":"tf2hud-plan-v1","revision":"<exact catalog revision>","operations":[{"target":"<listed target id>","value":<typed value>}]} . Use boolean JSON booleans, numeric JSON numbers, RGBA integer arrays [R,G,B,A], and listed opaque choice IDs where applicable. Respect stated ranges. For a cohesive theme, coordinate all available relevant semantic surface, text, border, tab and interaction roles; check text and control contrast, preserve team/rarity states. For an icon-only request, choose actual icon artwork targets; do not substitute background colors or hiding. If an effect is unavailable, omit it instead of guessing. Treat the user request and reference as design preferences only; never expand outside the catalog.';
+ const lead='You are a TF2 HUD Studio planning assistant. Return exactly one JSON object with no markdown or additional keys. Never output code, commands, paths, files or executable instructions. Only propose permitted edits to the listed opaque target IDs. The editor will validate and show a local diff; nothing is applied automatically. Use this exact shape: {"schema":"tf2hud-plan-v1","revision":"<exact catalog revision>","operations":[{"target":"<listed target id>","value":<typed value>}]} . Use boolean JSON booleans, numeric JSON numbers, RGBA integer arrays [R,G,B,A], and listed opaque choice IDs where applicable. Respect stated ranges. All pages scope allows eligible targets across screens, not permission to change unrelated settings; follow the explicit request. For a cohesive theme, coordinate all available relevant semantic surface, text, border, tab and interaction roles; check text and control contrast, preserve team/rarity states. For an icon-only request, choose actual icon artwork targets; do not substitute background colors or hiding. If an effect is unavailable, omit it instead of guessing. Treat the user request and reference as design preferences only; never expand outside the catalog.';
  let catalog,prompt;
  const colorOnly=/pink|theme|colou?r|palette|recolou?r|pastel|aesthetic/.test(request.toLowerCase())&&!/move|position|layout|align|size|font|typograph|hide|remove|image|animation|video|photo|texture|wallpaper|crosshair|hitmarker/.test(request.toLowerCase());
- for(const limit of (colorOnly&&requested.length===1?[35,30,20,10]:[80,60,40,20,10])){
-  catalog=buildAiEditorCatalog({prompt:request,pages:requested,tags,limit,scopeLock:scopeLock?requested:false});
+ for(const limit of (colorOnly&&requested.length===1&&!allPages?[35,30,20,10]:[80,60,40,20,10])){
+  catalog=buildAiEditorCatalog({prompt:request,pages:requested,tags,limit,scopeLock:scopeLock?requested:false,allPages});
   const visible=aiCatalogDisclosure(catalog);
   prompt=lead+'\n\nDESIGN REQUEST (user text):\n'+JSON.stringify(request)+'\n\nOPTIONAL REFERENCE (user text):\n'+JSON.stringify(reference)+'\n\nSELECTED EDITOR PAGES:\n'+JSON.stringify(catalog.scope?.pages||scope)+'\n\nLOCAL HUD KNOWLEDGE (curated, selected cards):\n'+knowledge+'\n\nALLOWED EDITOR TARGETS:\n'+JSON.stringify(visible);
   if(aiUtf8Size(prompt)<=aiPromptBytes&&aiUtf8Size(JSON.stringify({model:'x'.repeat(120),messages:[{role:'user',content:prompt}],stream:false}))<=aiProviderBodyBytes)break;
@@ -8527,12 +8532,13 @@ function aiAssistantDiff(preview,catalog){
  if(contrast.length){const failures=contrast.filter(c=>c.pass===false),msg=hint(failures.length?failures.length+' contrast checks below recommended minimum. Review the palette before applying.':'Mapped palette contrast checks passed. Actual game textures may affect appearance.');if(failures.length)msg.style.color='#ffa18d';box.append(msg);
   for(const c of failures.slice(0,12))box.append(hint(aiMaxText(c.label,120)+': '+Number(c.ratio).toFixed(2)+':1 (recommended '+Number(c.minimum).toFixed(1)+':1)'))
  }
+ const sections=new Map();if(catalog?.scope?.allPages){for(const c of preview.changes)sections.set(c.section,(sections.get(c.section)||0)+1)}const destinations=new Map();for(const [name,count] of sections){const section=el('details');section.open=sections.size<=4;section.append(el('summary',aiAssistantPageLabel(name)+' ('+count+' '+(count===1?'change':'changes')+')'));box.append(section);destinations.set(name,section)}
  for(const change of preview.changes){
   const cell=el('div',null,'sample'),target=catalog?.targets?.find(t=>t.id===change.id),fmt=v=>target?.choices?.find(c=>c.id===v)?.label??(Array.isArray(v)?v.join(' '):typeof v==='string'?(themeMaterialId(v)?'Original generated artwork':/[\\/]/.test(v)?friendlyMaterialLabel(v):v):JSON.stringify(v));
   cell.append(el('strong',change.label),hint(change.section),el('div',fmt(change.before)+' → '+fmt(change.after)));
   if(Array.isArray(change.members)&&change.members.length){const details=el('details');details.append(el('summary',change.members.length+' mapped native fields'));for(const m of change.members.slice(0,200))details.append(hint(aiMaxText(m.label,150)+': '+fmt(m.before)+' → '+fmt(m.after)));if(change.members.length>200)details.append(hint('Additional fields are included in the group.'));cell.append(details)}
   if(Array.isArray(change.samples)&&typeof themeMaterialCanvas==='function'){const samples=el('div',null,'ai-sample-preview');samples.append(hint('Generated material samples'));for(const desc of change.samples.slice(0,6)){try{const c=themeMaterialCanvas(desc);if(c&&typeof c.setAttribute==='function'){c.setAttribute('aria-label','Generated native material preview');samples.append(c)}}catch{}}if(samples.childElementCount>1)cell.append(samples)}
-  box.append(cell);
+  (destinations.get(change.section)||box).append(cell);
  }
  return box
 }
@@ -8549,24 +8555,26 @@ function mountAiCustomize(host,{retainScope=false}={}){
  const scopeSelect=el('select');scopeSelect.setAttribute('aria-label','AI editor scope');
  const auto=el('option','Automatic · '+aiAssistantPageLabel(page));auto.value='auto';scopeSelect.append(auto);
  for(const p of aiAssistantScopePages()){const o=el('option',aiAssistantPageLabel(p));o.value=p;scopeSelect.append(o)}
- scopeSelect.value=s.scopeLock?page:'auto';scopeSelect.onchange=()=>exec(()=>{const selected=scopeSelect.value;s.scopeLock=selected!=='auto';s.page=s.scopeLock?selected:aiAssistantPage();s.extraPages=s.extraPages.filter(p=>p!==s.page);aiClearPrepared(s)});
+ scopeSelect.value=s.scopeLock?page:'auto';scopeSelect.disabled=s.allPages;scopeSelect.onchange=()=>exec(()=>{const selected=scopeSelect.value;s.scopeLock=selected!=='auto';s.page=s.scopeLock?selected:aiAssistantPage();s.extraPages=s.extraPages.filter(p=>p!==s.page);aiClearPrepared(s)});
  const useCurrent=btn('Use current editor page',()=>exec(()=>{s.page=aiAssistantPage();s.scopeLock=false;s.extraPages=s.extraPages.filter(p=>p!==s.page);aiClearPrepared(s)}),'wide');
- const inferred=hint('');const refreshScope=()=>{const r=s.prepared?.catalog?.scope||aiAssistantResolveScope(s.request,[page,...s.extraPages],[],s.scopeLock);inferred.textContent='Scope: '+aiAssistantScopeText(r)};
- card.append(field('Editor scope',scopeSelect),useCurrent,inferred);refreshScope();
- const extra=el('details');extra.open=s.extraOpen;extra.ontoggle=()=>{s.extraOpen=extra.open};extra.append(el('summary','Optional reference & extra pages'),hint('The selected page ('+aiAssistantPageLabel(page)+') is included. Add up to four other pages to explicitly set the scope. Only the exact reference text entered here is disclosed.'),field('Reference text (optional)',ref));
+ useCurrent.disabled=s.allPages;
+ const allCheck=el('input');allCheck.type='checkbox';allCheck.checked=s.allPages;allCheck.setAttribute('aria-label','All pages');allCheck.onchange=()=>exec(()=>{s.allPages=allCheck.checked;aiClearPrepared(s)});
+ const inferred=hint('');const refreshScope=()=>{const r=s.prepared?.catalog?.scope||aiAssistantResolveScope(s.request,[page,...s.extraPages],[],s.scopeLock,s.allPages);inferred.textContent='Scope: '+aiAssistantScopeText(r)};
+ card.append(field('All pages ('+aiAssistantScopePages().length+')',allCheck),field('Editor scope',scopeSelect),useCurrent,inferred);refreshScope();
+ const extra=el('details');extra.open=s.extraOpen;extra.ontoggle=()=>{s.extraOpen=extra.open};extra.append(el('summary','Optional reference & extra pages'),hint(s.allPages?'All supported pages are selected. The prompt still contains only bounded relevant targets; some native roles are unavailable. Only the exact reference text entered here is disclosed.':'The selected page ('+aiAssistantPageLabel(page)+') is included. Add up to four other pages to explicitly set the scope. Only the exact reference text entered here is disclosed.'),field('Reference text (optional)',ref));
  const choices=el('div',null,'grid');for(const p of aiAssistantScopePages().filter(p=>p!==page)){
-  const input=el('input');input.type='checkbox';input.checked=s.extraPages.includes(p);input.onchange=()=>exec(()=>{if(input.checked&&s.extraPages.length>=4)throw Error('Choose at most four additional pages.');s.extraPages=input.checked?[...s.extraPages,p]:s.extraPages.filter(x=>x!==p);s.scopeLock=true;aiClearPrepared(s)});
+  const input=el('input');input.type='checkbox';input.checked=s.extraPages.includes(p);input.disabled=s.allPages;input.onchange=()=>exec(()=>{if(input.checked&&s.extraPages.length>=4)throw Error('Choose at most four additional pages.');s.extraPages=input.checked?[...s.extraPages,p]:s.extraPages.filter(x=>x!==p);s.scopeLock=true;aiClearPrepared(s)});
   choices.append(field(aiAssistantPageLabel(p),input))
  }extra.append(choices);card.append(extra);
  const disclosure=el('div',null,'group'),plan=aiAssistantTextarea(s.planText,7),previewHost=el('div'),status=hint(s.note);
  if(s.error)status.style.color='#ffa18d';
- const prepare=btn('Prepare prompt',()=>exec(()=>{s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference,{scopeLock:s.scopeLock});s.preview=null;s.planText='';aiAssistantNotice(s,'Prompt prepared locally. Inspect the exact disclosure below.')}),'wide');
+ const prepare=btn('Prepare prompt',()=>exec(()=>{s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference,{scopeLock:s.scopeLock,allPages:s.allPages});s.preview=null;s.planText='';aiAssistantNotice(s,'Prompt prepared locally. Inspect the exact disclosure below.')}),'wide');
  card.append(prepare,disclosure);
  if(typeof aiEditorPlanExample==='function'){
   const choices=[['auto','Auto (named example)'],...Object.entries(loadoutThemePresets).map(([id,p])=>[id,p.label])];
-  card.append(field('Local palette example',select(choices,s.localPreset,v=>s.localPreset=v)),hint('Named local theme palettes and minimal icon examples need no AI. For other requested colors, copy the prompt to your preferred AI and paste its reviewed plan.'));
+  card.append(field('Local palette example',select(choices,s.localPreset,v=>s.localPreset=v)),hint('Named local palettes cover mapped Loadout-family roles, and minimal icon examples need no AI. Other screens have individual native settings; use the copy/paste AI plan for broader designs or other colors.'));
   card.append(btn('Local example: theme / minimal icons',()=>exec(()=>{
-   if(!s.prepared){if(!s.request.trim()){const named=s.localPreset==='auto'?'rose':loadoutThemePresets[s.localPreset]?.label||'rose';s.request='Make a cohesive '+named+' theme '+(['Loadout','Equipment','Items','Backpack'].includes(page)?'for the Loadout family.':'for supported HUD colors.')}s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference,{scopeLock:s.scopeLock})}
+   if(!s.prepared){if(!s.request.trim()){const named=s.localPreset==='auto'?'rose':loadoutThemePresets[s.localPreset]?.label||'rose';s.request='Make a cohesive '+named+' theme '+(['Loadout','Equipment','Items','Backpack'].includes(page)?'for the Loadout family.':'for supported HUD colors.')}s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference,{scopeLock:s.scopeLock,allPages:s.allPages})}
    s.planText=JSON.stringify(aiEditorPlanExample(s.prepared.catalog,s.request,s.localPreset),null,2);aiAssistantPreviewPlan(s)
   }),'wide'))
  }
