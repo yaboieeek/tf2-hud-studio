@@ -60,8 +60,12 @@
  async function forget(){try{await cache('readwrite',s=>s.delete(KEY))}catch{}}
  function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
 
+ async function upgradeLocalPack(pack){
+  if(pack.profileKey==='stock'||pack.database.customMergeVersion===3||!Object.keys(pack.database.customOriginalResources||{}).length)return pack;
+  try{const {refreshCustomHudBases}=await import('./browser-custom-hud.mjs');return validatePack({...pack,database:refreshCustomHudBases(pack.database)})}catch(e){console.warn('Could not upgrade local HUD inheritance; original cached pack retained.',e);return pack}
+ }
  async function cacheAndLaunch(pack,status){
-  let saved=true;status.textContent='Saving private local asset pack in this browser...';try{await cache('readwrite',s=>s.put(pack,KEY))}catch{saved=false}
+  pack=await upgradeLocalPack(pack);let saved=true;status.textContent='Saving private local asset pack in this browser...';try{await cache('readwrite',s=>s.put(pack,KEY))}catch{saved=false}
   clearSwitch();launch(pack,saved?'Opening locally cached asset pack:':'Opening pack for this session; browser storage is unavailable.');
  }
 
@@ -185,5 +189,5 @@
   catch{alert('Could not save your design. Save it before changing HUDs.');return}
   history.replaceState(null,'',location.pathname+location.search+'#studio-asset-setup');location.reload()
  };
- (async()=>{try{const p=await cache('readonly',s=>s.get(KEY));if(p){const pack=validatePack(p);if(switching()){setup('Choose a different source or return to your existing pack.',pack);return}launch(pack,'Opening locally cached asset pack:');return}}catch(e){await forget()}setup()})();
+ (async()=>{try{const p=await cache('readonly',s=>s.get(KEY));if(p){const previous=validatePack(p),pack=await upgradeLocalPack(previous);if(pack!==previous)try{await cache('readwrite',s=>s.put(pack,KEY))}catch{}if(switching()){setup('Choose a different source or return to your existing pack.',pack);return}launch(pack,'Opening locally cached asset pack:');return}}catch(e){await forget()}setup()})();
 })();

@@ -86,7 +86,8 @@ try{
  for(const name of classes){
   for(const color of ['red','blue'])await material('hud/class_'+(name==='engineer'?'engi':name)+color);
   await material('hud/leaderboard_class_'+name);
-  for(const state of ['red','blu','inactive'])await material('vgui/class_sel_sm_'+name+'_'+state)
+  for(const state of ['red','blu','inactive'])await material('vgui/class_sel_sm_'+name+'_'+state);
+  for(const suffix of ['_alpha','_blue_alpha','_grey_alpha','_blue_grey_alpha'])await material('vgui/class_portraits/'+(name==='demo'?'demoman':name)+suffix)
  }
  for(const color of ['red','blue']){
   for(const id of ['ammo_@_bg','medic_charge_@_bg','misc_ammo_area_@','misc_ammo_area_horiz1_@','misc_ammo_area_horiz2_@','misc_ammo_area_horiz3_@','misc_ammo_area_@_lodef','ico_stickybomb_@','ico_stickybomb_@_faded','defense_buff_bullet_@','defense_buff_explosion_@','defense_buff_fire_@','character_@_bg','objectives_timepanel_@_bg','score_panel_@_bg_solid','team_@','objectives_flagpanel_compass_@'])await material('hud/'+id.replace('@',color))
@@ -109,6 +110,7 @@ try{
  }
  try{save('fort',await texture('vgui/maps/menu_photos_ctf_2fort'))}catch(e){checkSignal(signal);throw Error('Required stock map photo unavailable: '+e.message)}
  try{save('unknown',await texture('vgui/class_portraits/silhouette'))}catch(e){warning('Stock unknown silhouette',e)}
+ await material('vgui/class_portraits/silhouette_alpha');
  // Native menu preview art is read from the selected local stock archive.
  onProgress('Reading stock menu art, logo and button icons...');
  await material('logo/new_tf2_logo');
