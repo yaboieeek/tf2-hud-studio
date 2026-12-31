@@ -236,6 +236,9 @@ section{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidde
 /* Compact navigation: the seven primary pages stay visible; less-used screens and source tools are grouped. */
 #nav #moreScreens,#nav #advancedTools{max-width:215px;min-width:116px;font-size:12px}#preview .caption #units{font:inherit;color:#9da5ab;background:transparent;border:0;padding:0 3px;white-space:nowrap;cursor:pointer}#preview .caption #units:hover,#preview .caption #units:focus-visible{color:var(--hot);text-decoration:underline}
 
+/* Compare actual native RED and BLU material fields side by side, without changing source geometry. */
+#inspect .native-team-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:6px 0;}#inspect .native-team-card{min-width:0;border:1px solid #444;padding:5px;border-radius:4px;overflow:hidden}#inspect .native-team-card:before{content:attr(data-native-team);display:block;font-weight:600;font-size:11px;color:#ff8b7b}#inspect .native-team-card[data-native-team=BLU]:before{color:#8fcbef}#inspect .native-team-card canvas{max-width:100%;height:auto}#inspect .native-team-card .row button{min-width:0;flex:1 1 100%;font-size:11px}#inspect .native-team-card details,#inspect .native-team-card input,#inspect .native-team-card select{min-width:0;max-width:100%;overflow-wrap:anywhere}@container(max-width:235px){#inspect .native-team-pair{grid-template-columns:1fr}}
+
 .packSetup{max-width:min(620px,94vw);padding:24px;border:1px solid #525252;border-radius:8px;background:#1e1e1e;box-shadow:0 12px 40px #0009}.packSetup p{margin:12px 0}.packSetup a{color:#efcc50}.packSetup input{margin-top:8px}.packSetup h1{font-size:28px}.packSetup ol{padding-left:22px}
 </style>
 <body><div id="loading">Opening HUD Studio…</div>

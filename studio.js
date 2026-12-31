@@ -2382,7 +2382,10 @@ function inspectImages(l){
  const b=info(l),sampleKey=sampleId(l,who);
  const sourceTree=sample?null:parseKv(db.files[l[1]]);
  const originalSample=sample?(l[3]==='model'?art[classPortraitKey(who)]:l[6]<4?art[weaponsByClass[who][l[6]]]:null):null;
+ const teamPairs=new Map();
  for(const k of sample?['preview']:stockImageFields(l)){
+  const teamKey=!sample&&k.match(/^teambg_([23])(_lodef)?$/i);let fieldHost=right;
+  if(teamKey){const groupKey=teamKey[2]||'normal';let pair=teamPairs.get(groupKey);if(!pair){pair=el('div',null,'native-team-pair');teamPairs.set(groupKey,pair);right.append(pair)}fieldHost=el('div',null,'native-team-card');fieldHost.setAttribute('data-native-team',teamKey[1]==='2'?'RED':'BLU');pair.append(fieldHost)}
   const value=sample?S.stockSamples?.[sampleKey]:val(b,k),id=sample?'':imageId(l,k);
   const title=sample?'Preview image':k==='activeimage'?'Active icon':k==='inactiveimage'?'Resting icon':gameBackgroundLayer(l)?({image:'Background material',teambg_2:'RED background',teambg_3:'BLU background',teambg_2_lodef:'RED low-definition background',teambg_3_lodef:'BLU low-definition background'}[k]):'Strip image';
   const baseLayer=sample?null:findBlock(sourceTree,l[2]);
@@ -2399,10 +2402,10 @@ function inspectImages(l){
   });
   const valNow=sample&&validSrc(value)?'__uploaded':value||'';
   const current=sample?sampleImage(l,originalSample):stockImage(materialKey(value||''));
-  if(current){const cv=el('canvas');cv.width=90;cv.height=48;const z=Math.min(90/current.width,48/current.height);cv.getContext('2d').drawImage(current,(90-current.width*z)/2,(48-current.height*z)/2,current.width*z,current.height*z);cv.setAttribute('aria-label',title+' preview');right.append(cv)}
-  right.append(field(title,select([['',sample?'Default sample':'Choose a stock material'],...(valNow&&!options.includes(valNow)?[[valNow,valNow==='__uploaded'?'Uploaded image':valNow]]:[]),...options],valNow,x=>{if(x&&x!=='__uploaded')set(x);else if(!x&&sample)set('')})));
-  right.append(row(btn('Upload '+title.toLowerCase(),()=>chooseControlPng(src=>set(sample?src:id,sample?null:src))),btn('Restore '+title.toLowerCase(),()=>set(sample?'':val(baseLayer,k).replaceAll('\\','/')))));
-  if(!sample){const target=nativeActionRow(l[1],b,k,'image',title);if(target)mountAnimationImport(right,{label:'Animation: '+title,material:value,apply:(frames,fps)=>change(()=>{if(file(target.file)!==target.source||draft)throw Error('Native image changed. Reopen the inspector.');const aid=registerAnimatedTexture(frames,fps);setNativeActionValue(target,aid);checkStockImages(S);checkAnimatedTextures(S)},'Animated native image applied.')})}
+  if(current){const cv=el('canvas');cv.width=90;cv.height=48;const z=Math.min(90/current.width,48/current.height);cv.getContext('2d').drawImage(current,(90-current.width*z)/2,(48-current.height*z)/2,current.width*z,current.height*z);cv.setAttribute('aria-label',title+' preview');fieldHost.append(cv)}
+  fieldHost.append(field(title,select([['',sample?'Default sample':'Choose a stock material'],...(valNow&&!options.includes(valNow)?[[valNow,valNow==='__uploaded'?'Uploaded image':valNow]]:[]),...options],valNow,x=>{if(x&&x!=='__uploaded')set(x);else if(!x&&sample)set('')})));
+  fieldHost.append(row(btn('Upload '+title.toLowerCase(),()=>chooseControlPng(src=>set(sample?src:id,sample?null:src))),btn('Restore '+title.toLowerCase(),()=>set(sample?'':val(baseLayer,k).replaceAll('\\','/')))));
+  if(!sample){const target=nativeActionRow(l[1],b,k,'image',title);if(target)mountAnimationImport(fieldHost,{label:'Animation: '+title,material:value,apply:(frames,fps)=>change(()=>{if(file(target.file)!==target.source||draft)throw Error('Native image changed. Reopen the inspector.');const aid=registerAnimatedTexture(frames,fps);setNativeActionValue(target,aid);checkStockImages(S);checkAnimatedTextures(S)},'Animated native image applied.')})}
  }
  right.append(hint(sample?'Preview only: TF2 supplies the equipped item or live model. This image is saved in your design, not exported to the HUD.':'Native resource: material changes are included in the exported HUD. Custom uploads are packaged alongside the control.'))
 }
@@ -4274,6 +4277,47 @@ async function decodeAnimationFiles(input,{onProgress=()=>{},signal}={}){
  const fps=Number.isFinite(mean)?Math.max(1,Math.min(30,Math.round(1000000/mean))):12;
  return {frames,width,height,sourceWidth,sourceHeight,fps,variableTiming:positive.some(n=>Math.abs(n-mean)>1000),gif}
 }
+const animationImportVideoLimits=Object.freeze({maxDuration:8,maxFps:15,maxPixels:8*1024*1024,timeout:10000});
+function animationImportIsVideo(file){return !!file&&(/\.(mp4|webm)$/i.test(file.name)||/^video\/(mp4|webm)$/i.test(file.type))}
+function animationImportVideoOptions({start=0,duration=3,fps=8}={}){
+ if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<=0||duration>animationImportVideoLimits.maxDuration||!Number.isInteger(fps)||fps<1||fps>animationImportVideoLimits.maxFps)throw Error('Use a nonnegative start time, 0–8 second clip and 1–15 sample FPS.');
+ return {start,duration,fps}
+}
+function animationImportVideoWait(video,events,{signal,ready=()=>false,begin=()=>{}}={}){
+ return new Promise((resolve,reject)=>{
+  let settled=false,timer=null;
+  const finish=(error)=>{if(settled)return;settled=true;clearTimeout(timer);for(const n of events)video.removeEventListener(n,onEvent);video.removeEventListener('error',onError);signal?.removeEventListener('abort',onAbort);if(error)reject(error);else resolve()};
+  const onEvent=()=>{if(ready())finish()},onError=()=>finish(Error('Video could not decode in this browser. Use a GIF or numbered image frames instead.')),onAbort=()=>finish(new DOMException('Animation import cancelled','AbortError'));
+  if(signal?.aborted){onAbort();return}
+  for(const n of events)video.addEventListener(n,onEvent);video.addEventListener('error',onError);signal?.addEventListener('abort',onAbort,{once:true});
+  timer=setTimeout(()=>finish(Error('Video decoding timed out. Use a shorter local clip or numbered frames.')),animationImportVideoLimits.timeout);
+  try{begin();if(video.error)onError();else if(ready())finish()}catch(e){finish(e)}
+ })
+}
+async function decodeAnimationVideo(file,{start=0,duration=3,fps=8,onProgress=()=>{},signal}={}){
+ ({start,duration,fps}=animationImportVideoOptions({start,duration,fps}));
+ if(!animationImportIsVideo(file)||!Number.isFinite(file.size)||file.size<=0||file.size>animationImportMaxInput)throw Error('Choose a local MP4 or WebM, up to 32 MiB.');
+ const check=()=>{if(signal?.aborted)throw new DOMException('Animation import cancelled','AbortError')};check();
+ const video=el('video');video.muted=true;video.defaultMuted=true;video.volume=0;video.playsInline=true;video.preload='auto';
+ const url=URL.createObjectURL(file);
+ try{
+  await animationImportVideoWait(video,['loadedmetadata'],{signal,ready:()=>video.readyState>=1,begin:()=>{video.src=url;video.load()}});
+  check();
+  const sourceWidth=video.videoWidth,sourceHeight=video.videoHeight,length=video.duration;
+  if(!Number.isFinite(length)||length<=0||start>=length)throw Error('Clip start must be inside a finite video.');
+  if(!Number.isInteger(sourceWidth)||!Number.isInteger(sourceHeight)||sourceWidth<1||sourceHeight<1||sourceWidth>animationImportMaxDimension||sourceHeight>animationImportMaxDimension||sourceWidth*sourceHeight>animationImportVideoLimits.maxPixels)throw Error('Video source exceeds 4096 pixels per side or 8 megapixels. Resize it first.');
+  duration=Math.min(duration,length-start);
+  const count=Math.floor(duration*fps+1e-6);
+  if(count<2)throw Error('Clip is too short for two sampled frames. Increase its length or sample FPS.');
+  const {width,height}=animationImportDimensions(sourceWidth,sourceHeight,count),frames=[];
+  for(let i=0;i<count;i++){
+   check();const t=start+i/fps;
+   await animationImportVideoWait(video,['seeked','loadeddata','canplay'],{signal,ready:()=>!video.seeking&&video.readyState>=2&&Math.abs(video.currentTime-t)<0.02,begin:()=>{if(Math.abs(video.currentTime-t)>0.00001)video.currentTime=t}});
+   check();frames.push(animationImportPixels(video,width,height));onProgress(i+1,count)
+  }
+  return {frames,width,height,sourceWidth,sourceHeight,fps,video:true,start,duration:count/fps}
+ }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url)}
+}
 function animationAssetKey(value){
  const key=String(value||'').trim().replaceAll('\\','/').replace(/^(?:\.\.\/)+/,'').replace(/^materials\//i,'').replace(/\.(?:vmt|vtf)$/i,'').toLowerCase();
  return key&&key.length<=190&&/^[a-z0-9_#./ -]+$/.test(key)&&key.split('/').every(v=>v&&v!=='.'&&v!=='..'&&v.trim()===v)?key:''
@@ -4353,7 +4397,7 @@ function animationPreviewPane(host,{count,fps,decode}){
 }
 function mountAnimationImport(host,{label='Native animation',apply,material}={}){
  if(typeof apply!=='function'&&!material)return false;
- const panel=el('details');panel.append(el('summary',label),hint('Only your local artwork. Native texture animation uses a constant frame rate, no video or audio. A browser sample does not guarantee every retail VGUI panel advances the material.'));
+ const panel=el('details');panel.append(el('summary',label),hint('Only your local artwork. Native texture animation uses a constant frame rate. Local video clips become silent texture frames, not native video playback. A browser sample does not guarantee every retail VGUI panel advances the material.'));
  host.append(panel);
  const native=nativeAnimationInfo(material);
  if(native){
@@ -4361,24 +4405,38 @@ function mountAnimationImport(host,{label='Native animation',apply,material}={})
   const p=animationPreviewPane(panel,{count:native.frames,fps:native.fps,decode:i=>decodeNativeAnimationFrame(native,i)});panel.addEventListener('toggle',()=>{if(panel.open)p.show(0)})
  }
  if(typeof apply!=='function')return true;
- const picker=el('input');picker.type='file';picker.accept='.gif,.png,.webp,.jpg,.jpeg';picker.multiple=true;picker.setAttribute('aria-label','Choose local animation frames');
+ const picker=el('input');picker.type='file';picker.accept='.gif,.png,.webp,.jpg,.jpeg,.mp4,.webm';picker.multiple=true;picker.setAttribute('aria-label','Choose local animation frames');
  const rate=el('input');rate.type='number';rate.min=1;rate.max=30;rate.step=1;rate.value=12;rate.setAttribute('aria-label','Native animation FPS');
- const status=hint('Choose one GIF (supported browsers) or numbered PNG/WebP/JPEG frames. Equal source dimensions; filenames sorted numerically. Max 120 frames, 24 MiB decoded.');
- const previewHost=el('div');let imported=null,pane=null,controller=null;
+ const status=hint('Choose a local GIF, 2–120 numbered PNG/WebP/JPEG frames, or one MP4/WebM clip. Max 32 MiB input, 24 MiB native texture.');
+ const previewHost=el('div'),clipHost=el('div');clipHost.hidden=true;let imported=null,pane=null,controller=null;
+ const clipNumber=(name,value,min,max,step)=>{const input=el('input');input.type='number';input.value=value;input.min=min;input.max=max;input.step=step;input.setAttribute('aria-label',name);clipHost.append(field(name,input));return input};
+ const clipStart=clipNumber('Clip start (s)',0,0,86400,.1),clipDuration=clipNumber('Clip length (s)',3,.1,8,.1),clipFps=clipNumber('Sample FPS',8,1,15,1);
  const submit=btn('Apply animation',()=>{try{
   if(!imported)return;const fps=Number(rate.value);if(!Number.isInteger(fps)||fps<1||fps>30)throw Error('Choose an integer FPS from 1 to 30.');
   apply(imported.frames,fps);pane?.dispose()
  }catch(e){status.textContent=String(e.message||e)}},'wide');submit.disabled=true;
- picker.onchange=async()=>{
-  controller?.abort();controller=new AbortController();const current=controller;pane?.dispose();previewHost.replaceChildren();imported=null;submit.disabled=true;
+ function clearImport(){
+  controller?.abort();pane?.dispose();previewHost.replaceChildren();imported=null;submit.disabled=true
+ }
+ async function readLocal(isVideo){
+  clearImport();controller=new AbortController();const current=controller;
   try{
-   const data=await decodeAnimationFiles(picker.files,{signal:current.signal,onProgress:(i,n)=>{status.textContent='Reading local frame '+i+' / '+n}});
+   const opts={signal:current.signal,onProgress:(i,n)=>{status.textContent='Reading local frame '+i+' / '+n}};
+   const data=isVideo?await decodeAnimationVideo(picker.files[0],{...opts,start:Number(clipStart.value),duration:Number(clipDuration.value),fps:Number(clipFps.value)}):await decodeAnimationFiles(picker.files,opts);
    if(current.signal.aborted||panel.isConnected===false)return;
-   imported=data;rate.value=data.fps;status.textContent=data.frames.length+' frames / '+data.width+' x '+data.height+' native texture.'+(data.sourceWidth!==data.width||data.sourceHeight!==data.height?' Source '+data.sourceWidth+' x '+data.sourceHeight+' resampled to power-of-two dimensions.':'')+(data.gif?' GIF delays converted to constant FPS'+(data.variableTiming?' (original delays vary).':'.'):'');
+   imported=data;rate.value=data.fps;status.textContent=data.frames.length+' frames / '+data.width+' x '+data.height+' native texture.'+(data.sourceWidth!==data.width||data.sourceHeight!==data.height?' Source '+data.sourceWidth+' x '+data.sourceHeight+' resampled to power-of-two dimensions.':'')+(data.gif?' GIF delays converted to constant FPS'+(data.variableTiming?' (original delays vary).':'.'):'')+(data.video?' Silent '+data.duration.toFixed(2)+'s clip sampled at '+data.fps+' FPS.':'');
    pane=animationPreviewPane(previewHost,{count:data.frames.length,fps:()=>Number(rate.value),decode:async i=>data.frames[i]});pane.show(0);submit.disabled=false
   }catch(e){if(!current.signal.aborted)status.textContent=String(e.message||e)}
+ }
+ const readClip=btn('Read clip',()=>readLocal(true),'wide');clipHost.append(readClip);
+ for(const input of [clipStart,clipDuration,clipFps])input.onchange=()=>{clearImport();status.textContent='Choose clip settings, then Read clip. No audio is read into the animation.'};
+ picker.onchange=()=>{
+  clearImport();const video=picker.files.length===1&&animationImportIsVideo(picker.files[0]);clipHost.hidden=!video;
+  if(video)status.textContent='Choose clip settings, then Read clip (silent, max 8 seconds).';
+  else if(picker.files.length)readLocal(false);
  };
- panel.append(picker,field('Native FPS (1-30)',rate),status,previewHost,submit);return true
+
+ panel.append(picker,clipHost,field('Native FPS (1-30)',rate),status,previewHost,submit);return true
 }
 
 let animationCanvasFrames=new Map(),animationDrawTimer=null;
@@ -6691,9 +6749,608 @@ function mountQuickVariants(host){
  return true
 }
 
+// Curated capability index: observations from public author docs and native Source controls.
+// No downloaded HUD content, user profile data, network requests or executable actions.
+// Status describes this Studio's safe editing/export coverage, not retail verification.
+const aiKnowledgeCards=Object.freeze([
+ ['center-layout','Centered competitive HUD','supported',['health','ammo','center','minimal','competitive','readability','rayshud','arekk','hypnotize'],['Gameplay'],'Move health and ammo toward the crosshair using native root geometry; maintain separate low-health, low-ammo and overheal colors. Keep numeric counters readable and leave the aiming area clear.','Check normal and minimal modes and all weapon styles; the engine supplies values. Do not remove essential warnings.',['scripts/hudlayout.res','resource/ui/hudplayerhealth.res','resource/ui/hudweaponammo.res'],['https://tf2huds.dev/hud/rayshud','https://tf2huds.dev/hud/Hypnotize-Hud']],
+ ['vanilla-plus','Vanilla-style clarity','supported',['stock','default','vanilla','readability','numbers','health','ammo','targetid','idhud','improved default'],['Gameplay'],'Keep stock corners, increase useful number contrast and combat text readability, and simplify non-essential backgrounds. Preserve native damage, healing, target health and weapon information.','Do not treat all stock decorations as independent hideable controls. Use the actual target ID and combat text bindings.',['resource/ui/hudplayerhealth.res','resource/ui/targetid.res','resource/ui/huddamageaccount.res'],['https://tf2huds.dev/hud/Improved-Default-HUD','https://github.com/idhud-tf2/idhud']],
+ ['economy-cards','High-resolution equipment and backpack cards','supported',['loadout','backpack','equipment','inventory','item picker','quality','icons','high resolution','redux','idhud'],['Equipment','Items','Backpack'],'Use the native itemmodelpanel inventory_image_type setting and shared card/template geometry. Adjust item borders, name font and rarity aliases together; use selected sample items instead of live inventory.','Individual dynamic card positions are runtime-owned; shared grid spacing is editable. No Steam inventory access or inferred market data.',['resource/ui/classloadoutpanel.res','resource/ui/itemselectionpanel.res','resource/ui/backpackpanel.res','resource/clientscheme.res'],['https://tf2huds.dev/hud/Improved-Default-HUD','https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/econ/item_model_panel.h']],
+ ['loadout-presets','Equipment presets and model manipulation','supported',['loadout','equipment','presets','vertical','a b c d','model','rotate','redux','class','team'],['Equipment','Loadout'],'Use native A–D sibling pin anchors for layout and allow_manip on verified model controls. Keep the representative class and RED/BLU preview separate from actual native team state.','Retail model rendering is not simulated. Team colors using r_skin require cheats, so do not generate that command or promise a live switch.',['resource/ui/loadoutpresetpanel.res','resource/ui/classloadoutpanel.res'],['https://tf2huds.dev/hud/TF2HudPlus','https://github.com/idhud-tf2/idhud','https://github.com/SnowshoeIceboot/TF2HudPlus']],
+ ['economy-navigation','Economy navigation and passive attributes','partial',['loadout','backpack','equipment','keyboard','hotkey','shortcut','page','passive attributes','taunt'],['Equipment','Loadout','Backpack','Items'],'Maintain existing native navigation buttons, accessible labels and passive attributes if the selected HUD includes them. Reference design documents A/D page navigation and number-key class selection.','Use only existing native commands and handlers; a visually added key label does not create an engine shortcut. Full shortcut and attribute presentation needs further composed-scene verification.',['resource/ui/charinfopanel.res','resource/ui/charinfoloadoutsubpanel.res','resource/ui/classloadoutpanel.res','resource/ui/backpackpanel.res'],['https://github.com/idhud-tf2/idhud/releases','https://tf2huds.dev/hud/TF2HudPlus']],
+ ['economy-extra','Quickswitch, inspection and store','partial',['quickswitch','quick switch','inspection','inspect','store','mannco','shop','zoom','items','weapon switch'],['Equipment','Items','Backpack','Screens'],'Reference HUDs use roomy quickswitch layouts and larger inventory item imagery, inspection camera controls and store previews. Inspect actual local native resource controls, item-model shared templates and existing model manipulation settings.','These are not full live economy simulations; current composed scenes cover loadout, backpack, item and crafting. No transaction actions, runtime inventory or arbitrary camera scripting.',['resource/ui/quickswitchpanel.res','resource/ui/itemmodelpanel.res'],['https://tf2huds.dev/hud/TF2HudPlus','https://github.com/SnowshoeIceboot/TF2HudPlus','https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/econ/item_model_panel.h']],
+ ['theme-system','Semantic palette and fonts','supported',['toonhud','colourhud','sunset','theme','themed','aesthetic','palette','colors','color','colour','recolor','recolour','pink','pink themed','blue','purple','red','green','orange','pastel','neon','font','typography','contrast','light','dark','material','minimal'],['Menu','Pause','Gameplay','Scoreboard','Equipment','Backpack','Colors','Typography','Customize'],'Set a compact semantic palette (background, text, accent, RED, BLU and warning states) through actual scheme aliases. Use one or two legible fonts and reuse spacing across pages. Prefer per-control overrides only where necessary.','Do not copy another HUD’s bundled fonts, art or layout. Preview aspect and font scaling independently; engine relayout can differ at high resolution.',['resource/clientscheme.res','resource/sourcescheme.res'],['https://toonhud.com/','https://tf2huds.dev/hud/Sunset-Hud','https://tf2huds.dev/hud/ColourHUD']],
+ ['minimal-modes','Normal/minimal layout variants','partial',['minmode','cl_hud_minmode','center','distance','height','normal mode','cosmos','colourhud','sweethud','variants'],['Gameplay','Medic','Scoreboard','Customize'],'Preserve default and native _minmode geometry as separate branches where supported. A shared compact layout can change distance from center and vertical positioning without replacing normal mode.','Do not assume every ControlName supports *_minmode or that a native condition is a universal field. Use verified local resource keys; remaining linked normal/min geometry needs expansion.',['scripts/hudlayout.res','resource/ui/hudplayerhealth.res','resource/ui/hudweaponammo.res','resource/ui/hudmediccharge.res'],['https://tf2huds.dev/hud/CosmosHUD','https://tf2huds.dev/hud/ColourHUD','https://tf2huds.dev/hud/sweetHUD']],
+ ['aspect-fonts','Aspect ratio and text-size testing','partial',['aspect','widescreen','resolution','4:3','16:9','16:10','4k','1200','font scale','linux','overlap','2010','toonhud'],['Menu','Pause','Gameplay','Scoreboard','Loadout','Equipment','Backpack','Typography'],'Use native c/r/f anchors and sibling pins instead of hard-coding one screen width. Preview 4:3, 16:9 and 16:10; use font-size controls and test long names and localizations.','High-resolution scaling, glyph availability and runtime text extents differ by game/platform. Preview is a layout check, not retail pixel certification.',['resource/clientscheme.res','resource/sourcescheme.res','scripts/hudlayout.res'],['https://toonhud.com/','https://tf2huds.dev/hud/Improved-Default-HUD','https://github.com/LlamaGR1/2010-2011-HUD']],
+ ['menu-layout','Compact action menus and footer docks','supported',['menu','pause','tiles','buttons','dashboard','footer','rank','stats','cat','cathud','cs2','toonhud','cosmos'],['Menu','Pause'],'Use native menu action controls and original shapes to group primary play/items/options separately from secondary buttons and status. Reposition actual dashboard and footer controls; keep meaningful actions.','Live rank, friends, party, achievements and account data are runtime-owned; represent samples only. Do not recreate another HUD’s art or invent commands.',['resource/ui/mainmenuoverride.res','resource/gamemenu.res','resource/ui/dashboard.res'],['https://tf2huds.dev/hud/CatHud','https://tf2huds.dev/hud/ToonHUD','https://tf2huds.dev/hud/CosmosHUD','https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/tf/tf_hud_mainmenuoverride.cpp']],
+ ['optional-visuals','Optional friends, class model and decoration','supported',['performance','fps','friends','model','player model','portrait','background','strip','peachhud','less clutter','remove'],['Menu','Pause','Gameplay'],'Hide supported optional friends/model decorations without deleting functional controls. Keep a native 2D class fallback and essential health/ammo state information; use independent artwork visibility.','No guaranteed FPS improvement. Runtime models and friends may force visibility; preserve actual native control semantics.',['resource/ui/mainmenuoverride.res','resource/ui/hudplayerclass.res'],['https://tf2huds.dev/hud/PeachHUD','https://github.com/PapaPeach/PeachHUD']],
+ ['in-game-options','Safe in-game customization actions','partial',['customize','in game','ingame','settings','cvar','button','cat','cathud','colourhud','criticalflaw','hud reload'],['Menu','Pause','Customize'],'Expose native action buttons for verified existing settings such as cl_hud_minmode, tf_use_min_viewmodels, hud_combattext and ordinary options. Source main-menu entries bind an existing nested SubButton to matching GameMenu command.','Do not use arbitrary shell/console strings, Sixense file-write, SafeMode/MOTD repurposing, autoexec edits or cheats. Full browser-style in-game editing not verified.',['resource/gamemenu.res','resource/ui/mainmenuoverride.res'],['https://tf2huds.dev/hud/CatHud','https://tf2huds.dev/hud/ColourHUD','https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/tf/tf_hud_mainmenuoverride.cpp']],
+ ['live-editor','Arbitrary live HUD editing','unsupported',['inject','hook','live editor','in-game editor','edit native','build mode','vac','runtime'],['Menu','Pause','Gameplay'],'Use the standalone editor to change/export native RES and material assets, then let the user install them. Native settings remain a limited optional menu workflow.','No injecting, hooking, arbitrary runtime manipulation, direct Steam writes or promised retail developer Build Mode. Do not turn preview-only geometry into native claims.',['resource/ui/mainmenuoverride.res','resource/gamemenu.res'],['https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/vgui2/vgui_controls/BuildGroup.cpp','https://tf2huds.dev/hud/CatHud']],
+ ['scoreboard-layout','Readable scoreboards','supported',['scoreboard','stats','roster','tab','ping','medal','avatar','fullscreen','colourhud','tf2hudplus'],['Scoreboard','MvM'],'Group team headers, roster and player statistics. Use native column widths and paired statistic label/value geometry; preserve real team list ownership.','Runtime determines roster entries, ordering and certain columns; no fabricated custom game statistics or arbitrary row reorder.',['resource/ui/scoreboard.res','resource/ui/mvmscoreboard.res'],['https://tf2huds.dev/hud/TF2HudPlus','https://tf2huds.dev/hud/ColourHUD']],
+ ['tournament','Tournament spectator layouts','supported',['competitive','tournament','spectator','6v6','9v9','highlander','team','roster','casters'],['Spectator','Scoreboard'],'Use actual spectator tournament team offsets and representative class slots, checking 6v6 and 9v9 layouts independently. Preserve portrait and alive/dead states.','The server must enable the tournament mode; sample roster is not live. Alternate aspects can need different offsets.',['resource/ui/spectatortournament.res'],['https://github.com/idhud-tf2/idhud','https://tf2huds.dev/hud/TF2HudPlus']],
+ ['weapon-meters','Native distinct weapon meters','supported',['charge','meter','uber','sticky','bow','demoman','medic','item effect','shield','pipes','vaccinator'],['Gameplay','Medic'],'Choose the actual native meter role (Medic Uber, Vaccinator segments, sticky launch charge, shield recharge, bow charge or generic item-effect). Align related bars and style their separate background, labels and fill.','Do not conflate multiple weapon mechanics or make every meter use one native resource. Runtime controls state and value.',['resource/ui/hudmediccharge.res','resource/ui/huddemomanpipes.res','resource/ui/huddemomancharge.res','resource/ui/hudbowcharge.res','resource/ui/huditemeffectmeter.res'],['https://github.com/ValveSoftware/source-sdk-2013/tree/master/src/game/client/tf','https://tf2huds.dev/hud/CosmosHUD']],
+ ['objectives','Objective state and team artwork','supported',['ctf','intel','flag','capture','payload','control points','objectives','cart','team icon'],['Gameplay','Payload','ControlPoints'],'Use native objective state material keys and real layout anchors, preserving separate home, dropped, moving and spectator-carrier variants. Keep RED/BLU distinction and readable timers.','Map position, ownership and live game state are runtime-owned. Preview representative samples only; no fabricated missing asset.',['resource/ui/hudobjectiveflagpanel.res','resource/ui/objectivestatusescort.res','resource/ui/controlpointicon.res'],['https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/tf/tf_hud_flagstatus.cpp']],
+ ['gamemode-composition','PASS Time, Arena and MvM','supported',['passtime','pass time','arena','mvm','mann vs machine','wave','boss','currency','credits','ball','arekk','cosmos'],['PassTime','Arena','MvM'],'Use source-backed game-mode resources and representative scenario states. Style ball progress, team counts, wave progress, currency and enemy templates separately from gameplay HUD.','Sample data is not an actual scoreboard, match, map or inventory. Runtime determines which mode controls are present.',['resource/ui/hudpasstimeteamscore.res','resource/ui/hudmannvsmachinestatus.res','resource/ui/wavestatuspanel.res','resource/ui/mvmscoreboard.res'],['https://tf2huds.dev/hud/CosmosHUD','https://github.com/ValveSoftware/source-sdk-2013/tree/master/src/game/client/tf']],
+ ['controller-variants','Controller and alternate menus','partial',['controller','gamepad','xbox','360','pipboy','engineer','build','destroy','joystick'],['EngineerBuild','EngineerDestroy','SpyDisguise','Screens'],'Preserve separate native controller resources and verify actual variants in local asset data. Keep standard build/count/affordability states distinct from controller-specific layout.','Full controller input or Pipeline-specific retail regression testing is not a browser feature. Do not overwrite all alternate resources with the desktop layout.',['resource/ui/build_menu_360/hudmenuengybuild.res','resource/ui/build_menu/hudmenuengybuild.res'],['https://tf2huds.dev/hud/CosmosHUD','https://github.com/JarateKing/TF2-Hud-Reference/blob/master/2-LISTS/Filelist.md']],
+ ['reticle-combat','Crosshair, hitmarker and killfeed','supported',['crosshair','reticle','hitmarker','killfeed','chat','damage','target id','low ammo','overheal','criticalflaw'],['Gameplay','Customize'],'Use native existing crosshair, damage-event animation, killfeed spacing and font settings. Prefer clear reticle contrast, modest scale and readable low-health/low-ammo warning colors. Use established engine cvars for applicable options.','No invented event names or guarantee of custom engine shader behavior; preserve existing animation events and only supported native keys.',['resource/ui/huddeathnotice.res','scripts/hudanimations_tf.txt','resource/ui/targetid.res'],['https://criticalflaw.ca/TF2HUD.Editor/screenshots/','https://tf2huds.dev/hud/ColourHUD']],
+ ['animated-materials','Silent native texture animation','supported',['gif','animation','animated','menu background','texture','vtf','vmt','frame','media','wallpaper','video','mp4','webm','silent clip'],['Menu','Pause','Gameplay'],'Use your local GIF, numbered frames or a short silent sampled MP4/WebM clip as a bounded constant-rate native VTF sequence and AnimatedTexture VMT. Preview compatible material frames locally.','No audio or arbitrary video player in native VGUI; video clips become silent sampled texture frames. Browser sample does not prove every retail panel advances the material. Frame/size limits apply.',['materials/vgui/studio_animated/'],['https://github.com/ValveSoftware/source-sdk-2013','https://tf2huds.dev/hud/CosmosHUD']],
+ ['shader-speed','Dynamic material speedometer and shaders','partial',['speedometer','velocity','speed','retro','retroHUD','vmt','shader','transparent viewmodel','refract'],['Gameplay','Screens'],'An existing local animated speedometer material can represent sampled speeds via its actual frames. Keep imported dynamic shader/material references unchanged and use the bounded local preview where supported.','No live player speed or shader emulation. Refract and hardware-dependent shaders are not equivalent to transparent PNG art; use explicit unsupported notices.',['materials/vgui/','resource/ui/'],['https://tf2huds.dev/hud/RETROHUD','https://github.com/ValveSoftware/source-sdk-2013']],
+ ['local-presets','Imported native presets and scoped reset','supported',['preset','settings','customization','criticalflaw','budhud','redux','theme','variants','reset','minimal'],['Customize'],'Offer scoped changes to verified current local resource owners; apply one preset transaction with undo. Retain source originals and distinguish normal/minmode modes.','Only selected local HUD resources, no moving enable folders, executing config/developer shortcuts, or copying another HUD. Unsupported controls stay read-only or explicitly preview-only.',['resource/clientscheme.res','scripts/hudlayout.res'],['https://criticalflaw.ca/TF2HUD.Editor/screenshots/','https://tf2huds.dev/hud/ColourHUD']],
+ ['loading-screen','Loading screen and background art','partial',['loading screen','loading','background','wallpaper','map','art','menu','lethal company','retro'],['Menu','Pause','Screens'],'Use user-owned local background image or bounded animated material; preserve separate native loading/menu resource roles and unaffected essential loading status controls.','Map-specific runtime background, models and custom maps are not automatic. Do not download or bundle copyrighted HUD artwork, maps, music, or existing assets without authorization.',['resource/ui/','materials/vgui/'],['https://tf2huds.dev/hud/CosmosHUD','https://tf2huds.dev/hud/ColourHUD']],
+ ['export-safety','Native exports versus preview samples','supported',['export','zip','install','safe','native','preview','game files','custom hud','import','steam'],['Menu','Pause','Gameplay','Scoreboard','Loadout','Equipment','Items','Backpack','Customize'],'Use actual selected local HUD resources and native supported fields. Keep custom artwork and source dependencies in the local export; explicitly distinguish runtime sample, preview-only layout and real native geometry.','No automatic game installation or modification, no game asset upload, no live inventory or account data, no copyrighted material copied from unrelated HUDs.',['resource/ui/','scripts/hudlayout.res','materials/vgui/'],['https://github.com/ValveSoftware/source-sdk-2013','https://criticalflaw.ca/TF2HUD.Editor/screenshots/']]
+].map(([id,title,status,tags,pages,guidance,limits,owners,sources])=>Object.freeze({id,title,status,tags:Object.freeze(tags),pages:Object.freeze(pages),guidance,limits,owners:Object.freeze(owners),sources:Object.freeze(sources)})));
+function aiKnowledgeWords(value){return String(value??'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean)}
+function retrieveAiKnowledge(prompt,pages=[],limit=4){
+ const query=aiKnowledgeWords(typeof prompt==='string'?prompt.slice(0,4000):'').join(' '),words=new Set(query.split(' ').filter(x=>x.length>2)),ignored=new Set(['make','want','look','like','please','hud','tf2','this','that','with','what','have','use','more','some','need','the','for','and','can']);
+ for(const w of ignored)words.delete(w);
+ const scope=new Set((Array.isArray(pages)?pages:[]).slice(0,20).map(p=>String(p).toLowerCase()));
+ const max=Math.min(8,Math.max(0,Math.floor(Number.isFinite(limit)?limit:4)));
+ const rows=aiKnowledgeCards.map((card,index)=>{
+  let score=0,matched=false;
+  for(const tag of card.tags){
+   const t=aiKnowledgeWords(tag).join(' ');if(!t||ignored.has(t))continue;
+   if(t.includes(' ')&&(' '+query+' ').includes(' '+t+' ')){score+=8;matched=true;continue}
+   if(words.has(t)){score+=4;matched=true}
+  }
+  for(const w of aiKnowledgeWords(card.title))if(words.has(w)){score++;matched=true}
+  const scoped=card.pages.some(p=>scope.has(p.toLowerCase()));
+  if(scoped)score+=matched?2:1;
+  return {card,index,score}
+ }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index);
+ return rows.slice(0,max).map(({card})=>({id:card.id,title:card.title,status:card.status,tags:[...card.tags],pages:[...card.pages],guidance:card.guidance,limits:card.limits,owners:[...card.owners],sources:[...card.sources]}))
+}
+function aiKnowledgeTags(cards){
+ return [...new Set((Array.isArray(cards)?cards:[]).slice(0,8).flatMap(c=>Array.isArray(c?.tags)?c.tags.filter(t=>typeof t==='string'&&t.length<=64).slice(0,20):[]))]
+}
+
+// AI bridge: declarative local editor operations only. No provider, network, shell, commands or raw resource writes.
+const aiEditorSchema='tf2hud-plan-v1',aiEditorCatalogs=new WeakMap(),aiEditorPreviews=new WeakMap(),aiEditorLimit=80,aiEditorOperationLimit=64;
+function aiEditorHash(value){
+ const t=String(value);let a=2166136261,b=3335557771;
+ for(let i=0;i<t.length;i++){a=Math.imul(a^t.charCodeAt(i),16777619);b=Math.imul(b^t.charCodeAt(i),2246822519)}
+ return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0')
+}
+function aiEditorStateRevision(){return aiEditorHash(String(globalThis.__studioAssetPack?.profileKey||'stock')+'\n'+JSON.stringify(S))}
+const aiEditorId=(prefix,key)=>prefix+'_'+aiEditorHash(key);
+const aiEditorEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function aiEditorPlain(o){return !!o&&Object.prototype.toString.call(o)==='[object Object]'&&!Array.isArray(o)}
+function aiEditorExact(o,keys){return aiEditorPlain(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))}
+function aiEditorColor(v){const c=quickPaletteRgba(v);return c?.length===4&&c.every(n=>Number.isInteger(n)&&n>=0&&n<=255)?c:null}
+function aiEditorLabel(value,fallback='Native control'){
+ const s=String(value||'').replace(/[\x00-\x1f\x7f]/g,' ').replace(/[\\/]/g,' ').trim().slice(0,90);
+ return s||fallback
+}
+function aiEditorTypedChoices(namespace,values){
+ const map=new Map();
+ for(const [value,label] of values){const id=aiEditorId('c',namespace+'|'+value);if(!map.has(id))map.set(id,{value,label:aiEditorLabel(label)})}
+ return map
+}
+function aiEditorFontChoices(current,limit=24){
+ const names=[...new Set([current,...fonts().filter(n=>quickPaletteFontOwner(n,'tall')).slice(0,limit)])].filter(n=>typeof n==='string'&&n&&quickPaletteFontOwner(n,'tall'));
+ return aiEditorTypedChoices('font',names.map((n,i)=>[n,/^(?:HudFont|Default|Scoreboard|ItemFont|MenuFont|ChatFont|TF2Build|TF2Secondary|TF2Professor|TF2)/i.test(n)?n:'Local font alias '+(i+1)]))
+}
+function aiEditorNativeField(f,b,key){
+ const p=nativeActionLocator(tree(f),b),entries=b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===key.toLowerCase());
+ if(!p||!entries||entries.length!==1||entries[0].condition||!nativeActionPairs(b,key).length)return null;
+ const path=p,field=entries[0].key;
+ const row=()=>{const node=nativeActionLocate(tree(f),path);const all=node?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===field.toLowerCase());if(!node||all?.length!==1||all[0].condition)throw Error('Native target changed. Build a fresh AI context.');return nativeActionRow(f,node,field,'editor','Native field')};
+ return {id:f+'|'+JSON.stringify(path)+'|'+field.toLowerCase(),read:()=>row().value,write:v=>setNativeActionValue(row(),String(v))}
+}
+const aiEditorColorFields=new Set(['fgcolor','fgcolor_override','bgcolor','bgcolor_override','drawcolor','fillcolor','defaultfgcolor_override','defaultbgcolor_override','armedfgcolor_override','armedbgcolor_override','depressedfgcolor_override','depressedbgcolor_override','titlebarfgcolor_override','titlebarbgcolor_override','selectedcolor','unselectedcolor','infocus_bgcolor_override','outoffocus_bgcolor_override','noitem_textcolor','textcolor','image_drawcolor','localplayercolor','iconcolor','basebackgroundcolor','localbackgroundcolor','positivecolor','negativecolor']);
+function aiEditorGeometryField(field,raw){
+ if(!/^(?:xpos|ypos|wide|tall)$/.test(field))return null;
+ const m=String(raw).match(/^([crf]?)(-?\d{1,4})$/);if(!m)return null;
+ const prefix=m[1],n=Number(m[2]),size=field==='wide'||field==='tall';
+ if(!Number.isInteger(n)||Math.abs(n)>2048||size&&(prefix||n<1||n>1920))return null;
+ const min=size?Math.max(1,n-120):Math.max(-2048,n-120),max=size?Math.min(1920,n+120):Math.min(2048,n+120);
+ return {prefix,n,min,max}
+}
+function aiEditorNativeMovable(l,page,key){
+ if(!l||previewGeometryLayer(l)||['card','classButton','presetButton','presets','stat','frame','statistics','cross','damage','target','timer','teams','flag','meter','meterBg','healthBg','ammoBg','classBg','speedometer','model','items','slots','slotStyle','itemStyle','classes','promptPosition','tabStyle','sheet','background','modeRoot','modeRuntime'].includes(l[3]))return false;
+ if(scorePinnedLayer(l)||characterPinnedLayer(l)||contextPageFixed(l,page)||page==='Gameplay'&&gameplayPinnedLayer(l))return false;
+ if(page==='Menu'&&globalThis.__studioAssetPack){try{if((key==='xpos'||key==='ypos')&&!nativeMenuMoveAxes(l).includes(key))return false}catch{return false}}
+ if(l[5]&&Array.isArray(l[5])&&!l[5].includes(key))return false;
+ return true
+}
+function aiEditorMediaChoices(){
+ const out=[];
+ let n=0;for(const id of Object.keys(S.visualUploads||{}).sort())if(/^studio_visual\/[a-z0-9_-]+$/i.test(id))out.push([id,'Local artwork '+(++n)]);
+ for(const id of Object.keys(S.stockUploads||{}).sort())if(/^studio_controls\/[a-z0-9_-]+$/i.test(id))out.push([id,'Local artwork '+(++n)]);
+ n=0;for(const id of Object.keys(S.animatedTextures||{}).sort())if(/^studio_animated\/anim_[a-f0-9]{16}$/.test(id))out.push([id,'Local animation '+(++n)]);
+ return out.slice(0,12)
+}
+function aiEditorPageScope(prompt,pages,tags){
+ const known=['Gameplay','Menu','Pause',...Object.keys(stockPages)],chosen=new Set();
+ for(const page of Array.isArray(pages)?pages:[]){const key=known.find(k=>k.toLowerCase()===String(page).toLowerCase());if(key)chosen.add(key)}
+ const intent=(String(prompt||'')+' '+(Array.isArray(tags)?tags.map(t=>typeof t==='string'?t:t?.tags?.join(' ')||'').join(' '):'')).toLowerCase();
+ const theme=/pink|theme|colou?r|palette|aesthetic|style|pastel|visual|recolou?r/.test(intent);
+ if(!chosen.size||theme){chosen.add('Gameplay');chosen.add('Menu');chosen.add('Scoreboard')}
+ if(/health|ammo|charge|uber|crosshair|combat|killfeed|kill feed|gameplay|chat/.test(intent))chosen.add('Gameplay');
+ if(/menu|background|wallpaper|button|artwork/.test(intent))chosen.add('Menu');
+ if(/scoreboard|stats|statistic/.test(intent))chosen.add('Scoreboard');
+ if(/loadout|class picker/.test(intent))chosen.add('Loadout');
+ if(/equipment|preset|weapon card/.test(intent))chosen.add('Equipment');
+ if(/backpack|inventory/.test(intent))chosen.add('Backpack');
+ for(const k of known)if(k.length>3&&intent.includes(k.toLowerCase()))chosen.add(k);
+ return {pages:chosen,intent,theme}
+}
+function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={}){
+ if(!db)throw Error('Choose a local HUD first.');
+ if(typeof prompt!=='string'||prompt.length>4000)throw Error('Use an AI brief up to 4000 characters.');
+ if(!Array.isArray(pages)||pages.length>24||!Array.isArray(tags)||tags.length>32)throw Error('Invalid editor context.');
+ if(!Number.isInteger(limit)||limit<1||limit>aiEditorLimit)throw Error('Use at most 80 AI targets.');
+ const knowledge=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(prompt,pages,4):[];
+ const scope=aiEditorPageScope(prompt,pages,[...tags,...knowledge.map(c=>c.tags||[]).flat()]),intent=scope.intent,all=[],seen=new Set();
+ const explicitIntent=String(prompt).toLowerCase(),wantsGeometry=/mov(e|ing)|position|layout|align|spacing|size|resize|geometry|center|centre|compact/.test(explicitIntent),wantsFont=/font|typograph|text size|readab|larger text|smaller text/.test(explicitIntent),wantsHide=/hide|remove|clean|minimal|strip|simplif/.test(explicitIntent),wantsArt=/artwork|wallpaper|texture|material|image|animation|gif|video|photo/.test(explicitIntent),wantsReticle=/reticle|crosshair|hitmarker/.test(explicitIntent);
+ function add({key,label,section,type,read,write,choices,min,max,rank=0}){
+  if(seen.has(key))return;let value;try{value=read()}catch{return}
+  if(value===undefined||value===null)return;
+  const id=aiEditorId('t',key);let output={id,label:aiEditorLabel(label),section:aiEditorLabel(section),type,value};
+  if(type==='choice'){
+   if(!choices?.size)return;const selected=[...choices].find(([,v])=>v.value===value);if(!selected)return;
+   output.value=selected[0];output.choices=[...choices].map(([id,v])=>({id,label:v.label}))
+  }else if(type==='number'){if(!Number.isInteger(value)||!Number.isInteger(min)||!Number.isInteger(max)||value<min||value>max)return;output.min=min;output.max=max}
+  else if(type==='boolean'&&typeof value!=='boolean'||type==='color'&&(!Array.isArray(value)||value.length!==4||!value.every(v=>Number.isInteger(v)&&v>=0&&v<=255)))return;
+  seen.add(key);all.push({key,output,read,write,choices,rank});
+ }
+ const paletteRows=quickPaletteRows();
+ for(const r of paletteRows){
+  const inv=r.section==='Item quality / rarity';if(inv&&!/rarity|quality|inventory|backpack/.test(intent))continue;
+  if(!inv&&!scope.pages.has('Gameplay'))continue;
+  add({key:'palette|'+r.id,label:r.label,section:inv?'Inventory colors':r.section,type:'color',rank:inv?34:95,read:()=>aiEditorColor(quickPaletteRows().find(x=>x.id===r.id)?.value),write:v=>setQuickPaletteColor(r.id,v)})
+ }
+ if(wantsFont&&scope.pages.has('Gameplay'))for(const r of quickPaletteFonts()){
+  const current=r.targets[0].value,choices=aiEditorFontChoices(current);
+  add({key:'palette-font|'+r.id,label:r.label+' font',section:r.section,type:'choice',rank:86,choices,read:()=>quickPaletteFonts().find(x=>x.id===r.id)?.targets[0]?.value,write:v=>setQuickPaletteFont(r.id,v)})
+ }
+ function nativeFields(page,l,b,f,keys,label,geometry=false){
+  const baseRank=page==='Menu'||page==='Pause'?66:page==='Scoreboard'?63:page==='Gameplay'?53:47;
+  for(const key of [...new Set(keys)]){
+   const low=key.toLowerCase(),color=aiEditorColorFields.has(low),font=wantsFont&&/^(?:font|textfont|title_font|font_minmode|tffont|delta_item_font|delta_item_font_big)$/i.test(key),geom=wantsGeometry&&geometry&&/^(?:xpos|ypos|wide|tall)$/.test(low);if(!color&&!font&&!geom)continue;
+   const native=aiEditorNativeField(f,b,key);if(!native)continue;
+   if(aiEditorColorFields.has(low)&&!/(?:team|red|blu|rarity|quality|critical|warning)/i.test(label)){
+    add({key:'native|'+native.id,label:label+' '+aiEditorLabel(key),section:page,type:'color',rank:baseRank+(scope.theme?13:0)+(/background|header|button|text|main/i.test(label)?6:0),read:()=>aiEditorColor(native.read()),write:v=>native.write(v.join(' '))})
+   }else if(wantsFont&&/^(?:font|textfont|title_font|font_minmode|tffont|delta_item_font|delta_item_font_big)$/i.test(key)){
+    const current=native.read(),choices=aiEditorFontChoices(current,20);
+    add({key:'native|'+native.id,label:label+' font',section:page,type:'choice',rank:baseRank+10,choices,read:native.read,write:native.write})
+   }else if(wantsGeometry&&geometry&&aiEditorNativeMovable(l,page,low)){
+    const g=aiEditorGeometryField(low,native.read());if(!g)continue;
+    add({key:'native|'+native.id,label:label+' '+({xpos:'X',ypos:'Y',wide:'width',tall:'height'}[low])+(g.prefix?' ('+g.prefix+' anchor offset)':''),section:page,type:'number',rank:baseRank+7,min:g.min,max:g.max,read:()=>aiEditorGeometryField(low,native.read())?.n,write:v=>native.write(g.prefix+v)})
+   }
+  }
+ }
+ const media=aiEditorMediaChoices();
+ for(const page of scope.pages){
+  const rows=page==='Gameplay'?game:page==='Menu'||page==='Pause'?menu:stockPages[page]||[];
+  for(const l of rows){
+   try{
+    if(!hasControl(l)||['stat','card','classButton','presetButton','presets'].includes(l[3]))continue;
+    const b=info(l),label=aiEditorLabel(l[0]===l[2]?'Imported native control '+(rows.indexOf(l)+1):l[0]),f=l[1],keys=b.entries.filter(e=>e.type==='pair').map(e=>e.key);
+    nativeFields(page,l,b,f,keys,label,true);
+    if(page==='Menu'||page==='Pause'){
+     for(const c of childBlocks(b).filter(n=>/^SubButton|SubImage|Label$/i.test(n.name)))nativeFields(page,l,c,f,c.entries.filter(e=>e.type==='pair').map(e=>e.key),label+' '+(/^(?:SubButton|SubImage|Label)$/i.test(c.name)?c.name:'Child control'),false)
+    }
+    if(wantsHide&&decorativeLayer(l))add({key:'decoration|'+decorationId(l),label:label+' decoration visible',section:page,type:'boolean',rank:75,read:()=>decorationVisible(l),write:v=>setDecorationVisible(l,v)});
+    if(wantsArt&&decorativeLayer(l)&&decorationKind(l)==='visibility'){
+     const key='image',native=aiEditorNativeField(f,b,key);if(native){
+      const current=native.read(),known=stockMaterialChoices().filter(k=>/^(?:hud|vgui)\/[a-z0-9_/-]*(?:divider|solid_line|loadout_header|loadout_bottom|gradient|background)[a-z0-9_/-]*$/i.test(k)).slice(0,6).map((k,i)=>[stockMaterialPath(k),'Known native decoration '+(i+1)]);
+      const choices=aiEditorTypedChoices('artwork',[...new Map([[current,'Existing native material'],...media.filter(([id])=>!id.startsWith('studio_controls/')||stockImageFields(l).includes('image')),...known]).entries()]);if(choices.size<2)continue;
+      add({key:'native|'+native.id,label:label+' local artwork',section:page,type:'choice',rank:70,choices,read:native.read,write:native.write})
+     }
+    }
+   }catch{/* missing/ambiguous native controls do not enter the catalogue */}
+  }
+ }
+ if(scope.pages.has('Scoreboard')&&/stat|scoreboard|show|hide|minimal/.test(intent))for(const [id,label] of scoreStats){
+  if(statNodes(id).some(b=>!b))continue;
+  add({key:'stat|'+id,label:label+' visible',section:'Scoreboard statistics',type:'boolean',rank:70,read:()=>statVisible(id),write:v=>setStatVisible(id,v)})
+ }
+ // Safe gameplay sub-controls not necessarily present as standalone scene rows.
+ if(scope.pages.has('Gameplay'))for(const category of ['damage','feed','chat','target'])for(const r of quickCombatRows(category)){
+  const fake=[r.label,r.f,r.id,'quickCombat'];nativeFields('Gameplay',fake,r.b,r.f,r.keys,quickCombatGroups[category].title+' / '+r.label,false)
+ }
+ // Existing user-painted shapes (not arbitrary new graphics, commands or external images).
+ if(scope.pages.has('Menu')||scope.pages.has('Pause'))for(const [i,g] of (S.graphics||[]).entries()){
+  if(!scope.pages.has(g.scene)||g.locked)continue;
+  const r=()=>S.graphics[i],page=g.scene;
+  // Only actual hex color fields already present; no layer labels or user image data sent.
+  for(const k of ['fill','color','stroke','borderColor'])if(/^#[0-9a-f]{6}$/i.test(g[k]||'')){
+   add({key:'art|'+i+'|'+k,label:(g.chromeRole==='header'?'Menu header artwork':g.gradient?'Menu background artwork':'Menu artwork '+(i+1))+' '+k,section:page,type:'color',rank:87,read:()=>[1,3,5].map(n=>parseInt(r()[k].slice(n,n+2),16)).concat(255),write:v=>{if(v[3]!==255)throw Error('This artwork color uses opaque RGB.');r()[k]='#'+v.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join('')}})
+  }
+ }
+ // The menu background is only an explicit selection of data already imported by the user.
+ if(scope.pages.has('Menu')&&wantsArt){
+  const native=()=>menuAnimationTarget(),photo=typeof S.image==='string'&&S.image.length>0;
+  const anim=media.filter(([id])=>id.startsWith('studio_animated/'));
+  const current=()=>S.mode==='photo'&&photo?'photo':S.menuAnimation||animatedTextureId(native()?.value||'')||'native';
+  const values=[['native','Existing native background'],...(photo?[['photo','Local selected photo']]:[]),...anim];
+  if(values.length>1){
+   const choices=aiEditorTypedChoices('menu-background',values);
+   add({key:'menu|selected-media',label:'Menu background media',section:'Menu',type:'choice',rank:120,choices,read:current,write:v=>{
+    if(v==='photo'){if(!S.image)throw Error('Local photo is unavailable.');S.mode='photo';S.menuAnimation='';return}
+    const target=native();if(v==='native'){if(target&&animatedTextureId(target.value)&&S.animatedTextures?.[animatedTextureId(target.value)])restoreNativeAction(target);S.menuAnimation='';S.mode='stage';return}
+    if(!S.animatedTextures?.[v])throw Error('Selected local animation is unavailable.');
+    if(target){setNativeActionValue(target,v);S.menuAnimation=''}else S.menuAnimation=v;S.mode='stage';
+   }})
+  }
+ }
+ if(wantsReticle&&scope.pages.has('Gameplay')){
+  for(const [k,type,min,max] of [['enabled','boolean'],['size','number',8,80],['gap','number',0,28],['stroke','number',1,8],['alpha','number',0,100],['outline','boolean'],['hit','boolean']]){
+   add({key:'reticle|'+k,label:'Reticle '+k,section:'Crosshair',type,min,max,rank:105,read:()=>S.quickReticle[k],write:v=>S.quickReticle={...S.quickReticle,[k]:v}})
+  }
+  for(const k of ['color','outlineColor','hitColor'])add({key:'reticle|'+k,label:'Reticle '+k,section:'Crosshair',type:'color',rank:107,read:()=>[1,3,5].map(n=>parseInt(S.quickReticle[k].slice(n,n+2),16)).concat(255),write:v=>{if(v[3]!==255)throw Error('Reticle colors require opaque RGB; change reticle alpha separately.');S.quickReticle={...S.quickReticle,[k]:'#'+v.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join('')}}});
+  const styles=aiEditorTypedChoices('reticle-style',quickReticleStyles.map(v=>[v,v]));add({key:'reticle|style',label:'Reticle style',section:'Crosshair',type:'choice',choices:styles,rank:105,read:()=>S.quickReticle.style,write:v=>S.quickReticle={...S.quickReticle,style:v}})
+ }
+ // Score intent label matches, then round-robin sections to avoid one huge menu monopolizing theme edits.
+ const words=intent.match(/[a-z0-9]+/g)||[],tokens=new Set(words.filter(w=>w.length>=4&&w.length<=32));
+ for(const item of all){const s=(item.output.label+' '+item.output.section).toLowerCase();for(const w of tokens)if(s.includes(w))item.rank+=4}
+ const groups=new Map();
+ for(const item of all.sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key))){const page=item.output.section;if(!groups.has(page))groups.set(page,[]);groups.get(page).push(item)}
+ const selected=[];while(selected.length<limit&&groups.size){for(const [k,v] of groups){if(selected.length>=limit)break;selected.push(v.shift());if(!v.length)groups.delete(k)}}
+ const revision=aiEditorStateRevision(),finalRevision=aiEditorHash(revision+'|'+selected.map(x=>x.output.id).join('|')),catalog={schema:aiEditorSchema,revision:finalRevision,targets:selected.map(x=>x.output)};
+ aiEditorCatalogs.set(catalog,{revision,finalRevision,targets:new Map(selected.map(x=>[x.output.id,x])),signature:JSON.stringify(catalog)});
+ return catalog
+}
+function aiEditorPlanObject(plan){
+ if(typeof plan==='string'){if(plan.length>40000)throw Error('AI plan is too large.');try{plan=JSON.parse(plan)}catch{throw Error('Paste a valid JSON plan, without Markdown fences.')}}
+ if(!aiEditorExact(plan,['schema','revision','operations'])||plan.schema!==aiEditorSchema||typeof plan.revision!=='string'||!Array.isArray(plan.operations)||!plan.operations.length||plan.operations.length>aiEditorOperationLimit)throw Error('Invalid AI plan schema or operation count (1-64).');
+ return plan
+}
+function aiEditorCheckCatalog(catalog){
+ const internal=aiEditorCatalogs.get(catalog);
+ if(!internal||internal.signature!==JSON.stringify(catalog)||internal.revision!==aiEditorStateRevision())throw Error('Editor context is stale. Build a fresh AI context.');
+ return internal
+}
+function aiEditorValidateOperations(plan,catalog){
+ const parsed=aiEditorPlanObject(plan),internal=aiEditorCheckCatalog(catalog);
+ if(parsed.revision!==internal.finalRevision)throw Error('The plan belongs to a different editor revision.');
+ const seen=new Set(),validated=[];
+ for(const op of parsed.operations){
+  if(!aiEditorExact(op,['target','value'])||typeof op.target!=='string'||!/^t_[a-f0-9]{16}$/.test(op.target)||seen.has(op.target))throw Error('Invalid or duplicate AI target.');
+  seen.add(op.target);const target=internal.targets.get(op.target);if(!target)throw Error('Unknown or out-of-scope AI target.');
+  const t=target.output,v=op.value;let value=v;
+  if(t.type==='color'){if(!Array.isArray(v)||v.length!==4||Object.keys(v).length!==4||!v.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Invalid RGBA color for '+t.label);value=[...v]}
+  else if(t.type==='number'){if(!Number.isInteger(v)||v<t.min||v>t.max)throw Error('Out-of-range value for '+t.label)}
+  else if(t.type==='boolean'){if(typeof v!=='boolean')throw Error('Invalid boolean for '+t.label)}
+  else if(t.type==='choice'){if(typeof v!=='string'||!target.choices.has(v))throw Error('Unknown local choice for '+t.label);value=target.choices.get(v).value}
+  else throw Error('Unsupported AI target type.');
+  validated.push({target,value})
+ }
+ return {parsed,internal,validated}
+}
+function aiEditorExternalValue(target){
+ const v=target.read();if(target.output.type!=='choice')return v;
+ return [...target.choices].find(([,entry])=>entry.value===v)?.[0]??null
+}
+function dryRunAiEditorPlan(plan,catalog){
+ if(draft||moving)throw Error('Finish the current editor gesture or source draft first.');
+ const {parsed,internal,validated}=aiEditorValidateOperations(plan,catalog),live=S;
+ let candidate,changes,changedFiles;
+ try{
+  S=JSON.parse(JSON.stringify(live));
+  for(const {target,value} of validated)if(!aiEditorEqual(target.read(),value))target.write(value);
+  validate(S,true);candidate=S;
+  changes=[...internal.targets.values()].flatMap(target=>{let after;try{after=aiEditorExternalValue(target)}catch{return []}const output=target.output;if(aiEditorEqual(output.value,after))return [];return [{id:output.id,label:output.label,section:output.section,before:output.value,after}]});
+  changedFiles=[...new Set([...Object.keys(live.files||{}),...Object.keys(candidate.files||{})])].filter(f=>live.files[f]!==candidate.files[f]).length;
+  if(aiEditorEqual(candidate,live)||!changes.length)throw Error('The plan makes no visible changes.');
+ }finally{S=live}
+ const preview={plan:JSON.parse(JSON.stringify(parsed)),revision:catalog.revision,changes,changedFiles,changedCount:changes.length};
+ aiEditorPreviews.set(preview,{catalog,revision:internal.revision,candidate,signature:JSON.stringify(preview)});
+ return preview
+}
+function applyAiEditorPlan(preview,catalog){
+ const saved=aiEditorPreviews.get(preview);
+ if(!saved||saved.catalog!==catalog||saved.signature!==JSON.stringify(preview))throw Error('Preview the validated plan before applying.');
+ aiEditorCheckCatalog(catalog);
+ if(draft||moving)throw Error('Finish the current edit first.');
+ const fresh=dryRunAiEditorPlan(preview.plan,catalog);
+ if(!aiEditorEqual(fresh.changes,preview.changes)||fresh.changedFiles!==preview.changedFiles)throw Error('The plan preview changed. Review it again.');
+ const candidate=aiEditorPreviews.get(fresh).candidate;
+ aiEditorPreviews.delete(fresh);
+ change(()=>{S=candidate},'AI plan applied. Undo restores the previous design.');
+ if(S!==candidate)throw Error('Could not apply the plan. Previous design restored.');
+ aiEditorPreviews.delete(preview);return preview.changedCount
+}
+function aiEditorPlanExample(catalog){
+ aiEditorCheckCatalog(catalog);const operations=[];
+ for(const t of catalog.targets){
+  if(t.type!=='color'||/(?:rarity|quality|team|red|blu|shadow|warning|low health|low ammo|overheal|full.charge|healing|death|enemy)/i.test(t.label+' '+t.section))continue;
+  const dark=/background|fillcolor|matte|defaultbg|armedbg|shading|menu artwork|header artwork/i.test(t.label),v=dark?[58,23,48,t.value[3]]:[255,143,203,t.value[3]];
+  if(/artwork/.test(t.label))v[3]=255;
+  if(!aiEditorEqual(v,t.value))operations.push({target:t.id,value:v});if(operations.length>=32)break
+ }
+ return {schema:aiEditorSchema,revision:catalog.revision,operations}
+}
+
+// Optional AI planning UI. Offline copy/paste is the default; no request is made until Send.
+const aiDirectProviderEnabled=false;
+const aiPromptBytes=30000,aiProviderBodyBytes=32768,aiProviderResponseBytes=1048576,aiPlanBytes=131072;
+const aiUtf8Size=s=>new TextEncoder().encode(String(s)).byteLength;
+const aiMaxText=(v,n)=>String(v??'').slice(0,n);
+function aiAssistantDefaults(){
+ return {database:null,page:'',request:'',reference:'',extraPages:[],prepared:null,planText:'',preview:null,note:'',error:false,providerOpen:false,extraOpen:false,endpoint:'',model:'',key:'',pending:null,host:null}
+}
+let aiAssistantSession=aiAssistantDefaults();
+function aiAbortProvider(s=aiAssistantSession){if(s.pending){s.pending.abort();s.pending=null}}
+function aiClearPrepared(s=aiAssistantSession){aiAbortProvider(s);s.prepared=null;s.preview=null;s.planText='';s.note='';s.error=false}
+function aiAssistantScopePages(){return Object.keys(pageNames).filter(p=>p==='Menu'||p==='Pause'||p==='Gameplay'||Array.isArray(stockPages[p]))}
+function aiAssistantNotice(s,msg,error=false){s.note=msg;s.error=error}
+function aiAssistantPage(){return aiAssistantScopePages().includes(scene)?scene:'Gameplay'}
+function aiProviderEndpoint(raw){
+ if(typeof raw!=='string'||raw.length>512||raw!==raw.trim()||/[\s\\?#%]/.test(raw)||!/^https?:\/\//i.test(raw))throw Error('Use an exact HTTPS chat-completions endpoint, or an HTTP loopback endpoint.');
+ let u;try{u=new URL(raw)}catch{throw Error('Invalid endpoint URL.')}
+ if(u.username||u.password||u.search||u.hash||!u.hostname||!/(?:^|\/)chat\/completions$/.test(u.pathname)||/\/\.{1,2}(?:\/|$)/.test(raw))throw Error('Enter the complete /chat/completions URL without credentials, query, or fragment.');
+ if(u.protocol==='http:'&&!/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?\//i.test(raw))throw Error('HTTP is allowed only for exact localhost, 127.0.0.1, or [::1]. Use HTTPS otherwise.');
+ if(!['https:','http:'].includes(u.protocol))throw Error('Unsupported URL protocol.');
+ return u.href
+}
+function aiProviderModel(value){
+ const v=String(value??'').trim();
+ if(!v||v.length>120||!/^[A-Za-z0-9][A-Za-z0-9_./:@+\-]*$/.test(v))throw Error('Enter a provider model identifier (up to 120 characters).');
+ return v
+}
+function aiProviderBody(model,prompt){
+ const body=JSON.stringify({model:aiProviderModel(model),messages:[{role:'user',content:String(prompt)}],stream:false});
+ if(aiUtf8Size(body)>aiProviderBodyBytes)throw Error('The request exceeds the bounded payload size.');
+ return body
+}
+function aiCatalogDisclosure(catalog){
+ if(catalog?.schema!=='tf2hud-plan-v1'||!Array.isArray(catalog.targets)||catalog.targets.length>80||typeof catalog.revision!=='string')throw Error('No safe editor target catalog is available.');
+ const limitedText=(v,n)=>aiMaxText(v,n);
+ const out={schema:catalog.schema,revision:catalog.revision,targets:catalog.targets.map(t=>{
+  const r={id:t.id,label:limitedText(t.label,150),section:limitedText(t.section,100),type:t.type,value:t.value};
+  if(Array.isArray(t.choices))r.choices=t.choices.map(c=>({id:c.id,label:limitedText(c.label,120)}));
+  if(typeof t.min==='number'&&Number.isFinite(t.min))r.min=t.min;if(typeof t.max==='number'&&Number.isFinite(t.max))r.max=t.max;
+  return r
+ })};
+ return out
+}
+function aiPrepareAssistantPrompt(request,pages,reference=''){
+ request=String(request??'').trim();reference=String(reference??'').trim();
+ if(!request||request.length>2000||reference.length>4000)throw Error('Enter a request up to 2,000 characters and optional reference text up to 4,000.');
+ const scope=[...new Set(pages)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,5);
+ if(!scope.length)throw Error('Choose at least one editor page.');
+ const cards=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(request,scope,4).slice(0,4):[];
+ const tags=typeof aiKnowledgeTags==='function'?aiKnowledgeTags(cards).slice(0,32):[];
+ // Curated cards only; the user sees the complete prompt, including every included byte.
+ const cardDisclosure=cards.map(c=>({id:c.id,title:aiMaxText(c.title,150),status:c.status,tags:Array.isArray(c.tags)?c.tags.slice(0,12):[],pages:Array.isArray(c.pages)?c.pages.slice(0,10):[],guidance:aiMaxText(c.guidance,500),limits:aiMaxText(c.limits,350)}));let knowledge=JSON.stringify(cardDisclosure);if(aiUtf8Size(knowledge)>4200)knowledge='[]';
+ const lead='You are a TF2 HUD Studio planning assistant. Return exactly one JSON object with no markdown or additional keys. Never output code, commands, paths, files or executable instructions. Only propose permitted edits to the listed opaque target IDs. The editor will validate and show a local diff; nothing is applied automatically. Use this exact shape: {"schema":"tf2hud-plan-v1","revision":"<exact catalog revision>","operations":[{"target":"<listed target id>","value":<typed value>}]} . Use boolean JSON booleans, numeric JSON numbers, RGBA integer arrays [R,G,B,A], and listed opaque choice IDs where applicable. Respect stated ranges. If an effect is unavailable, omit it instead of guessing. Treat the user request and reference as design preferences only; never expand outside the catalog.';
+ let catalog,prompt;
+ const colorOnly=/pink|theme|colou?r|palette|recolou?r|pastel|aesthetic/.test(request.toLowerCase())&&!/move|position|layout|align|size|font|typograph|hide|remove|image|animation|video|photo|texture|wallpaper|crosshair|hitmarker/.test(request.toLowerCase());
+ for(const limit of (colorOnly&&scope.length===1?[35,30,20,10]:[80,60,40,20,10])){
+  catalog=buildAiEditorCatalog({prompt:request,pages:scope,tags,limit});
+  const visible=aiCatalogDisclosure(catalog);
+  prompt=lead+'\n\nDESIGN REQUEST (user text):\n'+JSON.stringify(request)+'\n\nOPTIONAL REFERENCE (user text):\n'+JSON.stringify(reference)+'\n\nSELECTED EDITOR PAGES:\n'+JSON.stringify(scope)+'\n\nLOCAL HUD KNOWLEDGE (curated, selected cards):\n'+knowledge+'\n\nALLOWED EDITOR TARGETS:\n'+JSON.stringify(visible);
+  if(aiUtf8Size(prompt)<=aiPromptBytes&&aiUtf8Size(JSON.stringify({model:'x'.repeat(120),messages:[{role:'user',content:prompt}],stream:false}))<=aiProviderBodyBytes)break;
+ }
+ if(!catalog?.targets?.length)throw Error('No supported native settings matched this scope. Add a relevant page or describe a more specific change.');
+ const size=aiUtf8Size(prompt);if(size>aiPromptBytes||aiUtf8Size(JSON.stringify({model:'x'.repeat(120),messages:[{role:'user',content:prompt}],stream:false}))>aiProviderBodyBytes)throw Error('The context is too large. Shorten the request or choose fewer pages.');
+ return {catalog,prompt,size,estimate:Math.ceil(size/4),cardCount:knowledge==='[]'?0:cards.length,pages:scope,references:knowledge==='[]'?[]:cards.map(c=>({title:c.title,status:c.status,sources:(c.sources||[]).filter(v=>typeof v==='string'&&v.startsWith('https://')).slice(0,4)}))}
+}
+async function aiReadProviderBody(response,limit=aiProviderResponseBytes){
+ const length=Number(response.headers?.get?.('content-length'));if(Number.isFinite(length)&&length>limit)throw Error('Provider response is too large.');
+ const reader=response.body?.getReader?.();
+ if(!reader)throw Error('Provider did not return a readable response.');
+ const decoder=new TextDecoder();let total=0,text='';
+ try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit){try{await reader.cancel()}catch{}throw Error('Provider response is too large.')}text+=decoder.decode(value,{stream:true})}text+=decoder.decode();return text}
+ finally{try{reader.releaseLock()}catch{}}
+}
+async function aiRequestProvider({endpoint,model,key='',prompt,controller},{fetchImpl=globalThis.fetch,timeoutMs=45000}={}){
+ const url=aiProviderEndpoint(endpoint),body=aiProviderBody(model,prompt),safeKey=String(key);
+ if(safeKey.length>4096||/[\r\n\x00-\x1f\x7f]/.test(safeKey))throw Error('Invalid session API key.');
+ if(typeof fetchImpl!=='function')throw Error('Network requests are not available in this browser.');
+ const abort=controller||new AbortController(),timer=setTimeout(()=>abort.abort(),Math.max(1,Math.min(45000,timeoutMs)));
+ try{
+  const headers={'Content-Type':'application/json'};if(safeKey)headers.Authorization='Bearer '+safeKey;
+  // No cookies, referrer, redirect, cache or background requests. Origin policy remains enforced.
+  let response;try{response=await fetchImpl(url,{method:'POST',mode:'cors',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal,headers,body})}
+  catch{if(abort.signal.aborted)throw Error('Request cancelled or timed out.');throw Error('Provider connection failed. Check HTTPS, CORS or local browser permissions; you can still copy and paste a plan.')}
+  if(!response?.ok){const status=Number(response?.status);throw Error(Number.isInteger(status)&&status>=100&&status<=599?'Provider returned HTTP '+status+'. Check the model, key, access or billing.':'Provider request failed.')}
+  let raw;try{raw=await aiReadProviderBody(response)}catch(e){if(abort.signal.aborted)throw Error('Request cancelled or timed out.');throw Error(e?.message==='Provider response is too large.'?'Provider response is too large.':'Provider response could not be read.')}
+  let value;try{value=JSON.parse(raw)}catch{throw Error('Provider response is not valid JSON.')}
+  const content=value?.choices?.[0]?.message?.content;
+  if(typeof content!=='string'||!content.trim()||aiUtf8Size(content)>aiPlanBytes)throw Error('Provider did not return a bounded chat-completions text plan.');
+  // The caller must pass the model output through the same offline validator.
+  return content
+ }finally{clearTimeout(timer)}
+}
+function aiAssistantTextarea(value,rows=4,readonly=false){
+ const n=el('textarea');n.value=String(value??'');n.rows=rows;n.readOnly=readonly;n.spellcheck=false;n.style.width='100%';n.style.resize='vertical';n.setAttribute('autocomplete','off');return n
+}
+function aiAssistantLocalInput(value,placeholder,type='text'){
+ const n=el('input');n.type=type;n.value=value;n.placeholder=placeholder;n.spellcheck=false;n.setAttribute('autocomplete',type==='password'?'new-password':'off');n.setAttribute('autocapitalize','off');return n
+}
+function aiAssistantChangeText(s,key,value,max){s[key]=aiMaxText(value,max);aiClearPrepared(s)}
+function aiAssistantPreviewPlan(s){
+ if(!s.prepared)throw Error('Prepare a prompt for the current design first.');
+ if(aiUtf8Size(s.planText)>aiPlanBytes)throw Error('The pasted plan is too large.');
+ s.preview=dryRunAiEditorPlan(s.planText,s.prepared.catalog);
+ aiAssistantNotice(s,'Validated locally. Review the changes, then explicitly Apply.')
+}
+function aiAssistantDiff(preview,catalog){
+ const box=el('div',null,'group');
+ box.append(title('Proposed changes · '+preview.changedCount),hint('Native resource files affected: '+preview.changedFiles+'. Nothing has changed yet.'));
+ for(const change of preview.changes){
+  const cell=el('div',null,'sample'),target=catalog?.targets?.find(t=>t.id===change.id),fmt=v=>target?.choices?.find(c=>c.id===v)?.label??(Array.isArray(v)?v.join(' '):typeof v==='string'?v:JSON.stringify(v));
+  cell.append(el('strong',change.label),hint(change.section),el('div',fmt(change.before)+' → '+fmt(change.after)));box.append(cell);
+ }
+ return box
+}
+function mountAiCustomize(host){
+ let s=aiAssistantSession;if(s.database&&s.database!==db){aiAbortProvider(s);s.key='';s=aiAssistantSession=aiAssistantDefaults()}
+ s.database=db;const page=aiAssistantPage();if(s.page!==page){s.page=page;s.extraPages=s.extraPages.filter(p=>p!==page);aiClearPrepared(s)}s.host=host;
+ const redraw=()=>{if(aiAssistantSession===s&&s.host===host){host.replaceChildren();mountAiCustomize(host)}};
+ const exec=fn=>{try{fn()}catch(e){s.preview=null;aiAssistantNotice(s,e?.message||'The plan could not be processed.',true)}redraw()};
+ const card=el('section',null,'quick-card'),prompt=aiAssistantTextarea(s.request,4),ref=aiAssistantTextarea(s.reference,4);
+ prompt.maxLength=2000;prompt.placeholder='Make the health number pink and move it closer to the center.';ref.maxLength=4000;ref.placeholder='Optional: paste short design notes. No file or URL is fetched.';
+ card.append(el('h2','AI edit assistant'),hint('Describe a change, copy a bounded prompt into any assistant, then paste its JSON plan. Review the native changes before applying. Nothing leaves this browser by default.'),field('Design request',prompt));
+ const extra=el('details');extra.open=s.extraOpen;extra.ontoggle=()=>{s.extraOpen=extra.open};extra.append(el('summary','Optional reference & extra pages'),hint('The current page ('+(pageNames[page]||page)+') is included automatically. Add up to four other pages. Only the exact text entered here is disclosed.'),field('Reference text (optional)',ref));
+ const choices=el('div',null,'grid');for(const p of aiAssistantScopePages().filter(p=>p!==page)){
+  const input=el('input');input.type='checkbox';input.checked=s.extraPages.includes(p);input.onchange=()=>exec(()=>{if(input.checked&&s.extraPages.length>=4)throw Error('Choose at most four additional pages.');s.extraPages=input.checked?[...s.extraPages,p]:s.extraPages.filter(x=>x!==p);aiClearPrepared(s)});
+  choices.append(field(pageNames[p]||p,input))
+ }extra.append(choices);card.append(extra);
+ const disclosure=el('div',null,'group'),plan=aiAssistantTextarea(s.planText,7),previewHost=el('div'),status=hint(s.note);
+ if(s.error)status.style.color='#ffa18d';
+ const prepare=btn('Prepare prompt',()=>exec(()=>{s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference);s.preview=null;s.planText='';aiAssistantNotice(s,'Prompt prepared locally. Inspect the exact disclosure below.')}),'wide');
+ card.append(prepare,disclosure);
+ if(typeof aiEditorPlanExample==='function')card.append(btn('Example pink theme (local preview)',()=>exec(()=>{
+  if(!s.prepared){if(!s.request.trim())s.request='Make supported HUD colors pink.';const examplePages=[page,...s.extraPages];if(!examplePages.includes('Gameplay')&&examplePages.length<5)examplePages.push('Gameplay');s.prepared=aiPrepareAssistantPrompt(s.request,examplePages,s.reference)}
+  s.planText=JSON.stringify(aiEditorPlanExample(s.prepared.catalog),null,2);aiAssistantPreviewPlan(s)
+ }),'wide'));
+ if(s.prepared){
+  const p=s.prepared,area=aiAssistantTextarea(p.prompt,8,true);
+  disclosure.append(title('Exact prompt disclosure'),hint(p.catalog.targets.length+' mapped targets · '+p.cardCount+' local knowledge cards · '+p.size.toLocaleString()+' bytes · about '+p.estimate.toLocaleString()+' input tokens (rough estimate, not billing). No local source files, private assets or automatic filesystem locations included. Any text you entered is included verbatim.'),area,btn('Copy prompt',async()=>{
+   try{if(typeof navigator==='undefined'||!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(area.value);aiAssistantNotice(s,'Copied. Paste into your chosen AI assistant.')}
+   catch{area.focus();area.select?.();aiAssistantNotice(s,'Copy the selected prompt manually. Browser clipboard unavailable.',false)}
+   if(s.host===host)status.textContent=s.note
+  },'wide'));
+  if(p.references?.length){const refs=el('details');refs.append(el('summary','Retrieved capability sources'));for(const c of p.references){refs.append(title(c.title+' ('+c.status+')'));for(const url of c.sources){const a=el('a',url);a.href=url;a.target='_blank';a.rel='noopener noreferrer';refs.append(a,el('br'))}}disclosure.append(refs)}
+ }
+ plan.maxLength=aiPlanBytes;plan.placeholder='{"schema":"tf2hud-plan-v1","revision":"...","operations":[...]}';
+ const validateButton=btn('Validate & preview changes',()=>exec(()=>aiAssistantPreviewPlan(s)),'wide');
+ card.append(title('Paste JSON plan'),plan,validateButton,previewHost);
+ if(s.preview){
+  previewHost.append(aiAssistantDiff(s.preview,s.prepared?.catalog));
+  const apply=btn('Apply reviewed changes',()=>exec(()=>{
+   if(moving||draft)throw Error('Finish the current editor operation first.');
+   if(!s.preview||!s.prepared)throw Error('Validate a plan first.');
+   applyAiEditorPlan(s.preview,s.prepared.catalog);aiClearPrepared(s);aiAssistantNotice(s,'Applied the reviewed native edits. Undo is available.')
+  }),'wide');previewHost.append(apply)
+ }
+ card.append(status);
+ // Editing context invalidates stale disclosure/plan immediately without re-rendering the focused textarea.
+ const invalidate=()=>{aiClearPrepared(s);disclosure.replaceChildren();previewHost.replaceChildren();plan.value='';status.textContent='Prepare a new prompt for these changes.';refreshProvider()};
+ prompt.oninput=()=>{s.request=aiMaxText(prompt.value,2000);invalidate()};
+ ref.oninput=()=>{s.reference=aiMaxText(ref.value,4000);invalidate()};
+ plan.oninput=()=>{s.planText=plan.value;s.preview=null;previewHost.replaceChildren();status.textContent='Validate the new plan before applying.'};
+ // OPTIONAL explicitly configured direct provider. No backend, automatic connection test, or stored credentials.
+ const provider=el('details');provider.open=s.providerOpen;provider.ontoggle=()=>{s.providerOpen=provider.open};
+ provider.append(el('summary','Optional direct AI provider (session only)'),hint('Only use an endpoint you trust; this provider may retain the prompt and charges may apply. The session key is kept in browser memory only, not saved in designs, exports or storage. Browser developer tools/extensions can see in-flight requests.'));
+ const endpoint=aiAssistantLocalInput(s.endpoint,'https://provider.example/v1/chat/completions'),model=aiAssistantLocalInput(s.model,'provider-model'),key=aiAssistantLocalInput(s.key,'API key (optional for local servers)','password');
+ endpoint.maxLength=512;model.maxLength=120;key.maxLength=4096;
+ const body=aiAssistantTextarea('',6,true),dest=hint('');
+ const send=btn('Send to configured provider',async()=>{
+  if(!aiDirectProviderEnabled||s.pending||!s.prepared)return;
+  const prepared=s.prepared,controller=new AbortController();let url;
+  try{url=aiProviderEndpoint(s.endpoint);aiProviderBody(s.model,prepared.prompt)}
+  catch(e){aiAssistantNotice(s,e.message,true);redraw();return}
+  s.pending=controller;s.preview=null;aiAssistantNotice(s,'Sending your disclosed prompt to '+new URL(url).origin+'…');redraw();
+  try{
+   const output=await aiRequestProvider({endpoint:url,model:s.model,key:s.key,prompt:prepared.prompt,controller});
+   if(s.pending!==controller||s.prepared!==prepared)return;
+   s.planText=output;aiAssistantPreviewPlan(s);
+  }catch(e){if(s.pending===controller)aiAssistantNotice(s,e?.message||'Provider request failed.',true)}
+  finally{if(s.pending===controller){s.pending=null;const current=s.host;if(current){current.replaceChildren();mountAiCustomize(current)}}}
+ },'wide');
+ const cancel=btn('Cancel request',()=>{aiAbortProvider(s);aiAssistantNotice(s,'Provider request cancelled.');redraw()},'wide');
+ const clear=btn('Clear session key',()=>{aiAbortProvider(s);s.key='';key.value='';aiAssistantNotice(s,'Session key cleared.');redraw()},'wide');
+ function refreshProvider(){
+  body.value='';send.disabled=true;cancel.disabled=!s.pending;if(!aiDirectProviderEnabled)return;
+  try{const u=aiProviderEndpoint(s.endpoint),m=aiProviderModel(s.model);dest.textContent='Destination: '+u+' (model: '+m+')';send.textContent='Send to '+new URL(u).origin;
+   if(s.prepared){body.value=aiProviderBody(m,s.prepared.prompt);send.disabled=!!s.pending}
+  }catch{dest.textContent='Enter an exact HTTPS /chat/completions endpoint, or HTTP loopback, and model.'}
+ }
+ endpoint.oninput=()=>{if(s.endpoint!==endpoint.value){aiAbortProvider(s);s.endpoint=endpoint.value;s.key='';key.value='';refreshProvider()}};
+ model.oninput=()=>{aiAbortProvider(s);s.model=model.value;refreshProvider()};key.oninput=()=>{aiAbortProvider(s);s.key=key.value;refreshProvider()};
+ provider.append(field('Endpoint URL',endpoint),field('Model identifier',model),field('Session API key',key),dest,field('Exact request JSON body (key sent only in Authorization header)',body),row(send,cancel,clear),hint('The browser enforces CORS and private-network restrictions. If direct access fails, use the offline prompt and plan workflow above.'));
+ refreshProvider();if(aiDirectProviderEnabled)card.append(provider);else{aiAbortProvider(s);s.key='';s.endpoint='';s.model='';card.append(hint('Direct provider connection is not enabled in this hosted build. Use Copy prompt and Paste JSON plan with your chosen AI. No API key is needed here.'))}host.append(card)
+}
+
+// Opt-in native runtime HUD shortcuts. Uses ordinary generated buttons and GameMenu
+// registration. No config, injected code, popup command, or automatic game action.
+const inGameCustomizeActions=[
+ ['MINIMAL HUD','toggle cl_hud_minmode 0 1'],
+ ['3D PORTRAIT','toggle cl_hud_playerclass_use_playermodel 0 1'],
+ ['DAMAGE NUMBERS','toggle hud_combattext 0 1'],
+ ['NUMERIC PING','toggle tf_scoreboard_ping_as_text 0 1'],
+ ['CLASS ICONS','toggle tf_scoreboard_alt_class_icons 0 1'],
+ ['RELOAD HUD','hud_reloadscheme'],
+ ['ADV. OPTIONS','opentf2options']
+];
+let inGameCustomizePage='Pause';
+function inGameCustomizeKnownActions(){
+ return inGameCustomizeActions.map(([label,cmd])=>{
+  const action=commands.findIndex(c=>c[1]===cmd&&!c[3]);
+  if(action<0||action===custom)throw Error('This TF2 action is unavailable: '+label);
+  return {label,action,cmd}
+ })
+}
+function inGameCustomizeExisting(design,page){
+ return new Set(design.buttons.filter(b=>buttonPageOf(b)===page&&!b.popup).map(b=>b.action))
+}
+function inGameCustomizeOverlap(a,b){
+ return Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y))
+}
+function inGameCustomizeViewport(design){
+ const match=/^(\d+)x(\d+)$/.exec(design.screen||'');
+ if(!match||+match[1]<=0||+match[2]<=0)throw Error('Choose a valid HUD preview resolution.');
+ return +match[1]*240/+match[2]
+}
+// Pure plan: no changes to design, DOM, source resources or game. Optional blockers
+// use the same centered X/480-unit Y coordinate system as ordinary Studio buttons.
+function inGameCustomizePlan(design,page,extraBlockers=[]){
+ if(!design||!Array.isArray(design.buttons)||!['Menu','Pause'].includes(page))throw Error('Select Main Menu or Pause Menu.');
+ const actions=inGameCustomizeKnownActions(),existing=inGameCustomizeExisting(design,page),pending=actions.filter(a=>!existing.has(a.action));
+ if(!pending.length)return {buttons:[],existing:actions.length,overlap:0};
+ if(design.buttons.length+pending.length>32)throw Error('Not enough room: this HUD supports 32 custom buttons total. Remove unused buttons first.');
+ const half=inGameCustomizeViewport(design),columns=Math.min(3,pending.length),w=112,h=24,gap=5,rows=Math.ceil(pending.length/columns);
+ const width=columns*(w+gap)-gap,height=rows*(h+gap)-gap;
+ const xmin=Math.ceil(-half)+8,xmax=Math.floor(half-width)-8,ymin=12,ymax=480-height-12;
+ if(xmax<xmin||ymax<ymin)throw Error('The preview is too small for these controls.');
+ const occupied=[...design.buttons.filter(b=>buttonPageOf(b)===page&&b.show),...extraBlockers].filter(b=>[b.x,b.y,b.w,b.h].every(Number.isFinite)&&b.w>0&&b.h>0);
+ const desiredX=Math.max(xmin,Math.min(xmax,Math.round(-width/2))),desiredY=Math.max(ymin,Math.min(ymax,350));
+ const candidates=(lo,hi,preferred)=>[...new Set([preferred,lo,hi,...Array.from({length:Math.floor((hi-lo)/12)+1},(_,i)=>lo+i*12)])];
+ let best=null;
+ for(const x of candidates(xmin,xmax,desiredX))for(const y of candidates(ymin,ymax,desiredY)){
+  const rects=pending.map((_,i)=>({x:x+(i%columns)*(w+gap),y:y+Math.floor(i/columns)*(h+gap),w,h}));
+  const overlap=rects.reduce((sum,r)=>sum+occupied.reduce((n,b)=>n+inGameCustomizeOverlap(r,b),0),0),distance=Math.abs(x-desiredX)+Math.abs(y-desiredY);
+  if(!best||overlap<best.overlap||overlap===best.overlap&&distance<best.distance)best={rects,overlap,distance}
+ }
+ if(!best)throw Error('No safe preview placement found.');
+ const buttons=pending.map((a,i)=>({...newButton(a.action,best.rects[i].x,best.rects[i].y),...best.rects[i],label:a.label,action:a.action,cmd:'',scene:page,show:true}));
+ return {buttons,existing:actions.length-pending.length,overlap:best.overlap}
+}
+function generateInGameCustomizeButtons(design,page,extraBlockers=[]){return inGameCustomizePlan(design,page,extraBlockers).buttons}
+function inGameCustomizeNativeBlockers(page){
+ if(!globalThis.__studioAssetPack)return [];
+ const half=inGameCustomizeViewport(S),out=[];
+ for(const l of menu){
+  if(!hasControl(l)||!nativeMenuHere(l,page))continue;
+  const b=info(l);if(!nativeActionControl(b)||!visibleControl(b)&&!nativeMenuRuntimeVisibility(l))continue;
+  const [x,y,w,h]=nativeMenuRect(l,page);
+  if(w>0&&h>0&&w<half*1.5&&h<220&&x<W&&y<H&&x+w>0&&y+h>0)out.push({x:x-half,y,w,h})
+ }
+ return out
+}
+function addInGameCustomize(page){
+ const plan=inGameCustomizePlan(S,page,inGameCustomizeNativeBlockers(page));
+ if(!plan.buttons.length){noticeStudio('All seven HUD controls already exist on '+(page==='Pause'?'Pause Menu':'Main Menu')+'.');return}
+ const first=S.buttons.length;
+ change(()=>{S.buttons.push(...plan.buttons);validate(S,true)},'Added '+plan.buttons.length+' in-game HUD controls. Undo to remove the group.');
+ // Navigate only when all new objects really entered the current design. The ordinary
+ // group selection supports dragging/styling without inventing a separate runtime editor.
+ const added=S.buttons.slice(first);
+ if(added.length!==plan.buttons.length||!added.every((b,i)=>b===plan.buttons[i]))return;
+ switchPage(page);
+ if(scene===page){setPageSelection(added.map(b=>pageRef('Buttons',S.buttons.indexOf(b),b)).filter(Boolean));autosave()}
+ if(plan.overlap)noticeStudio('Controls added. Some overlap this HUD’s existing buttons; move the selected group as needed.')
+}
+function mountInGameCustomize(host){
+ const section=el('section',null,'quick-card'),page=inGameCustomizePage,actions=inGameCustomizeKnownActions(),existing=inGameCustomizeExisting(S,page);
+ const count=actions.filter(a=>existing.has(a.action)).length;
+ section.append(el('h2','In-game HUD controls'),hint('Add a small group of native menu buttons. Clicking them inside TF2 changes built-in settings; Studio itself never executes the commands or edits a running game.'),field('Place controls on',select([['Pause','Pause Menu'],['Menu','Main Menu']],page,v=>{inGameCustomizePage=v;render()})));
+ const names=el('div',null,'grid');
+ for(const a of actions)names.append(el('div',a.label+(existing.has(a.action)?' (already added)':''),'hint'));
+ section.append(names);
+ const add=btn(count===actions.length?'All controls already added':'Add '+(actions.length-count)+' HUD controls',()=>{try{addInGameCustomize(page)}catch(e){warn(e)}},'wide');
+ add.disabled=count===actions.length;section.append(add,hint('Existing buttons—including hidden ones—stay unchanged. The new buttons use the same drag, style and undo controls as other menu buttons.'),hint('Toggle buttons do not show live game state. Reload HUD reloads supported layout/animation resources; restarting TF2 may still be necessary after changing its menus.'));
+ host.append(section)
+}
+
+
 // First-class native customization hub; all choices edit the same design and normal export.
 let quickCustomizeSection='palette';
-const quickCustomizeSections=[['palette','Health / ammo / Uber'],['combat','Combat & chat'],['reticle','Crosshair & hitmarker'],['animation','Animations'],['variants','Imported HUD presets'],['design','Design presets A–D']];
+const quickCustomizeSections=[['palette','Health / ammo / Uber'],['combat','Combat & chat'],['reticle','Crosshair & hitmarker'],['animation','Animations'],['variants','Imported HUD presets'],['design','Design presets A–D'],['ingame','In-game controls'],['ai','AI assistant']];
 function quickPresetKey(slot){return storageKey+':quick-preset:'+slot}
 function quickPresetLabels(){try{const data=JSON.parse(localStorage.getItem(storageKey+':quick-labels')||'{}');return data&&typeof data==='object'?data:{}}catch{return {}}}
 async function saveQuickPreset(slot){
@@ -6731,6 +7388,8 @@ function mountQuickCustomize(host){
  else if(quickCustomizeSection==='reticle')mountQuickReticle(body);
  else if(quickCustomizeSection==='animation')mountQuickAnimations(body);
  else if(quickCustomizeSection==='variants'){if(!mountQuickVariants(body))body.append(el('h2','Imported HUD presets'),hint('No validated local native variants are included in this asset source. Re-select the installed HUD to discover available local presets.'));mountNativeSpeedometer(body)}
+ else if(quickCustomizeSection==='ingame')mountInGameCustomize(body);
+ else if(quickCustomizeSection==='ai')mountAiCustomize(body);
  else mountQuickDesignPresets(body);
  wrap.append(body);host.append(wrap)
 }
