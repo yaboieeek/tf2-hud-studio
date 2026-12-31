@@ -212,6 +212,26 @@ section{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidde
 }
 
 
+/* Quick Customize stays in the full-width source desk; other workspaces unchanged. */
+#detail .quick-wrap{max-width:1450px;margin:0 auto;padding:10px 12px 24px}
+#detail .quick-categories{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#detail .quick-categories button{flex:0 1 auto;padding:8px 13px;border:1px solid #444;font-weight:600;white-space:normal}
+#detail .quick-categories button.active{background:#443b22;border-color:#e4c461;color:#ffe079}
+#detail .quick-body{display:grid;gap:10px;align-items:start}
+#detail .quick-body:has(>details),#detail .quick-body:has(>.group){grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}
+#detail .quick-body>h2,#detail .quick-body>h3,#detail .quick-body>.hint{grid-column:1/-1}
+#detail .quick-body section,#detail .quick-body>details,#detail .quick-body>.group{min-width:0;overflow:visible;background:#202020;border:1px solid #3b3b3b;padding:12px;border-radius:4px}
+#detail .quick-body section.fields{display:block}
+#detail .quick-body details{border:1px solid #3a3a3a;border-radius:4px;padding:8px;margin:5px 0}
+#detail .quick-body details summary{cursor:pointer;font-weight:600;color:#f2e7ca;padding:4px}
+#detail .quick-body .grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:4px 12px}
+#detail .quick-body label{margin:5px 0;gap:4px}
+#detail .quick-body input:not([type=checkbox],[type=range],[type=color]),#detail .quick-body select,#detail .quick-body button{min-height:30px;font-size:12px;padding:5px 8px}
+#detail .quick-body input[type=color]{height:30px}
+#detail .quick-body input[type=checkbox]{width:17px;height:17px}
+#detail .quick-body pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:8px;background:#171717;color:#ded7c3}
+#detail .quick-body .pick{grid-template-columns:40px minmax(0,1fr)}
+
 .packSetup{max-width:min(620px,94vw);padding:24px;border:1px solid #525252;border-radius:8px;background:#1e1e1e;box-shadow:0 12px 40px #0009}.packSetup p{margin:12px 0}.packSetup a{color:#efcc50}.packSetup input{margin-top:8px}.packSetup h1{font-size:28px}.packSetup ol{padding-left:22px}
 </style>
 <body><div id="loading">Opening HUD Studio…</div>

@@ -419,7 +419,7 @@ const uiColors=['#52a4ff','#1e2834','#edf0f3'];
 const newButton=(i=2,x=-54,y=394)=>({icon:'',display:'text',iconSize:16,iconColor:'#ffffff',iconAlpha:100,label:['PRACTICE','MUTE PLAYERS','RELOAD HUD','RESTART SOUND'][i]||'NEW BUTTON',action:i,cmd:'',x,y,w:108,h:24,bg:i===0?uiColors[0]:uiColors[1],fg:i===0?'#0a0e14':uiColors[2],hover:i===1?'#953531':'#4e79a6',over:'#ffffff',alpha:100,border:'#93a9bf',edge:0,edgeAlpha:100,textAlpha:100,font:'HudFont_body',show:true});
 const validHudName=name=>typeof name==='string'&&name.length>=1&&name.length<=64&&/^[A-Za-z0-9_][A-Za-z0-9_ -]*$/.test(name)&&name===name.trim()&&!/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name);
 const initialHudName=()=>{const name=globalThis.__studioAssetPack?.profileLabel;if(globalThis.__studioAssetPack?.profileKey?.startsWith('custom_')&&typeof name==='string'){const safe=name.replace(/\.vpk$/i,'').replace(/[^A-Za-z0-9_ -]/g,'-').trim().slice(0,64).trim();if(validHudName(safe))return safe}return 'MyCustomHud'};
-const blank=()=>({hudName:initialHudName(),visualUploads:{},visualSounds:{},stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:globalThis.__studioAssetPack?[]:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
+const blank=()=>({hudName:initialHudName(),quickReticle:quickReticleDefaults(),visualUploads:{},visualSounds:{},stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:globalThis.__studioAssetPack?[]:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
 let db,S=blank(),image=null,generatedNamespaceCache=null;
 function generatedNamespace(){
  if(generatedNamespaceCache)return generatedNamespaceCache;
@@ -505,7 +505,7 @@ function validate(p,localDraft=false){
   if(!['Menu','Pause'].includes(buttonPageOf(b)))throw Error('Invalid button page.');checkIcon(b);if(b.opacity!=null&&(!Number.isInteger(b.opacity)||b.opacity<0||b.opacity>100))throw Error('Invalid button opacity.');if(!clean(b.label,48)||!clean(b.font)||!num(b.action,0,custom)||typeof b.cmd!=='string'||typeof b.show!=='boolean'||![b.bg,b.fg,b.hover,b.over,b.border].every(color)||![b.alpha,b.textAlpha,b.edgeAlpha].every(v=>num(v,0,100))||!num(b.edge,0,5)||!num(b.w,24,1200)||!num(b.h,12,200)||!num(b.x,-1200,1200)||!num(b.y,0,479))throw Error('Check button '+(i+1)+' label, size or colors.');
   if(b.popup)checkPopup(b,localDraft||!b.show);if(b.show&&!localDraft){if(!b.popup)action(b);const [w,h]=p.screen.split('x').map(Number);const half=w*240/h;if(b.x < -half-1 || b.x+b.w>half+1 || b.y+b.h>480)throw Error('Move '+b.label+' inside the screen or hide it.');}
  }
- checkArt(p);checkLocalization(p);checkStockImages(p);checkStockGeometry(p);checkStockHidden(p);checkGameBackgrounds(p);checkDecorationBackups(p);
+ checkArt(p);checkQuickReticle(p);checkLocalization(p);checkStockImages(p);checkStockGeometry(p);checkStockHidden(p);checkGameBackgrounds(p);checkDecorationBackups(p);
  if(p.fontData&&(typeof p.fontData!=='string'||p.fontData.length>11000000||!clean(p.family,80)||fontName(bytes(p.fontData))!==p.family))throw Error('Invalid font.');
  for(const [f,t] of Object.entries(p.files)){
   if(!Object.hasOwn(db.files,f)||typeof t!=='string'||!t.trim())throw Error('Unsupported resource file.');
@@ -584,7 +584,7 @@ function compile(){
  if(showcase)files['scripts/vscripts/podium_roster.nut']='slots = ['+S.slots.join(',')+']\n';
  for(const g of S.graphics)if(g.visible&&g.src&&!decals.get(g.src))throw Error('Wait for layer images to finish loading.');
  exportIcons(files);exportStockImages(files);exportLocalization(files);
- exportGameplay(files);
+ exportGameplay(files);exportQuickReticle(files);
  if(menuTexture()){
   if(S.mode!=='stage'&&!image)throw Error('Wait for your background to load.');
   files['materials/vgui/'+generatedMaterial('studio_background')+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "vgui/'+generatedMaterial('studio_background')+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
@@ -620,7 +620,7 @@ function addFont(s,family){
 }
 
 const $=id=>document.getElementById(id),canvas=$('view'),ctx=canvas.getContext('2d');
-const specialEditorTabs=['Screens','Text'];
+const specialEditorTabs=['Screens','Text','Customize'];
 const advancedEditorTab=t=>['Resources','Colors','Typography',...specialEditorTabs].includes(t);
 const historyBack=[],future=[],art={},buttons=['Buttons','Players','Background','Layers'],tabs=[...buttons,'Gameplay','Menu & pause','Colors','Typography','Resources',...specialEditorTabs];
 let tab='Buttons',sel=0,layer=0,role=1,pause=false,guide=false,res=LAY,blockId=0,filter='',draft=false,hover=-1,moving=null,hits=[],W,H=480,scale=1,dirty=false,mode='CTF',photoSrc='',lastTab='Gameplay';
@@ -637,7 +637,7 @@ function select(items,value,fn){
 }
 function noticeStudio(text,fail=false){$('msg').textContent=text;$('msg').style.color=fail?'#ffa18d':''}
 function warn(e){noticeStudio(e.message||str(e),true)}
-function snapshot(){return {...S,visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
+function snapshot(){return {...S,quickReticle:{...S.quickReticle},visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
 function remember(before){historyBack.push(before);if(historyBack.length>50)historyBack.shift();future.length=0;dirty=true}
 function change(fn,note='Design changed'){
  const before=snapshot();try{fn();remember(before);noticeStudio(note);render()}catch(e){S=before;render();warn(e)}
@@ -724,7 +724,7 @@ function css(v,fallback='#e8dfca'){
    const a=v.trim().split(/\s+/).map(Number);
    if(a.every(Number.isFinite))return 'rgba('+a.slice(0,3).join(',')+','+((a[3]??255)/255)+')'
   }
-  v=val(colors,v,val(settings,v))
+  v=quickPaletteColorValue(v)||val(colors,v,val(settings,v))
  }
  return fallback
 }
@@ -1016,7 +1016,7 @@ function schemeFont(name){
 }
 function fontHeight(name,fallback){
  const b=schemeFont(name);
- return px(val(b,'tall'))/(val(b,'yres')?scale:1)||fallback
+ return px(quickPaletteFontValue(name,'tall')||val(b,'tall'))/(val(b,'yres')?scale:1)||fallback
 }
 function canvasFont(name,size){
  const b=schemeFont(name),face=val(b,'name');
@@ -1441,13 +1441,13 @@ function localRect(b,parent=[0,0,W,H]){
  const [x,y,pw,ph]=parent,w=num(val(b,'wide','100'),pw),h=num(val(b,'tall','30'),ph);
  return [x+num(val(b,'xpos','0'),pw,w),y+num(val(b,'ypos','0'),ph,h),w,h]
 }
-function hudLabel(b,value,rect,fallback=css('TanLight'),colorKey='fgcolor_override',labelFont='font'){
+function hudLabel(b,value,rect,fallback=css('TanLight'),colorKey='fgcolor_override',labelFont='font',forcedColor=''){
  const [x,y,w,h]=rect,align=val(b,'textAlignment','center').toLowerCase();
  const horizontal=align.includes('west')||align.includes('left')?'left':align.includes('east')||align.includes('right')?'right':'center';
  const font=val(b,labelFont),size=fontHeight(font,16),inset=px(val(b,'textinsetx'));
  const tx=horizontal==='left'?x+inset:horizontal==='right'?x+w-inset:x+w/2;
  const ty=align.includes('south')?y+h-size*.45:align.includes('north')?y+size*.45:y+h/2;
- const colors=val(b,colorKey,val(b,'fgcolor'));
+ const colors=forcedColor||val(b,colorKey,val(b,'fgcolor'));
  if(w<=0||h<=0)return;
  const lines=String(value).split('\n');
  lines.forEach((line,i)=>text(line,tx,ty+px(val(b,'textinsety'))+(i-(lines.length-1)/2)*size,size,css(colors,fallback),Math.max(1,w-inset*2),horizontal,font))
@@ -1606,16 +1606,16 @@ function drawGame(cleanView){
  matchBackdrop();showGraphics('Gameplay');
  const cream=css('TanLight'),dark='#242120da',side=team==='RED'?'red':'blue';
  const [maxHp,clip,reserve]=stockClassStats[role];
- const isGame=scene==='Gameplay';
+ const isGame=scene==='Gameplay';let reticlePainted=false;
  const meterIndex=selectedMeterIndex(),selectedKind=isGame&&tab==='Gameplay'?game[meterIndex]?.[3]:'';
  const medigun=role===5&&selectedKind==='medic';
  const backdropHit=(id,b,parent)=>{
   const i=game.findIndex(l=>l[2]===id);if(!b||i<0||cleanView||!isGame)return;
   if(gameBackgroundVisible(game[i])||tab==='Gameplay'&&sel===i)hit('Gameplay',i,...localRect(b,parent),tab==='Gameplay'&&sel===i)
  };
- const label=(f,id,value,parent,runtime=false)=>{
+ const label=(f,id,value,parent,runtime=false,forcedColor='')=>{
   const b=findBlock(tree(f),id);
-  if(b&&(runtime||visibleControl(b)))hudLabel(b,value,localRect(b,parent))
+  if(b&&(runtime||visibleControl(b)))hudLabel(b,value,localRect(b,parent),css('TanLight'),'fgcolor_override','font',forcedColor)
  };
  for(const i of [1,0,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,...game.map((l,i)=>i>19&&l[3]==='meter'?i:-1).filter(i=>i>=0)]){
   const l=game[i],kind=l[3],b=findBlock(tree(l[1]),l[2]);
@@ -1659,7 +1659,9 @@ function drawGame(cleanView){
      sprite('hud/health_color',[a,c,d,e],tint);ctx.restore()
     }
     if(maxHp-hp>=5)label(pfile,'PlayerStatusMaxHealthValue',String(maxHp),parent);
-    label(pfile,'PlayerStatusHealthValue',String(hp),parent);break
+    const stateAlias=low?'bh_Health_Low':bonus?'bh_Health_Buff':'',event=low?'HudHealthDyingPulse':'HudHealthBonusPulse';
+    const sampleColor=stateAlias&&quickPaletteColorValue(stateAlias)&&quickAnimationFiles(event).some(f=>file(f).includes(stateAlias))?stateAlias:'';
+    label(pfile,'PlayerStatusHealthValue',String(hp),parent,false,sampleColor);break
    }
    case 'ammo': {
     const ab=findBlock(tree(afile),'HudWeaponAmmoBG');
@@ -1823,12 +1825,12 @@ function drawGame(cleanView){
    case 'damage':{
     const style=findBlock(tree(UI+'huddamageaccount.res'),'CDamageAccountPanel'),font=val(style,'delta_item_font');
     h=fontHeight(font,14);w=h*3;x=W/2+px(val(style,'text_x'));y=H/2-3*h+px(val(style,'text_y'));
-    text('-84',x+w/2,y+h/2,h,css(val(style,'NegativeColor')),w,'center',font);break
+    text('-84',x+w/2,y+h/2,h,quickDamageColor,w,'center',font);break
    }
    case 'cross':{
     // The fallback crosshair_default sprite is transparent. Sample TF2's selectable default at scale 32.
     w=h=64/scale;x=(W-w)/2;y=(H-h)/2;
-    sprite('vgui/crosshairs/default',[x,y,w,h]);break
+    if(!drawQuickGameplayReticle())sprite('vgui/crosshairs/default',[x,y,w,h]);reticlePainted=true;break
    }
   }
   if(!cleanView&&isGame){
@@ -1839,6 +1841,8 @@ function drawGame(cleanView){
    }
   }
  }
+ if(!reticlePainted)drawQuickGameplayReticle();
+ if(S.quickReticle?.hit&&quickHitSample)paintQuickReticle(ctx,W/2,H/2,S.quickReticle,true)
 }
 
 // Native ImagePanel/ImageButton fields are exported. Inventory samples stay in the design only.
@@ -3313,6 +3317,634 @@ function mountLocalization(host){
  host.replaceChildren(heading,intro,row(field('Resource',chooser),field('Category',category)),query,count,body);refresh()
 }
 
+// Semantic quick colors edit real native resource fields or reachable imported scheme owners.
+const quickPaletteMedic=UI+'hudmediccharge.res';
+const quickPaletteGroups={
+ Health:[['bh_Health_Main','Health number'],['bh_Health_Shadow','Health shadow'],['bh_Health_Low','Low health animation'],['bh_Health_Buff','Overheal animation'],['bh_Health_Pickup','Health pickup animation'],['bh_HealthBox_Base','Health box normal'],['bh_HealthBox_Low','Health box low'],['bh_HealthBox_Buff','Health box overheal']],
+ Ammo:[['bh_Ammo_Main','Main ammo'],['bh_Ammo_Reserve','Reserve ammo'],['bh_Ammo_Low','Low ammo animation'],['bh_Ammo_Main_Shadow','Main ammo shadow'],['bh_Ammo_Reserve_Shadow','Reserve shadow'],['bh_Ammo_Pickup','Ammo pickup animation'],['bh_AmmoBox_Base','Ammo box normal'],['bh_AmmoBox_Low','Ammo box low']],
+ 'Uber / charge':[['bh_UberLabel_Base','Charge label normal'],['bh_UberMeter_Base','Charge meter fill'],['bh_UberMeter_Background','Charge meter background'],['bh_UberLabel_Flash1','Full-charge label pulse 1'],['bh_UberLabel_Flash2','Full-charge label pulse 2'],['bh_UberMeter_Flash1','Full-charge meter pulse 1'],['bh_UberMeter_Flash2','Full-charge meter pulse 2']],
+ 'Item quality / rarity':[]
+};
+function quickPaletteWindows(e){
+ const s=String(e?.condition||'').trim();if(!s)return true;
+ const m=s.match(/^\[(!?)\$(WIN32|WINDOWS|X360|PS3|LINUX|OSX|POSIX)\]$/i);
+ if(!m)return false;const win=['WIN32','WINDOWS'].includes(m[2].toUpperCase());return m[1]?!win:win
+}
+const quickPalettePairs=(b,k)=>b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&quickPaletteWindows(e))||[];
+function quickPalettePath(from,to){
+ const key=String(to).replaceAll('\\','/').toLowerCase();if(/^(?:[a-z]:|\/)/i.test(key))return null;
+ const parts=from.split('/').slice(0,-1);
+ for(const bit of key.split('/')){if(!bit||bit==='.')continue;if(bit==='..'){if(!parts.length)return null;parts.pop()}else parts.push(bit)}
+ const p=parts.join('/');return Object.hasOwn(db.files,p)?p:Object.hasOwn(db.files,key)&&!key.includes('..')?key:null
+}
+const quickPaletteSource=f=>Object.hasOwn(S.files,f)?file(f):db.customOriginalResources?.[f]??file(f);
+const quickPaletteParseCache=new Map();
+function quickPaletteTree(f,source){
+ if(quickPaletteParseCache.get(f)?.source!==source)quickPaletteParseCache.set(f,{source,tree:parseKv(source)});
+ return quickPaletteParseCache.get(f).tree
+}
+function quickPaletteSchemeOwner(selectEntry){
+ const visit=(f,seen=new Set())=>{
+  if(seen.has(f)||typeof file(f)!=='string')return null;const source=quickPaletteSource(f),next=new Set([...seen,f]);
+  let t;try{t=quickPaletteTree(f,source)}catch(e){return null}
+  const picked=selectEntry(t);
+  if(picked){if(f===SCHEME&&source!==file(f)){const effective=selectEntry(tree(f));if(effective)return {f,source:file(f),...effective}}return {f,source,...picked}}
+  for(const entry of t.entries.filter(x=>x.type==='base')){const p=quickPalettePath(f,entry.path),owner=p&&visit(p,next);if(owner)return owner}
+  return null
+ };
+ return visit(SCHEME)||(()=>{const picked=selectEntry(tree(SCHEME));return picked?{f:SCHEME,source:file(SCHEME),...picked}:null})()
+}
+function quickPaletteOwner(name){
+ return quickPaletteSchemeOwner(t=>{
+  for(const section of ['Colors','BaseSettings']){
+   const b=findBlock(t,section),e=quickPalettePairs(b,name).at(-1);if(e)return {b,e,key:e.key,section}
+  }return null
+ })
+}
+function quickPaletteColorValue(name){
+ // The effective root already contains every untouched inherited value. Resolve
+ // imported semantic overrides through their actual #base owners after edits.
+ if(!db?.customResources?.length||!/^(?:bh_|QualityColor|ItemRarity|hud_crosshair_)/i.test(String(name)))return '';
+ return quickPaletteOwner(name)?.e.value||''
+}
+function quickPaletteRgba(value){
+ for(let i=0;i<12;i++){
+  const s=String(value||'').trim();if(/^\d+\s+\d+\s+\d+(?:\s+\d+)?$/.test(s)){
+   const a=s.split(/\s+/).map(Number);if(a.every(n=>n>=0&&n<=255))return [...a.slice(0,3),a[3]??255];break
+  }
+  const owner=quickPaletteOwner(s);if(!owner)break;value=owner.e.value
+ }
+ return null
+}
+function quickPaletteWrite(f,b,key,value,source=file(f)){
+ if(!clean(key)||!clean(String(value),512))throw Error('Use a single valid native value.');
+ const e=quickPalettePairs(b,key).at(-1),v='"'+String(value)+'"',hasOther=b.entries.some(x=>x.type==='pair'&&x.key.toLowerCase()===key.toLowerCase());
+ const next=e?source.slice(0,e.start)+v+source.slice(e.end):source.slice(0,b.close)+'\n\t"'+key+'"\t'+v+(hasOther?'\t[$WIN32]':'')+'\n'+source.slice(b.close);
+ parseKv(next);S.files[f]=next
+}
+function quickPaletteReferenceText(){
+ const known=[pfile,afile,quickPaletteMedic,'scripts/hudanimations_tf.txt','scripts/hudanimations_custom.txt'];
+ const paths=new Set([...known,...(db.customResources||[]).filter(f=>/hudplayerhealth|hudammoweapons|hudmediccharge|hudanimations.*\.txt$/i.test(f))]);
+ return [...paths].map(f=>typeof file(f)==='string'?file(f):'').join('\n')
+}
+function quickPaletteField(f,id,key,fallback=''){
+ if(!Object.hasOwn(db.files,f))return null;const b=findBlock(tree(f),id);if(!b)return null;
+ const actual=key==='fgcolor'?['fgcolor_override','fgcolor'].find(k=>quickPalettePairs(b,k).length)||'fgcolor_override':key;
+ const e=quickPalettePairs(b,actual).at(-1);return {f,id,key:actual,value:e?.value||fallback}
+}
+function quickPaletteQualityNames(){
+ const names=new Map(),collect=t=>{for(const section of ['Colors','BaseSettings']){
+  const b=findBlock(t,section);for(const e of b?.entries||[])if(e.type==='pair'&&quickPaletteWindows(e)&&/^(?:QualityColor|ItemRarity).+/i.test(e.key)&&!names.has(e.key.toLowerCase()))names.set(e.key.toLowerCase(),e.key)
+ }};
+ const visited=new Set(),walk=f=>{
+  if(visited.has(f)||typeof file(f)!=='string')return;visited.add(f);
+  let t;try{t=quickPaletteTree(f,quickPaletteSource(f))}catch(e){return}
+  collect(t);for(const e of t.entries.filter(x=>x.type==='base')){const p=quickPalettePath(f,e.path);if(p)walk(p)}
+ };
+ walk(SCHEME);collect(tree(SCHEME));return [...names.values()]
+}
+function quickPaletteQualityLabel(name){
+ const quality=/^QualityColor/i.test(name),suffix=name.replace(/^(?:QualityColor|ItemRarity)/i,'').replace(/_/g,' ').replace(/([a-z0-9])([A-Z])/g,'$1 $2');
+ return (quality?'Quality: ':'Rarity: ')+suffix
+}
+function quickPaletteRows(){
+ const result=[],source=quickPaletteReferenceText();
+ const aliasNames=new Set();
+ for(const [section,entries] of Object.entries(quickPaletteGroups)){
+  for(const [alias,label] of entries){
+   const owner=quickPaletteOwner(alias),used=new RegExp('(?:^|[^A-Za-z0-9_])'+alias+'(?:$|[^A-Za-z0-9_])','i').test(source);
+   if(owner&&used&&quickPaletteRgba(owner.e.value)){result.push({section,id:alias,label,alias,value:owner.e.value,owner:owner.f});aliasNames.add(alias.toLowerCase())}
+  }
+ }
+ for(const alias of quickPaletteQualityNames()){
+  const owner=quickPaletteOwner(alias);if(!owner||!quickPaletteRgba(owner.e.value))continue;
+  result.push({section:'Item quality / rarity',id:alias,label:quickPaletteQualityLabel(alias),alias,value:owner.e.value,owner:owner.f,variant:/greyedout|shadow/i.test(alias)})
+ }
+ const add=(section,id,label,fields)=>{
+  // Imported semantic names are already editable at their actual scheme owner.
+  const targets=fields.map(a=>quickPaletteField(...a)).filter(t=>t&&!aliasNames.has(t.value.toLowerCase()));
+  if(!targets.length)return;
+  result.push({section,id,label,targets,value:targets[0].value})
+ };
+ add('Health','health-number','Health number',[[pfile,'PlayerStatusHealthValue','fgcolor','TanDark']]);
+ add('Health','health-maximum','Maximum health',[[pfile,'PlayerStatusMaxHealthValue','fgcolor','TanDark']]);
+ add('Health','health-shadow','Health number shadow',[[pfile,'PlayerStatusHealthValueShadow','fgcolor','Black']]);
+ add('Health','health-low-warning','Low-health image warning',[[pfile,'HudPlayerHealth','HealthDeathWarningColor','HUDDeathWarning']]);
+ add('Ammo','ammo-main','Clip / no-clip numbers',['AmmoInClip','AmmoNoClip'].map(id=>[afile,id,'fgcolor','TanLight']));
+ add('Ammo','ammo-reserve','Reserve ammo',[[afile,'AmmoInReserve','fgcolor','TanLight']]);
+ add('Ammo','ammo-main-shadow','Clip / no-clip shadows',['AmmoInClipShadow','AmmoNoClipShadow'].map(id=>[afile,id,'fgcolor','Black']));
+ add('Ammo','ammo-reserve-shadow','Reserve shadow',[[afile,'AmmoInReserveShadow','fgcolor','TransparentBlack']]);
+ add('Uber / charge','charge-label','Charge percentage',[[quickPaletteMedic,'ChargeLabel','fgcolor','TanLight']]);
+ add('Uber / charge','charge-count','Vaccinator count',[[quickPaletteMedic,'IndividualChargesLabel','fgcolor','TanLight']]);
+ add('Uber / charge','charge-fill','Standard charge meter fill',[[quickPaletteMedic,'ChargeMeter','fgcolor_override','ProgressBar.FgColor']]);
+ add('Uber / charge','charge-bg','Charge meter background',['ChargeMeter','ChargeMeter1','ChargeMeter2','ChargeMeter3','ChargeMeter4'].map(id=>[quickPaletteMedic,id,'bgcolor_override','ProgressBar.BgColor']));
+ return result
+}
+function setQuickPaletteColor(id,rgba){
+ if(!Array.isArray(rgba)||rgba.length!==4||!rgba.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Invalid RGBA color.');
+ const row=quickPaletteRows().find(r=>r.id===id);if(!row)throw Error('Native color control no longer exists.');
+ const value=rgba.join(' ');
+ if(row.alias){const owner=quickPaletteOwner(row.alias);if(!owner)throw Error('Missing native color owner.');quickPaletteWrite(owner.f,owner.b,owner.key,value,owner.source)}
+ else for(const t of row.targets){const b=findBlock(tree(t.f),t.id);quickPaletteWrite(t.f,b,t.key,value)}
+}
+function quickPaletteFontOwner(name,key='tall'){
+ const h=canvas?.height||Number(S.screen?.split('x')[1])||1080;
+ return quickPaletteSchemeOwner(t=>{
+  const group=childBlocks(findBlock(t,'Fonts')).find(b=>b.name.toLowerCase()===String(name).toLowerCase()&&quickPaletteWindows(b));
+  const b=childBlocks(group).filter(quickPaletteWindows).find(v=>{const [a,z]=String(quickPalettePairs(v,'yres').at(-1)?.value||'0 99999').split(/\s+/).map(Number);return h>=a&&h<=z});
+  const e=quickPalettePairs(b,key).at(-1);return e?{b,e,key:e.key}:null
+ })
+}
+function quickPaletteFontValue(name,key){
+ if(!db?.customResources?.length||!/^bh_/i.test(String(name)))return '';
+ return quickPaletteFontOwner(name,key)?.e.value||''
+}
+function quickPaletteFonts(){
+ const specs=[['Health','health-font','Health number',[pfile,'PlayerStatusHealthValue'],[pfile,'PlayerStatusHealthValueShadow']],['Health','maximum-font','Maximum health',[pfile,'PlayerStatusMaxHealthValue']],['Ammo','main-ammo-font','Clip / no-clip',[afile,'AmmoInClip'],[afile,'AmmoNoClip'],[afile,'AmmoInClipShadow'],[afile,'AmmoNoClipShadow']],['Ammo','reserve-font','Reserve',[afile,'AmmoInReserve'],[afile,'AmmoInReserveShadow']],['Uber / charge','charge-font','Charge percentage',[quickPaletteMedic,'ChargeLabel']],['Uber / charge','count-font','Vaccinator count',[quickPaletteMedic,'IndividualChargesLabel']]];
+ return specs.map(([section,id,label,...targets])=>({section,id,label,targets:targets.map(([f,id])=>quickPaletteField(f,id,'font')).filter(t=>t?.value)})).filter(r=>r.targets.length)
+}
+function setQuickPaletteFont(id,name){
+ const row=quickPaletteFonts().find(r=>r.id===id);if(!row||!quickPaletteFontOwner(name,'tall'))throw Error('Choose an actual native font alias.');
+ for(const t of row.targets)quickPaletteWrite(t.f,findBlock(tree(t.f),t.id),'font',name)
+}
+function setQuickPaletteFontSize(name,n){
+ if(!Number.isInteger(n)||n<1||n>250)throw Error('Font size must be 1–250.');
+ const owner=quickPaletteFontOwner(name,'tall');if(!owner)throw Error('Missing native font size.');
+ quickPaletteWrite(owner.f,owner.b,owner.key,n,owner.source)
+}
+function quickPaletteRestorePair(f,b,key,baseline,source=file(f)){
+ const current=quickPalettePairs(b,key).at(-1);
+ if(baseline!==undefined){if(current?.value!==baseline)quickPaletteWrite(f,b,key,baseline,source);return}
+ if(!current)return;
+ // Remove only this effective pair when it did not exist in the imported baseline.
+ const before=source.slice(b.start,current.start),m=before.match(/(?:"([^"\r\n]+)"|([^\s{}"]+))\s*$/);
+ if(!m||(m[1]||m[2]).toLowerCase()!==key.toLowerCase())throw Error('Cannot safely reset this native field.');
+ let end=current.end;
+ if(current.condition){const cond=source.slice(end).match(/^\s*\[[^\]]+\]/);if(!cond||cond[0].trim()!==current.condition.trim())throw Error('Cannot safely reset this native condition.');end+=cond[0].length}
+ const next=source.slice(0,b.start+m.index)+source.slice(end);parseKv(next);S.files[f]=next
+}
+function resetQuickPaletteField(t){
+ const b=findBlock(tree(t.f),t.id),base=findBlock(parseKv(db.files[t.f]),t.id);
+ if(!b||!base)return;quickPaletteRestorePair(t.f,b,t.key,quickPalettePairs(base,t.key).at(-1)?.value)
+}
+function resetQuickPaletteGroup(section){
+ if(!Object.hasOwn(quickPaletteGroups,section))throw Error('Unknown palette group.');
+ const rows=quickPaletteRows().filter(r=>r.section===section),fontRows=quickPaletteFonts().filter(r=>r.section===section);
+ for(const r of rows){
+  if(r.alias){const owner=quickPaletteOwner(r.alias);if(!owner)continue;const baseline=db.customOriginalResources?.[owner.f]??db.files[owner.f],base=findBlock(parseKv(baseline),owner.section)||findBlock(parseKv(db.files[owner.f]),owner.section);quickPaletteRestorePair(owner.f,owner.b,owner.key,quickPalettePairs(base,owner.key).at(-1)?.value,owner.source)}
+  else for(const t of r.targets)resetQuickPaletteField(t)
+ }
+ for(const r of fontRows)for(const t of r.targets)resetQuickPaletteField(t);
+ if(section==='Health'){const t=quickPaletteField(pfile,'HudPlayerHealth','HealthDeathWarning');if(t)resetQuickPaletteField(t)}
+}
+function resetQuickPaletteSharedFontSize(name){
+ const owner=quickPaletteFontOwner(name,'tall');if(!owner)throw Error('Missing native font size.');
+ const root=parseKv(db.customOriginalResources?.[owner.f]??db.files[owner.f]),effective=parseKv(db.files[owner.f]);
+ const pick=t=>{const group=childBlocks(findBlock(t,'Fonts')).find(b=>b.name.toLowerCase()===name.toLowerCase()&&quickPaletteWindows(b));return childBlocks(group).find(v=>v.name===owner.b.name&&v.condition===owner.b.condition)};
+ const base=pick(root)||pick(effective),value=quickPalettePairs(base,'tall').at(-1)?.value;
+ if(value===undefined)throw Error('No matching baseline font height.');quickPaletteRestorePair(owner.f,owner.b,owner.key,value,owner.source)
+}
+const quickPaletteExpanded=new Set(['Health']);
+function mountQuickPalette(host){
+ host.append(title('Health / ammo / Uber / Inventory palettes'),hint('Native controls only. Imported semantic colors edit their actual #base definitions where present; shared font aliases affect every panel using that alias. Full-charge and warning pulse timing and event colors are in Animations.'));
+ const colors=quickPaletteRows(),fontsNow=quickPaletteFonts();
+ for(const section of Object.keys(quickPaletteGroups)){
+  const group=el('details');group.open=quickPaletteExpanded.has(section);group.ontoggle=()=>{if(group.open)quickPaletteExpanded.add(section);else quickPaletteExpanded.delete(section)};group.append(el('summary',section));
+  const variants=section==='Item quality / rarity'?el('details'):null;
+  if(variants){variants.open=quickPaletteExpanded.has('Inventory variants');variants.ontoggle=()=>{if(variants.open)quickPaletteExpanded.add('Inventory variants');else quickPaletteExpanded.delete('Inventory variants')};variants.append(el('summary','Greyed-out / shadow variants'))}
+  for(const r of colors.filter(x=>x.section===section)){
+   const a=quickPaletteRgba(r.value)||[255,255,255,255],hex='#'+a.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join(''),set=(c,alpha)=>change(()=>setQuickPaletteColor(r.id,[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)).concat(alpha)));
+   const color=input(hex,c=>set(c,a[3]),'color'),alpha=input(a[3],n=>set(hex,n),'number',0,255);color.setAttribute('aria-label',r.label+' color');alpha.setAttribute('aria-label',r.label+' alpha');
+   const fieldset=field(r.label,add(el('span',null,'pick'),color,alpha));fieldset.title=r.owner?r.owner+' / '+r.alias:r.targets.map(t=>t.f+' / '+t.id+' / '+t.key).join('\n');
+   if(section==='Item quality / rarity'){
+    const sample=el('span',r.label+' item sample');sample.style.display='block';sample.style.color='rgba('+a.slice(0,3).join(',')+','+a[3]/255+')';sample.style.background='#282522';sample.style.padding='3px 6px';sample.style.borderRadius='3px';fieldset.append(sample)
+   }
+   (r.variant&&variants?variants:group).append(fieldset);
+  }
+  if(variants&&colors.some(r=>r.section===section&&r.variant))group.append(variants);
+  for(const r of fontsNow.filter(x=>x.section===section)){
+   const name=r.targets[0].value,choices=[...new Set([name,...fonts()])],owner=quickPaletteFontOwner(name,'tall');
+   group.append(field(r.label+' font',select(choices,name,v=>change(()=>setQuickPaletteFont(r.id,v)))));
+   if(owner){const h=px(owner.e.value);if(h>=1&&h<=250)group.append(field(r.label+' shared font size',input(h,n=>change(()=>setQuickPaletteFontSize(name,n)),'number',1,250)),btn('Reset '+name+' shared size',()=>{if(confirm('Reset shared font size '+name+'? Every panel using this alias will change.'))change(()=>resetQuickPaletteSharedFontSize(name),'Shared font size reset.')}))}
+  }
+  if(section==='Health'){
+   const t=quickPaletteField(pfile,'HudPlayerHealth','HealthDeathWarning');
+   if(t)group.append(field('Low-health threshold (%)',input(Math.round(px(t.value)*100),n=>change(()=>quickPaletteWrite(t.f,findBlock(tree(t.f),t.id),t.key,n/100)),'number',0,100)));
+   group.append(hint('Retail TF2 sets normal/overheal image tint in code. Low-health warning color and threshold are native; imported animation colors are shown when they exist.'))
+  }else if(section==='Ammo')group.append(hint('Stock low-ammo image starts red in game code. Imported semantic low-ammo animation colors are editable above.'));
+  else if(section==='Uber / charge')group.append(hint('Vaccinator segment fill uses runtime white/grey states. Standard charge colors and existing imported charged-event colors are editable.'));
+  else group.append(hint('Only named quality and rarity colors present in the selected native scheme are listed; game-defined qualities and item data are unchanged. Samples show the current color, not a live inventory item.'));
+  group.append(btn('Reset '+section+(section==='Item quality / rarity'?' colors':' colors and font choices'),()=>change(()=>resetQuickPaletteGroup(section),section+' palette reset to native baseline.'),'wide'));
+  if(section!=='Item quality / rarity')group.append(hint('Group reset restores mapped colors, threshold and font choices. Shared font heights are reset separately.'));
+  host.append(group)
+ }
+}
+
+// Quick native controls for combat, chat and optional menu panels.
+// Engine-owned color/visibility is explicitly presented as a console setting, not a fake RES override.
+const quickCombatGroups={
+ damage:{title:'Damage and healing numbers',note:'TF2 positions damage numbers over world targets. Native lifetime and fonts export; positive/negative resource colors are healing colors, not damage RGB. Damage color comes from archived console variables.',rows:[
+  ['resource/ui/huddamageaccount.res','CDamageAccountPanel','Number appearance',['PositiveColor','NegativeColor','EventColor','delta_lifetime','delta_item_font','delta_item_font_big','text_x','text_y','delta_item_x','delta_item_end_x','delta_item_start_y','delta_item_end_y']],
+  ['resource/ui/huddamageaccount.res','DamageAccountValue','Damage counter label',['font','fgcolor','fgcolor_override','xpos','ypos','wide','tall','visible']],
+  ['resource/ui/huddamageaccount.res','DamageAccountValueBG','Damage counter shadow',['font','fgcolor','fgcolor_override','xpos','ypos','wide','tall','visible']],
+  ['scripts/hudlayout.res','CDamageAccountPanel','Damage container',['xpos','ypos','wide','tall','visible']]
+ ]},
+ feed:{title:'Kill feed',note:'Real death notice layout, icon scale and local-player highlights. TF2 supplies actual deaths and event icons.',rows:[
+  ['scripts/hudlayout.res','HudDeathNotice','Death notices',['MaxDeathNotices','IconScale','LineHeight','LineSpacing','CornerRadius','RightJustify','TextFont','TeamBlue','TeamRed','IconColor','LocalPlayerColor','BaseBackgroundColor','LocalBackgroundColor','PurpleText','GreenText','xpos','ypos','wide','tall']]
+ ]},
+ chat:{title:'Chat',note:'Upper/lower moves both native chat declarations. TF2 may resize and position the input line/history at runtime; their individual source fields are still editable.',rows:[
+  ['resource/ui/basechat.res','HudChat','Chat container',['xpos','ypos','ypos_hidef','wide','tall','fgcolor','bgcolor_override']],
+  ['scripts/hudlayout.res','HudChat','HUD layout declaration',['xpos','ypos','ypos_hidef','wide','tall']],
+  ['resource/ui/basechat.res','HudChatHistory','Message history',['xpos','ypos','wide','tall','font','wrap','textAlignment','fgcolor','fgcolor_override']],
+  ['resource/ui/basechat.res','ChatInputLine','Input line (runtime repositioned)',['xpos','ypos','wide','tall','font','fgcolor','bgcolor_override']],
+  ['resource/ui/basechat.res','ChatFiltersButton','Filters button',['xpos','ypos','wide','tall','visible','font']]
+ ]},
+ target:{title:'Target ID, health and avatar',note:'The game computes name width/position and chooses spectator, avatar and health-icon visibility at runtime. These are native style/geometry fields; floating/inline health and avatar options are console settings.',rows:[
+  ['scripts/hudlayout.res','CMainTargetID','Main target panel',['ypos','tall']],
+  ['scripts/hudlayout.res','CSecondaryTargetID','Secondary target panel',['ypos','tall']],
+  ['scripts/hudlayout.res','CSpectatorTargetID','Spectator target panel',['ypos','tall']],
+  ['resource/ui/targetid.res','TargetIDBG','Target background',['wide','tall','draw_corner_width','draw_corner_height','src_corner_width','src_corner_height','drawcolor','fillcolor']],
+  ['resource/ui/targetid.res','TargetNameLabel','Target name (runtime X)',['font','font_minmode','ypos','ypos_minmode','tall','fgcolor','fgcolor_override']],
+  ['resource/ui/targetid.res','TargetDataLabel','Target data (runtime X)',['font','font_minmode','ypos','ypos_minmode','tall','fgcolor','fgcolor_override']],
+  ['resource/ui/targetid.res','AvatarImage','Avatar geometry',['wide','tall','xpos','ypos','color_outline']],
+  ['resource/ui/targetid.res','SpectatorGUIHealth','Inline health panel',['wide','tall','xpos','ypos','HealthBonusPosAdj','HealthDeathWarning','TFFont','HealthDeathWarningColor','TextColor']],
+  ['resource/ui/spectatorguihealth.res','PlayerStatusHealthImage','Health cross / fill',['xpos','ypos','wide','tall','drawcolor']],
+  ['resource/ui/spectatorguihealth.res','PlayerStatusHealthImageBG','Health background',['xpos','ypos','wide','tall','drawcolor']],
+  ['resource/ui/spectatorguihealth.res','PlayerStatusHealthValue','Health number',['xpos','ypos','wide','tall','font','fgcolor']]
+ ]},
+ menu:{title:'Main menu panels',note:'Hide optional panels using their native visible flag and an offscreen Y position (the game may force the class image visible). Restore uses the original position in the selected HUD and visibility. It does not change Steam friends, account settings or live state.',rows:[
+  ['resource/ui/mainmenuoverride.res','FriendsContainer','Friends panel',['xpos','ypos','wide','tall','visible']],
+  ['resource/ui/mainmenuoverride.res','TFCharacterImage','Class illustration',['xpos','ypos','wide','tall','visible']],
+  ['resource/ui/mainmenuoverride.res','TFLogoImage','TF2 logo',['xpos','ypos','wide','tall','visible']]
+ ]}
+};
+function quickCombatBlock(f,id,base=false){
+ try{if(!Object.hasOwn(db.files,f))return;return findBlock(base?parseKv(db.files[f]):tree(f),id)}catch{return}
+}
+function quickCombatRows(group){
+ return (quickCombatGroups[group]?.rows||[]).flatMap(([f,id,label,fields])=>{
+  const b=quickCombatBlock(f,id);if(!b)return [];
+  const keys=fields.filter(k=>pcs(b,k).length);
+  return keys.length?[{f,id,label,keys,b}]:[]
+ })
+}
+const quickNumericRanges={delta_lifetime:[.05,20],MaxDeathNotices:[0,20],IconScale:[.05,5],LineHeight:[1,100],LineSpacing:[0,100],CornerRadius:[0,30],HealthDeathWarning:[0,1],draw_corner_width:[0,100],draw_corner_height:[0,100],src_corner_width:[0,512],src_corner_height:[0,512]};
+function setQuickCombatValue(group,f,id,key,value){
+ const row=quickCombatRows(group).find(r=>r.f===f&&r.id===id&&r.keys.includes(key));
+ if(!row)throw Error('Missing or unsupported native combat field.');
+ const range=quickNumericRanges[key],raw=String(value);
+ if(range&&(!raw.trim()||!Number.isFinite(Number(raw))||Number(raw)<range[0]||Number(raw)>range[1]))throw Error('Use a number from '+range[0]+' to '+range[1]+'.');
+ if(['RightJustify','visible','wrap'].includes(key)&&!['0','1'].includes(raw))throw Error('Use On or Off.');
+ patch(f,row.b,{[key]:raw});
+}
+function resetQuickCombatGroup(group){
+ for(const row of quickCombatRows(group)){
+  const original=quickCombatBlock(row.f,row.id,true),current=quickCombatBlock(row.f,row.id);if(!original||!current)continue;
+  const values={};
+  for(const k of row.keys){const v=val(original,k);if(pcs(original,k).length&&v!==''&&v!==val(current,k))values[k]=v}
+  if(Object.keys(values).length)patch(row.f,current,values)
+ }
+}
+function applyQuickChatPreset(mode){
+ if(!['upper','lower'].includes(mode))throw Error('Invalid chat preset.');
+ const row=quickCombatRows('chat').find(r=>r.id==='HudChat'&&r.f==='resource/ui/basechat.res');
+ const raw=val(row?.b,'tall'),h=/^\d+(?:\.\d+)?$/.test(raw)?Number(raw):120;
+ const y=mode==='upper'?5:Math.max(5,Math.round(395-h));let changed=false;
+ for(const f of ['resource/ui/basechat.res','scripts/hudlayout.res']){
+  const b=quickCombatBlock(f,'HudChat');if(!b||!pcs(b,'ypos').length)continue;
+  const p={ypos:y};
+  if(pcs(b,'ypos_hidef').length){const original=quickCombatBlock(f,'HudChat',true),baseY=Number(val(original,'ypos')),highY=Number(val(original,'ypos_hidef'));const delta=Number.isFinite(baseY)&&Number.isFinite(highY)?highY-baseY:0;p.ypos_hidef=Math.max(5,y+delta)}
+  patch(f,b,p);changed=true
+ }
+ if(!changed)throw Error('Missing native chat panel.');
+}
+function setQuickMenuPanel(id,show){
+ if(!['FriendsContainer','TFCharacterImage','TFLogoImage'].includes(id)||typeof show!=='boolean')throw Error('Unsupported optional menu panel.');
+ const f='resource/ui/mainmenuoverride.res',b=quickCombatBlock(f,id),original=quickCombatBlock(f,id,true);
+ if(!b||!original||!pcs(b,'visible').length||!pcs(b,'ypos').length)throw Error('Missing menu panel fields.');
+ if(show){
+  const values={};for(const k of ['visible','ypos'])if(pcs(original,k).length&&val(original,k)!=='')values[k]=val(original,k);
+  if(!Object.keys(values).length)throw Error('Missing source panel settings.');patch(f,b,values)
+ }else patch(f,b,{visible:'0',ypos:'9999'})
+}
+const quickFieldLabels={PositiveColor:'Healing gain color',NegativeColor:'Healing loss color',EventColor:'Bonus event color',delta_lifetime:'Lifetime (seconds)',delta_item_font:'Normal font',delta_item_font_big:'Large font',delta_item_x:'Delta start X',delta_item_end_x:'Delta end X',delta_item_start_y:'Delta start Y',delta_item_end_y:'Delta end Y',text_x:'Stock text X field',text_y:'Stock text Y field',MaxDeathNotices:'Maximum rows',IconScale:'Icon scale',LineHeight:'Row height',LineSpacing:'Row gap',CornerRadius:'Corner radius',RightJustify:'Right aligned',TextFont:'Notice font',TeamBlue:'BLU name color',TeamRed:'RED name color',IconColor:'Icon color',LocalPlayerColor:'Local player text',BaseBackgroundColor:'Row background',LocalBackgroundColor:'Local highlight',TFFont:'Health font',HealthDeathWarning:'Critical health threshold',HealthBonusPosAdj:'Overheal offset',xpos:'X',ypos:'Y',ypos_hidef:'High-definition Y',wide:'Width',tall:'Height',visible:'Visibility'};
+function quickCombatField(group,row,key){
+ const v=val(row.b,key),name=quickFieldLabels[key]||key,set=x=>change(()=>setQuickCombatValue(group,row.f,row.id,key,x),'Native '+name+' changed');
+ let c;
+ if(['RightJustify','visible','wrap'].includes(key))c=select([['1','On'],['0','Off']],v,set);
+ else if(/font/i.test(key))c=select([...new Set([v,...fonts()])],v,set);
+ else c=input(v,set);
+ c.setAttribute('aria-label',row.label+' '+name);
+ if(/color/i.test(key)||['TeamBlue','TeamRed','PurpleText','GreenText'].includes(key)){
+  const picker=input(asHex(v),x=>set(rgb(x,schemeAlpha(v)/255*100)),'color');picker.setAttribute('aria-label',row.label+' '+name+' picker');c=add(el('span',null,'pick'),picker,c)
+ }
+ return field(name,c)
+}
+let quickDamageColor='#ff0000',quickFeedSeconds=6;
+function quickConsoleInfo(group,host){
+ if(group==='damage'){
+  const output=el('pre'),color=input(quickDamageColor,v=>{quickDamageColor=v;refresh();render()},'color');
+  const refresh=()=>{const p=[1,3,5].map(i=>parseInt(quickDamageColor.slice(i,i+2),16));output.textContent='hud_combattext_red '+p[0]+'\nhud_combattext_green '+p[1]+'\nhud_combattext_blue '+p[2]};
+  refresh();host.append(title('Actual damage RGB (in-game console)'),hint('Copy these supported native console commands into TF2 to change the hit-number color. This does not edit your settings or add a CFG to the HUD export.'),field('Damage color',color),output)
+ }else if(group==='feed'){
+  const output=el('pre','hud_deathnotice_time '+quickFeedSeconds);
+  host.append(title('Actual notice lifetime (in-game console)'),hint('TF2 controls notice duration with a native console setting. This copyable command does not create or modify any configuration.'),field('Notice duration (seconds)',input(quickFeedSeconds,v=>{quickFeedSeconds=v;output.textContent='hud_deathnotice_time '+v},'number',0,30)),output);
+ }else if(group==='target'){
+  host.append(title('Actual in-game display options'),hint('These archived console settings are controlled by TF2, not exported resource flags. Enter a chosen value in the game console.'),
+   el('pre','tf_hud_target_id_show_avatars 0  // Off\ntf_hud_target_id_show_avatars 1  // Everyone\ntf_hud_target_id_show_avatars 2  // Friends only\n\ntf_hud_target_id_disable_floating_health 0  // Floating health\ntf_hud_target_id_disable_floating_health 1  // Inline health'))
+ }
+}
+function quickCombatSample(group){
+ const sample=el('div',null,'fields'),style=(n,s)=>{Object.assign(n.style,s);return n};
+ const label=s=>style(el('div',s),{padding:'6px',fontWeight:'bold'});
+ const get=(f,id,k,d='')=>val(quickCombatBlock(f,id),k,d);
+ if(group==='damage'){
+  const f='resource/ui/huddamageaccount.res',id='CDamageAccountPanel';
+  const lines=row(style(label('-84'),{color:quickDamageColor}),style(label('+42'),{color:css(get(f,id,'PositiveColor'),'#00ff00')}),style(label('-12'),{color:css(get(f,id,'NegativeColor'),'#f00')}));
+  sample.append(hint('Illustrative damage/healing values; not actual world placement.'),lines)
+ }else if(group==='feed'){
+  const f='scripts/hudlayout.res',id='HudDeathNotice',v=k=>get(f,id,k);
+  const count=Math.max(0,Math.min(4,Number(v('MaxDeathNotices'))||0)),radius=clamp(Number(v('CornerRadius'))||0,0,20),gap=clamp(Number(v('LineSpacing'))||0,0,24),h=clamp(Number(v('LineHeight'))||16,8,50),icon=clamp((Number(v('IconScale'))||.35)*30,6,56);
+  sample.style.gap=gap+'px';
+  for(let i=0;i<count;i++){
+   const line=row(style(el('span',i===1?'YOU':'Sniper'),{color:css(v(i===1?'LocalPlayerColor':'TeamBlue'),'#91c7ff')}),style(el('span','→'),{fontSize:icon+'px',color:css(v('IconColor'),'#ddd')}),style(el('span','Heavy'),{color:css(v('TeamRed'),'#f77')}));
+   style(line,{background:css(v(i===1?'LocalBackgroundColor':'BaseBackgroundColor'),'#322e2c'),borderRadius:radius+'px',minHeight:h+'px',padding:'2px 6px',justifyContent:v('RightJustify')==='1'?'flex-end':'flex-start'});sample.append(line)
+  }
+  if(!count)sample.append(hint('No notice rows selected.'));
+ }else if(group==='chat'){
+  const b=quickCombatBlock('resource/ui/basechat.res','HudChat'),y=val(b,'ypos','275'),upper=/^\d+$/.test(y)?Number(y)<200:y==='r475';
+  sample.append(style(el('div',upper?'[ Chat above ]':'[ Chat below ]'),{height:'56px',display:'flex',alignItems:upper?'flex-start':'flex-end',color:'#ddd',background:'#242424',padding:'6px'}),hint('Sample position: '+y));
+ }else if(group==='target'){
+  const f='resource/ui/targetid.res',bg=quickCombatBlock(f,'TargetIDBG'),radius=clamp(Number(val(bg,'draw_corner_width','5')),0,20);
+  sample.append(style(label('125  ·  Scout'),{background:'#473b36',borderRadius:radius+'px',color:css('HudOffWhite','#eee')}),hint('Indicative inline health sample only. Actual health/status and avatar visibility remain dynamic.'))
+ }else return sample;
+ return sample
+}
+function mountQuickCombat(host){
+ host.replaceChildren(el('h2','Quick combat and menu controls'),hint('Quick native settings for the selected stock or imported HUD. Missing custom fields are omitted. Changes are undoable and included in normal native HUD export.'));
+ for(const [group,config] of Object.entries(quickCombatGroups)){
+  const section=el('section',null,'fields');section.append(title(config.title),hint(config.note),quickCombatSample(group));
+  if(group==='chat')section.append(row(btn('Upper chat',()=>change(()=>applyQuickChatPreset('upper'),'Chat moved up')),btn('Lower chat',()=>change(()=>applyQuickChatPreset('lower'),'Chat moved down'))));
+  for(const r of quickCombatRows(group)){
+   const fields=el('div',null,'grid');for(const k of r.keys)fields.append(quickCombatField(group,r,k));
+   section.append(title(r.label),fileLabel(r.f+' / '+r.id),fields);
+   if(group==='menu'&&r.keys.includes('visible')&&r.keys.includes('ypos'))section.append(row(btn('Hide '+r.label,()=>change(()=>setQuickMenuPanel(r.id,false),'Optional panel hidden')),btn('Restore source '+r.label,()=>change(()=>setQuickMenuPanel(r.id,true),'Source panel restored'))))
+  }
+  quickConsoleInfo(group,section);
+  section.append(btn('Reset '+config.title,()=>{if(confirm('Restore only these '+config.title.toLowerCase()+' fields to the selected source HUD?'))change(()=>resetQuickCombatGroup(group),'Native group reset')},'wide'));host.append(section)
+ }
+}
+
+// Quick native reticle and scoped HUD animation controls. All generated art is original vector geometry.
+function quickReticleDefaults(){return {enabled:false,style:'cross',size:24,gap:5,stroke:2,color:'#ffffff',alpha:100,outline:true,outlineColor:'#111111',hit:false,hitColor:'#ef5656',hitMs:160}}
+const quickReticleStyles=['cross','dot','ring','t','x'];
+let quickHitSample=false;
+function checkQuickReticle(p){
+ if(!Object.hasOwn(p,'quickReticle'))p.quickReticle=quickReticleDefaults();
+ const q=p.quickReticle;if(!q||typeof q!=='object'||Array.isArray(q)||!['enabled','outline','hit'].every(k=>typeof q[k]==='boolean')||!quickReticleStyles.includes(q.style)||!['color','outlineColor','hitColor'].every(k=>/^#[0-9a-f]{6}$/i.test(q[k]))||!Object.entries({size:[8,80],gap:[0,28],stroke:[1,8],alpha:[0,100],hitMs:[50,500]}).every(([k,[a,b]])=>Number.isInteger(q[k])&&q[k]>=a&&q[k]<=b))throw Error('Invalid quick reticle settings.');
+}
+function paintQuickReticle(c,x,y,q,hit=false){
+ const size=hit?Math.min(96,q.size+10):q.size,half=size/2,stroke=Math.min(q.stroke,Math.max(1,half-1)),limit=Math.max(1,half-stroke/2-1),gap=Math.min(q.gap,Math.max(0,limit-stroke));
+ const style=hit?'x':q.style,fg=hit?q.hitColor:q.color;
+ c.save();c.translate(x,y);c.globalAlpha=q.alpha/100;c.lineCap='round';c.lineJoin='round';
+ if(style==='dot'){
+  const r=Math.min(limit,Math.max(stroke,half*.17));
+  if(q.outline){c.beginPath();c.arc(0,0,r+1,0,Math.PI*2);c.fillStyle=q.outlineColor;c.fill()}
+  c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.fillStyle=fg;c.fill();
+ }else{
+  c.beginPath();
+  const seg=(a,b,d,e)=>{c.moveTo(a,b);c.lineTo(d,e)};
+  if(style==='ring')c.arc(0,0,Math.max(1,limit-stroke/2),0,Math.PI*2);
+  else if(style==='x'){const a=gap/Math.SQRT2,b=limit/Math.SQRT2;for(const dx of [-1,1])for(const dy of [-1,1])seg(a*dx,a*dy,b*dx,b*dy)}
+  else{seg(-limit,0,-gap,0);seg(gap,0,limit,0);seg(0,gap,0,limit);if(style==='cross')seg(0,-limit,0,-gap)}
+  if(q.outline){c.strokeStyle=q.outlineColor;c.lineWidth=stroke+2;c.stroke()}
+  c.strokeStyle=fg;c.lineWidth=stroke;c.stroke();
+ }
+ c.restore()
+}
+const quickClassFile='resource/ui/hudplayerclass.res',quickManifest='scripts/hudanimations_manifest.txt';
+// Find only declared events in local animation resources, respecting comments and quotes.
+const quickAnimationMask=src=>src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,m=>m.replace(/[^\r\n]/g,' '));
+function quickAnimationRanges(src,event){
+ const escaped=event.replace(/[.*+?^\$\{\}()|[\]\\]/g,'\\$&'),re=new RegExp('(^|\\n)[ \\t]*event[ \\t]+'+escaped+'[ \\t\\r\\n]*\\{','gi'),out=[];
+ for(const m of quickAnimationMask(src).matchAll(re)){
+  const open=m.index+m[0].lastIndexOf('{');let depth=1,i=open+1,mode='';
+  for(;i<src.length;i++){
+   const a=src[i],b=src[i+1];
+   if(mode==='line'){if(a==='\n')mode='';continue}
+   if(mode==='block'){if(a==='*'&&b==='/'){i++;mode=''}continue}
+   if(mode==='quote'){if(a==='\\')i++;else if(a==='"')mode='';continue}
+   if(a==='/'&&b==='/'){i++;mode='line';continue}
+   if(a==='/'&&b==='*'){i++;mode='block';continue}
+   if(a==='"'){mode='quote';continue}
+   if(a==='{')depth++;else if(a==='}'&&!--depth)break
+  }
+  if(depth===0)out.push({open,close:i});
+ }
+ return out
+}
+function quickAnimationFiles(event){
+ const manifest=Object.hasOwn(db.files,quickManifest)?file(quickManifest):db.fixed[quickManifest]?new TextDecoder().decode(bytes(db.fixed[quickManifest])):'';
+ const names=[...quickAnimationMask(manifest).matchAll(/"file"\s+"([^"\r\n]+)"/gi)].map(m=>m[1].replaceAll('\\','/').toLowerCase());
+ return [...new Set(names)].filter(f=>Object.hasOwn(db.files,f)&&f.endsWith('.txt')&&quickAnimationRanges(file(f),event).length===1)
+}
+function quickEditEvent(src,name,transform){
+ const ranges=quickAnimationRanges(src,name);if(ranges.length!==1)throw Error('Ambiguous or missing native animation '+name+'.');
+ const {open,close}=ranges[0];return src.slice(0,open+1)+transform(src.slice(open+1,close))+src.slice(close)
+}
+const quickPulseTypes=[
+ ['Buffed health','HudHealthBonusPulse',['PlayerStatusHealthBonusImage'],'alpha'],
+ ['Low health','HudHealthDyingPulse',['PlayerStatusHealthBonusImage'],'alpha'],
+ ['Low ammo','HudLowAmmoPulse',['HudWeaponLowAmmoImage'],'alpha'],
+ ['Full ÜberCharge','HudMedicCharged',['ChargeLabel','ChargeMeter'],'fgcolor']
+];
+function quickPulseLines(body,targets,key){
+ const found=[];
+ const re=/^([ \t]*Animate[ \t]+)(\S+)([ \t]+)(\S+)([ \t]+)("[^"\r\n]*"|\S+)([ \t]+[^\r\n]+)$/gmi;
+ const masked=quickAnimationMask(body);
+ for(const m of body.matchAll(re))if(masked.slice(m.index,m.index+m[0].length).trim()&&targets.some(t=>t.toLowerCase()===m[2].toLowerCase())&&m[4].toLowerCase()===key)found.push({start:m.index+m[1].length+m[2].length+m[3].length+m[4].length+m[5].length,end:m.index+m[1].length+m[2].length+m[3].length+m[4].length+m[5].length+m[6].length,target:m[2].toLowerCase(),value:m[6]});
+ return found
+}
+function quickPulseOwners(event,targets,key){
+ return quickAnimationFiles(event).filter(f=>{
+  const {open,close}=quickAnimationRanges(file(f),event)[0],lines=quickPulseLines(file(f).slice(open+1,close),targets,key);
+  return targets.some(t=>lines.filter(l=>l.target===t.toLowerCase()).length>=2)
+ })
+}
+function quickPulseMode(event,targets,key){
+ const owners=quickPulseOwners(event,targets,key);if(!owners.length)return null;
+ return owners.every(f=>{const r=quickAnimationRanges(file(f),event)[0],lines=quickPulseLines(file(f).slice(r.open+1,r.close),targets,key);return targets.every(t=>new Set(lines.filter(x=>x.target===t.toLowerCase()).map(x=>x.value)).size<=1)})?'steady':'native'
+}
+function setQuickPulse(event,targets,key,mode){
+ const owners=quickPulseOwners(event,targets,key);if(!owners.length)throw Error('This installed HUD has no recognized '+event+' pulse.');
+ for(const f of owners){
+  const base=db.files[f],baseRange=quickAnimationRanges(base,event)[0],original=baseRange?quickPulseLines(base.slice(baseRange.open+1,baseRange.close),targets,key):[];
+  S.files[f]=quickEditEvent(file(f),event,body=>{
+   const lines=quickPulseLines(body,targets,key),first=new Map(),index=new Map(),edits=[];
+   for(const l of lines){if(!first.has(l.target))first.set(l.target,l.value);const i=index.get(l.target)||0;index.set(l.target,i+1);const value=mode==='steady'?first.get(l.target):original.filter(x=>x.target===l.target)[i]?.value;
+    if(value!==undefined)edits.push({...l,value})}
+   for(const e of edits.reverse())body=body.slice(0,e.start)+e.value+body.slice(e.end);return body
+  })
+ }
+}
+function nativeQuickReticles(){
+ return [quickClassFile,LAY].flatMap(f=>{
+  if(!db?.files[f])return [];
+  try{return blocks(tree(f)).map(({b})=>b).filter(b=>/crosshair/i.test(b.name)&&/label/i.test(val(b,'ControlName'))&&val(b,'font')&&val(b,'labeltext')!=='').map(b=>({f,b}))}catch{return []}
+ })
+}
+function quickExistingReticlePreview(){
+ let count=0;for(const {b} of nativeQuickReticles()){
+  if(!visibleControl(b))continue;
+  const r=localRect(b),alias=val(b,'fgcolor')+'_flash',sample=quickHitSample&&quickPaletteColorValue(alias)&&quickAnimationFiles('HitMarker').some(f=>file(f).includes(alias))?alias:'';
+  hudLabel(b,val(b,'labeltext'),r,css('TanLight'),'fgcolor_override','font',sample);count++
+ }
+ return count
+}
+function drawQuickGameplayReticle(){
+ const q=S.quickReticle||quickReticleDefaults();
+ const native=quickExistingReticlePreview();if(q.enabled)paintQuickReticle(ctx,W/2,H/2,q);
+ return q.enabled||native>0
+}
+function quickReticleTexture(q,hit){
+ const cv=document.createElement('canvas'),size=128,units=hit?Math.min(96,q.size+10):q.size;cv.width=cv.height=size;
+ const c=cv.getContext('2d');c.clearRect(0,0,size,size);c.setTransform(size/units,0,0,size/units,0,0);
+ paintQuickReticle(c,units/2,units/2,q,hit);return encodePixels(c,128,128)
+}
+function exportQuickReticle(files){
+ const q=S.quickReticle||quickReticleDefaults();if(!q.enabled&&!q.hit)return;
+ const root=parseKv(files[quickClassFile]||file(quickClassFile)).entries.find(e=>e.type==='block');
+ if(!root)throw Error('Missing native class HUD resource for reticle overlay.');
+ const panels=[];
+ for(const hit of [false,true]){
+  if(hit?!q.hit:!q.enabled)continue;
+  const panel=generatedPanel(hit?'StudioQuickHit':'StudioQuickReticle'),material=generatedMaterial(hit?'studio_quick_hit':'studio_quick_reticle'),size=hit?Math.min(96,q.size+10):q.size;
+  if(findBlock(parseKv(files[quickClassFile]||file(quickClassFile)),panel))throw Error('A native HUD control named '+panel+' already exists; remove or rename it before generating another overlay.');
+  panels.push(block(panel,{ControlName:'ImagePanel',fieldName:panel,xpos:'cs-0.5',ypos:'cs-0.5',wide:size,tall:size,zpos:200,visible:1,enabled:1,alpha:hit?0:255,scaleImage:1,mouseinputenabled:0,keyboardinputenabled:0,image:material}));
+  const path='vgui/'+material;
+  files['materials/'+path+'.vtf']=quickReticleTexture(q,hit);
+  files['materials/'+path+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "'+path+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
+  if(hit){
+   const owners=quickAnimationFiles('DamagedPlayer');if(!owners.length)throw Error('No supported DamagedPlayer event exists in the loaded native animation files.');
+   for(const f of owners)files[f]=quickEditEvent(files[f]||file(f),'DamagedPlayer',body=>body+'\n\tAnimate '+panel+' Alpha "255" Linear 0.0 0.0\n\tAnimate '+panel+' Alpha "0" Linear 0.05 '+(q.hitMs/1000).toFixed(3)+'\n');
+  }
+ }
+ const source=files[quickClassFile]||file(quickClassFile);
+ files[quickClassFile]=source.slice(0,root.close)+panels.join('')+source.slice(root.close);parseKv(files[quickClassFile])
+}
+function quickReticleNamedColor(alias,label){
+ const owner=quickPaletteOwner(alias),rgba=owner&&quickPaletteRgba(owner.e.value);if(!rgba)return null;
+ const hex='#'+rgba.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join(''),set=(color,alpha)=>change(()=>quickPaletteWrite(owner.f,owner.b,owner.key,[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).concat(alpha).join(' '),owner.source),'Native glyph color updated.');
+ return field(label,add(el('span',null,'pick'),input(hex,v=>set(v,rgba[3]),'color'),input(rgba[3],v=>set(hex,v),'number',0,255)))
+}
+function mountQuickReticle(host){
+ const q=S.quickReticle||quickReticleDefaults(),edit=(k,v)=>change(()=>{S.quickReticle={...q,[k]:v};checkQuickReticle(S)}),section=el('section',null,'quick-card');
+ section.append(el('h2','Crosshair & hitmarker'),hint("Optional native HUD overlay using original geometry. This does not change the weapon's game crosshair or crosshair cvars. Disable the stock reticle in TF2 yourself (console crosshair 0; crosshair 1 restores it) if you want just this overlay. Existing enabled native glyphs also remain visible."));
+ const check=(name,k,disabled=false)=>{const a=el('input');a.type='checkbox';a.checked=q[k];a.disabled=disabled;a.onchange=()=>edit(k,a.checked);return field(name,a)};
+ const num=(name,k,min,max)=>field(name,input(q[k],v=>edit(k,v),'number',min,max));
+ const colors=(name,k)=>field(name,input(q[k],v=>edit(k,v),'color'));
+ const owners=quickAnimationFiles('DamagedPlayer');
+ const cv=el('canvas');cv.width=192;cv.height=132;cv.style.width='192px';cv.style.maxWidth='100%';cv.style.border='1px solid #474747';cv.setAttribute('aria-label','Crosshair preview');
+ const c=cv.getContext('2d');c.fillStyle='#25292e';c.fillRect(0,0,192,132);paintQuickReticle(c,96,66,q);if(q.hit&&quickHitSample)paintQuickReticle(c,96,66,q,true);
+ section.append(cv,grid(check('Enable overlay', 'enabled'),field('Style',select([['cross','Cross'],['dot','Dot'],['ring','Ring'],['t','T'],['x','Diagonal X']],q.style,v=>edit('style',v))),num('Size (HUD units)','size',8,80),num('Gap','gap',0,28),num('Stroke','stroke',1,8),num('Opacity %','alpha',0,100),colors('Color','color'),check('Outline','outline'),colors('Outline color','outlineColor'),check('Native hitmarker','hit',!owners.length),colors('Hit color','hitColor'),num('Fade duration (ms)','hitMs',50,500)),btn(quickHitSample?'Hide hit sample':'Preview hit',()=>{quickHitSample=!quickHitSample;render()}),btn('Reset overlay',()=>change(()=>{S.quickReticle=quickReticleDefaults()},'Reticle overlay reset.'),'wide'));
+ if(!owners.length)section.append(hint('This HUD has no safely mapped DamagedPlayer event; hitmarker export is unavailable.'));else section.append(hint('Native DamagedPlayer event: '+owners.join(', ')+'. Existing event commands are preserved; the new marker fades independently. Retail runtime still needs testing.'));
+ const native=nativeQuickReticles();if(native.length){section.append(title('Existing HUD glyphs'),hint('Edit real installed glyph controls. Font choices use the installed scheme; not all characters render in custom crosshair fonts.'));for(const {f,b} of native){const d=el('details');d.append(el('summary',b.name),fileLabel(f),props(f,b,['visible','labeltext','font','fgcolor','xpos','ypos']));const alias=val(b,'fgcolor'),baseColor=quickReticleNamedColor(alias,'Native glyph color'),flashColor=quickAnimationFiles('HitMarker').some(f=>file(f).includes(alias+'_flash'))?quickReticleNamedColor(alias+'_flash','Native hit flash color'):null;if(baseColor)d.append(baseColor);if(flashColor)d.append(flashColor);section.append(d)}}
+ host.append(section)
+}
+function mountQuickAnimations(host){
+ const card=el('section',null,'quick-card');card.append(el('h2','Native pulse animations'),hint('Adjust only recognized native animation value pairs. Other commands, event timings, controls and callbacks are untouched.'));
+ let shown=0;for(const [label,event,targets,key] of quickPulseTypes){
+  const mode=quickPulseMode(event,targets,key);if(!mode)continue;shown++;
+  card.append(field(label,select([['native','Native pulse'],['steady','Steady state']],mode,v=>change(()=>setQuickPulse(event,targets,key,v),label+' animation updated.'))),hint(quickPulseOwners(event,targets,key).join(', ')));
+ }
+ if(!shown)card.append(hint('No recognized native pulse pairs were found in this installed HUD. Source remains untouched.'));
+ host.append(card)
+}
+
+// Native local imported HUD presets. No filesystem moves, generated commands or
+// remote assets. All changes remain in the editor and export as scoped RES edits.
+function quickVariantMerge(dst,src){
+ let changes=0;
+ for(const e of src.entries||[]){
+  if(e.type==='base')continue;
+  if(e.type!=='pair'&&e.type!=='block')continue;
+  const name=String(e.name??e.key??'').toLowerCase(),condition=e.condition??null;
+  const matches=(dst.entries||[]).filter(v=>v.type===e.type&&String(v.name??v.key??'').toLowerCase()===name&&(v.condition??null)===condition);
+  if(!matches.length){dst.entries.push(structuredClone(e));changes++;continue}
+  if(e.type==='block'){changes+=quickVariantMerge(matches.at(-1),e);continue}
+  for(const v of matches)if(v.value!==e.value){v.value=e.value;changes++}
+ }
+ return changes
+}
+function quickVariantResource(current,preset){
+ const dst=parseKv(current),src=parseKv(preset),roots=dst.entries.filter(e=>e.type==='block'),over=src.entries.filter(e=>e.type==='block');
+ if(!roots.length||!over.length)throw Error('Preset has no resolved native resource controls.');
+ let changed=0;
+ if(roots.length===1&&over.length===1)changed=quickVariantMerge(roots[0],over[0]);else changed=quickVariantMerge(dst,src);
+ const text=changed?serializeKv(dst):current;parseKv(text);return {text,changed}
+}
+function applyQuickVariant(id){
+ const plan=(db.customVariants||[]).find(v=>v.id===id);if(!plan)throw Error('This preset is not available in the imported HUD.');
+ const pending=new Map();let changed=0;
+ for(const t of plan.targets){
+  if(!Object.hasOwn(db.files,t.source)||!Object.hasOwn(db.files,t.wrapper)||!t.source.endsWith('.res')||!t.wrapper.endsWith('.res'))throw Error('A preset resource is unavailable. Reimport the selected HUD.');
+  const result=quickVariantResource(pending.get(t.wrapper)??file(t.wrapper),file(t.source));pending.set(t.wrapper,result.text);changed+=result.changed
+ }
+ if(!changed)return {changed:0,files:0};let files=0;
+ for(const [path,text] of pending)if(text!==file(path)){S.files[path]=text;files++}
+ return {changed,files}
+}
+function mountQuickVariants(host){
+ const variants=db.customVariants||[];if(!variants.length)return false;
+ host.append(title('Imported HUD presets'),hint('Native presets found in this HUD’s own local files. Apply a preset to its affected native controls in one undoable edit; no game or configuration files are moved. Presets that need unavailable scripts, media, or engine effects are not copied as those effects. Use Undo to restore your prior design.'));
+ for(const v of variants){const card=el('div',null,'group'),name=title(v.label),files=[...new Set(v.targets.map(t=>t.wrapper))];card.append(name,hint(`${files.length} native resource${files.length===1?'':'s'}`));const apply=btn('Apply preset',()=>{change(()=>{const result=applyQuickVariant(v.id);if(!result.changed)throw Error('Preset already matches this design.')},'Applied '+v.label)},'wide');apply.title=files.join('\n');card.append(apply);host.append(card)}
+ return true
+}
+
+// First-class native customization hub; all choices edit the same design and normal export.
+let quickCustomizeSection='palette';
+const quickCustomizeSections=[['palette','Health / ammo / Uber'],['combat','Combat & chat'],['reticle','Crosshair & hitmarker'],['animation','Animations'],['variants','Imported HUD presets'],['design','Design presets A–D']];
+function quickPresetKey(slot){return storageKey+':quick-preset:'+slot}
+function quickPresetLabels(){try{const data=JSON.parse(localStorage.getItem(storageKey+':quick-labels')||'{}');return data&&typeof data==='object'?data:{}}catch{return {}}}
+async function saveQuickPreset(slot){
+ if(moving||draft)throw Error('Finish the current edit before saving a design preset.');
+ if(!['A','B','C','D'].includes(slot))throw Error('Invalid preset slot.');
+ const key=quickPresetKey(slot),previous=await largeProject(key);
+ if(previous&&!confirm('Replace design preset '+slot+' with the current design?'))return;
+ validate(S,true);await largeProject(key,JSON.stringify(snapshot()));
+ try{const labels=quickPresetLabels();labels[slot]=S.hudName+' · '+new Date().toLocaleDateString();localStorage.setItem(storageKey+':quick-labels',JSON.stringify(labels))}catch{}
+ noticeStudio('Saved design preset '+slot+' in this browser.');render()
+}
+async function loadQuickPreset(slot){
+ if(moving||draft)throw Error('Finish the current edit before loading a design preset.');
+ if(!['A','B','C','D'].includes(slot))throw Error('Invalid preset slot.');
+ const source=await largeProject(quickPresetKey(slot));if(!source)throw Error('Design preset '+slot+' is empty.');
+ const design=JSON.parse(source);validate(design,true);
+ change(()=>{S=design;clearPageSelection()},'Loaded design preset '+slot+'. Undo to restore.')
+}
+function mountQuickDesignPresets(host){
+ const labels=quickPresetLabels(),section=el('section',null,'quick-card');section.append(el('h2','Design presets A–D'),hint('Save up to four independent design snapshots for this local asset source. These are editor snapshots, not the in-game loadout presets. Loading is one undoable edit; nothing is written to TF2.'));
+ for(const slot of ['A','B','C','D']){
+  const card=el('div',null,'sample');card.append(title('Preset '+slot),hint(labels[slot]||'Not saved here yet.'),row(btn('Save current',()=>saveQuickPreset(slot).catch(warn)),btn('Load preset',()=>loadQuickPreset(slot).catch(warn))));section.append(card)
+ }
+ host.append(section)
+}
+function mountQuickCustomize(host){
+ const wrap=el('div',null,'quick-wrap');
+ wrap.append(el('h2','Quick Customize'),hint('Fast native settings for this stock or imported HUD. Every mapped change participates in Undo, autosave and the normal HUD ZIP export. Missing or engine-controlled features are labeled instead of pretending they work.'));
+ const menuBar=el('div',null,'quick-categories');
+ for(const [id,label] of quickCustomizeSections){const b=btn(label,()=>{quickCustomizeSection=id;render()},quickCustomizeSection===id?'active':'');b.setAttribute('aria-pressed',String(quickCustomizeSection===id));menuBar.append(b)}
+ wrap.append(menuBar,row(btn('View Gameplay',()=>switchPage('Gameplay')),btn('View Main Menu',()=>switchPage('Menu'))));
+ const body=el('div',null,'quick-body');
+ if(quickCustomizeSection==='palette')mountQuickPalette(body);
+ else if(quickCustomizeSection==='combat')mountQuickCombat(body);
+ else if(quickCustomizeSection==='reticle')mountQuickReticle(body);
+ else if(quickCustomizeSection==='animation')mountQuickAnimations(body);
+ else if(quickCustomizeSection==='variants'){if(!mountQuickVariants(body))body.append(el('h2','Imported HUD presets'),hint('No validated local native variants are included in this asset source. Re-select the installed HUD to discover available local presets.'))}
+ else mountQuickDesignPresets(body);
+ wrap.append(body);host.append(wrap)
+}
+
 function drawMenu(cleanView){
  if(scene==='Pause'){drawGame(true);showGraphics('Pause')}else{
    if(globalThis.__studioAssetPack)drawNativeMenuBackdrop();else if(usesShowcaseMap())cover(art.stage,-W*.62,-H*.89,W*2.24,H*2.24);else box(0,0,W,H,'#252421');
@@ -3519,7 +4151,7 @@ function inspectLayer(){
   }
   if(l[3]==='feed')right.append(title('Notices'),props(f,b,['MaxDeathNotices','LineHeight','LineSpacing','RightJustify','TextFont','TeamBlue','TeamRed','IconColor','BaseBackgroundColor']));
   if(l[3]==='target')detail.append(hint('Drag vertically. TF2 centers the panel and fits its width to the player name.'));
-  else if(l[3]==='cross')detail.append(hint('Preview uses TF2’s default.vtf at scale 32. The active weapon and crosshair settings control the in-game reticle.'));
+  else if(l[3]==='cross')detail.append(hint('Stock weapon reticle is controlled by TF2. Quick Customize adds an optional native HUD overlay or edits existing glyphs.'),btn('Crosshair & hitmarker settings',()=>{quickCustomizeSection='reticle';go('Customize')},'wide'));
   else if(meterKinds.includes(l[3]))detail.append(hint('Choose the weapon/item variant in Properties. Preview values are samples; TF2 supplies actual charge and counts.'));
   else if(fixed)detail.append(hint('TF2 positions damage numbers over the target.'));
   else detail.append(hint('Drag visible panels to move them. TF2 controls live values and when panels appear.'));
@@ -3589,11 +4221,11 @@ function render(){
  $('spacing').value=S.step;$('hudName').value=S.hudName;
  for(const k of ['grid','snap']){$(k).className=S[k]?'active':'';$(k).setAttribute('aria-pressed',String(S[k]))}
  for(const n of [left,right,detail,$('nav'),$('options')])n.replaceChildren();
- $('title').textContent=tab==='Menu & pause'?stockNames[sel]:tab==='Layers'?(activeArt()?.name||'Artwork'):tab==='Colors'?'Color Scheme':pageNames[tab]||tab;$('size').value=S.screen;
+ $('title').textContent=tab==='Menu & pause'?stockNames[sel]:tab==='Layers'?(activeArt()?.name||'Artwork'):tab==='Colors'?'Color Scheme':tab==='Customize'?'Quick Customize':pageNames[tab]||tab;$('size').value=S.screen;
  $('undo').disabled=!historyBack.length;$('redo').disabled=!future.length;
  if(tab==='Layers'){if(!activeArt())sel=S.graphics.findLastIndex(g=>g.scene===scene)}else if(sel<0||sel>=({Buttons:S.buttons.length,Players:5,Gameplay:game.length,'Menu & pause':menu.length}[tab]||stockPages[tab]?.length||1))sel=0;
  drawPages();
- if(pageSelection!==null)inspectPageSelection();else if(tab==='Layers')layersPanel();else if(tab==='Buttons')buttonPage();else if(tab==='Players')players();else if(tab==='Background')background();else if(tab==='Colors')scheme();else if(tab==='Typography')fontPage();else if(tab==='Resources')resources();else if(tab==='Screens')mountVisualResources(detail);else if(tab==='Text')mountLocalization(detail);else if(stockPages[tab])inspectStockPage();else inspectLayer();workspace();applyDockLayout();$('count').textContent=pageNames[scene]+' / '+[...$('stack').children].filter(n=>n.category!=='folder').length+' layers';
+ if(pageSelection!==null)inspectPageSelection();else if(tab==='Layers')layersPanel();else if(tab==='Buttons')buttonPage();else if(tab==='Players')players();else if(tab==='Background')background();else if(tab==='Colors')scheme();else if(tab==='Typography')fontPage();else if(tab==='Resources')resources();else if(tab==='Screens')mountVisualResources(detail);else if(tab==='Text')mountLocalization(detail);else if(tab==='Customize')mountQuickCustomize(detail);else if(stockPages[tab])inspectStockPage();else inspectLayer();workspace();applyDockLayout();$('count').textContent=pageNames[scene]+' / '+[...$('stack').children].filter(n=>n.category!=='folder').length+' layers';
  draw();if(dirty)autosave();
 }
 function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*480/r.height]}
@@ -4741,8 +5373,8 @@ function drawPages(){
   a.setAttribute('aria-pressed',String(scene===k));n.append(a)
  }
  n.append(el('div',null,'grow'));
- for(const [name,icon] of [['Screens','window-maximize'],['Colors','circle-half-stroke'],['Typography','font'],['Text','language'],['Resources','file-code']]){
-  const a=btn(name==='Colors'?'Color Scheme':name,()=>{rememberView();go(name)},tab===name?'active':'');a.prepend(fa(icon));a.setAttribute('aria-pressed',String(tab===name));n.append(a)
+ for(const [name,icon] of [['Customize','sliders'],['Screens','window-maximize'],['Colors','circle-half-stroke'],['Typography','font'],['Text','language'],['Resources','file-code']]){
+  const a=btn(name==='Colors'?'Color Scheme':name==='Customize'?'Quick Customize':name,()=>{rememberView();go(name)},tab===name?'active':'');a.prepend(fa(icon));a.setAttribute('aria-pressed',String(tab===name));n.append(a)
  }
 }
 function normalizePage(){
