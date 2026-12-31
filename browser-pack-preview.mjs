@@ -5,21 +5,26 @@ import {parseKv,findBlock,childBlocks,getPair} from './pack-kv.mjs';
 
 const safeKey=f=>{const key=String(f).replaceAll('\\','/').replace(/^\/+/, '').toLowerCase();if(!key||key.split('/').some(v=>!v||v==='.'||v==='..'))throw Error('Invalid asset path '+f);return key};
 function checkSignal(signal){if(signal?.aborted)throw signal.reason||new DOMException('Import cancelled','AbortError')}
-export async function readTexture(vpk,key){
+export async function readTexture(vpk,key,frame){
  const buf=await vpk.read(safeKey('materials/'+key+'.vtf'));
  if(buf.length<64||buf[0]!==86||buf[1]!==84||buf[2]!==70||buf[3]!==0)throw Error('Invalid VTF '+key);
  const view=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
  const width=view.getUint16(16,true),height=view.getUint16(18,true),size=width*height;
  if(!width||!height||width>4096||height>4096)throw Error('Unsupported texture dimensions '+key);
  const format=view.getUint32(52,true),blocks=Math.ceil(width/4)*Math.ceil(height/4);
- const length=format===15?blocks*16:format===13||format===20?blocks*8:format===12||format===0?size*4:format===2||format===3?size*3:0;
+ const length=format===15?blocks*16:format===13||format===20?blocks*8:format===12||format===1||format===0?size*4:format===2||format===3?size*3:0;
  if(!length)throw Error('Unsupported VTF format '+format+' for '+key);
- if(buf.length-length<64)throw Error('Truncated texture '+key);
+ const flags=view.getUint32(20,true),frames=Math.max(1,view.getUint16(24,true)),first=view.getUint16(26,true),depth=buf.length>=65?Math.max(1,view.getUint16(63,true)):1;
+ // A 2D VTF highest-resolution mip stores every frame contiguously at the end;
+ // static preview uses its authored first frame rather than the last one.
+ const multi=frames>1&&!(flags&0x4000)&&depth===1,chosen=multi?Math.min(frames-1,Math.max(0,Number.isInteger(frame)?frame:first<frames?first:0)):0;
+ const offset=multi?buf.length-length*(frames-chosen):buf.length-length;
+ if(offset<64||offset+length>buf.length)throw Error('Truncated texture '+key);
  let data;
- if(format===15)data=decodeDXT5(buf,buf.length-length,width,height);
- else if(format===13||format===20)data=decodeDXT1(buf,buf.length-length,width,height);
- else if(format===2||format===3){const raw=buf.subarray(buf.length-length);data=new Uint8Array(size*4);for(let i=0,j=0;i<raw.length;i+=3,j+=4){data[j]=raw[i+(format===3?2:0)];data[j+1]=raw[i+1];data[j+2]=raw[i+(format===3?0:2)];data[j+3]=255}}
- else{data=buf.slice(buf.length-length);if(format===12)for(let i=0;i<data.length;i+=4)[data[i],data[i+2]]=[data[i+2],data[i]]}
+ if(format===15)data=decodeDXT5(buf,offset,width,height);
+ else if(format===13||format===20)data=decodeDXT1(buf,offset,width,height);
+ else if(format===2||format===3){const raw=buf.subarray(offset,offset+length);data=new Uint8Array(size*4);for(let i=0,j=0;i<raw.length;i+=3,j+=4){data[j]=raw[i+(format===3?2:0)];data[j+1]=raw[i+1];data[j+2]=raw[i+(format===3?0:2)];data[j+3]=255}}
+ else{data=buf.slice(offset,offset+length);if(format===12)for(let i=0;i<data.length;i+=4)[data[i],data[i+2]]=[data[i+2],data[i]];else if(format===1)for(let i=0;i<data.length;i+=4){[data[i],data[i+3]]=[data[i+3],data[i]];[data[i+1],data[i+2]]=[data[i+2],data[i+1]]}}
  return {width,height,data}
 }
 export function encodePng({width,height,data}){

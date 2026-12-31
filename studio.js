@@ -444,7 +444,7 @@ let cache=new Map();
 function tree(f){
  const s=file(f);if(cache.get(f)?.s!==s)cache.set(f,{s,v:parseKv(s)});return cache.get(f).v;
 }
-const pcs=(b,k)=>b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&!/X360|PS3|LINUX|OSX|!\$WIN/i.test(e.condition||''))||[];
+const pcs=(b,k)=>b?.entries?.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&!/X360|PS3|LINUX|OSX|!\$WIN/i.test(e.condition||''))||[];
 const val=(b,k,d='')=>pcs(b,k).at(-1)?.value??d;
 function patch(f,b,props){
  let t=file(f),ops=[],extra='';
@@ -1085,6 +1085,48 @@ function drawButton(b,rect,sample=''){
 
 // Native retail menu preview, using local stock resources and SDK runtime geometry.
 // The connected/idle sample does not expose a user's real friends, rank or party.
+
+function nativeMenuImported(){return !!globalThis.__studioAssetPack&&(/^(?:custom_)/.test(globalThis.__studioAssetPack.profileKey||'')||db.customResources?.includes(MAIN))}
+const nativePinNames=['PIN_TOPLEFT','PIN_TOPRIGHT','PIN_BOTTOMLEFT','PIN_BOTTOMRIGHT','PIN_CENTER_TOP','PIN_CENTER_RIGHT','PIN_CENTER_BOTTOM','PIN_CENTER_LEFT'];
+function nativeMenuPinCorner(value,w,h){
+ const index=/^\d$/.test(value)?+value:nativePinNames.indexOf(String(value).toUpperCase());
+ const points=[[0,0],[w,0],[0,h],[w,h],[w/2,0],[w,h/2],[w/2,h],[0,h/2]];
+ return points[index]||points[0]
+}
+function nativeMenuPinnedRect(b,parent,siblings,rects=new Map(),resolving=new Set()){
+ if(rects.has(b))return rects.get(b);
+ const rect=nativeMenuLocalRect(b,parent),target=nativeMenuValue(b,'pin_to_sibling');
+ if(!target||resolving.has(b))return rect;
+ const sibling=siblings.find(c=>c!==b&&(c.name.toLowerCase()===target.toLowerCase()||nativeMenuValue(c,'fieldName').toLowerCase()===target.toLowerCase()));
+ if(!sibling){rects.set(b,rect);return rect}
+ const next=new Set(resolving);next.add(b);
+ if(next.has(sibling))return rect;
+ const sr=nativeMenuPinnedRect(sibling,parent,siblings,rects,next),sp=nativeMenuPinCorner(nativeMenuValue(b,'pin_to_sibling_corner'),sr[2],sr[3]),own=nativeMenuPinCorner(nativeMenuValue(b,'pin_corner_to_sibling'),rect[2],rect[3]);
+ // Source sibling pins use signed offsets in the opposite direction: a negative raw Y offsets down.
+ // Anchored nonliteral offsets and runtime-dependent siblings remain an approximation.
+ const offset=k=>/^[+-]?\d+(?:\.\d+)?$/.test(nativeMenuValue(b,k))?+nativeMenuValue(b,k):0;
+ rect[0]=sr[0]+sp[0]-own[0]-offset('xpos');rect[1]=sr[1]+sp[1]-own[1]-offset('ypos');
+ rects.set(b,rect);return rect
+}
+const nativeMenuLayouts=new Map();
+function nativeMenuImportedLayout(f){
+ const src=tree(f),old=nativeMenuLayouts.get(f);
+ if(old?.src===src&&old.w===W&&old.h===H)return old;
+ const wrapper=childBlocks(src)[0],frame=wrapper&&childBlocks(wrapper).find(b=>b.name.toLowerCase()===(f===DASH?'mmdashboard':'mainmenuoverride'));
+ const viewport=frame&&nativeMenuValue(frame,'wide')!==''?nativeMenuLocalRect(frame):[0,0,W,H];
+ const rects=new Map(),parents=new Map(),rootChildren=childBlocks(wrapper);
+ function layout(siblings,parent){
+  const local=new Map();
+  for(const b of siblings){
+   const rec=b===frame?viewport:nativeMenuPinnedRect(b,parent,siblings,local);rects.set(b,rec);parents.set(b,parent);
+   layout(childBlocks(b),rec)
+  }
+ }
+ layout(rootChildren,viewport);
+ const result={f,src,w:W,h:H,wrapper,frame,viewport,rects,parents};nativeMenuLayouts.set(f,result);return result
+}
+function nativeMenuPinnedLayer(l){return nativeMenuImported()&&l&&hasControl(l)&&nativeMenuValue(info(l),'pin_to_sibling')!==''}
+
 function extraNativeMenuRows(){
  const main=[['TF2 logo','TFLogoImage','nativeImage'],['Character illustration','TFCharacterImage','nativeCharacter'],['Footer background','BackgroundFooter','nativeImage'],['Footer divider','FooterLine','nativeImage'],['Friends panel','FriendsContainer','nativeFriends'],['Rank panel','RankPanel','nativeRank'],['Rank type','CycleRankTypeButton','top'],['Notifications','Notifications_ShowButtonPanel','nativeConditional'],['Notification panel','Notifications_Panel','nativeConditional'],['Quest log','QuestLogButton','nativeConditional'],['Watch streams','WatchStreamButton','nativeConditional'],['Advanced settings','TF2SettingsButton','top'],['Help and forums','NewUserForumsButton','top'],['Achievements','AchievementsButton','top'],['Commentary','CommentaryButton','top'],['Coach players','CoachPlayersButton','top'],['Workshop','WorkshopButton','top'],['Replays','ReplayButton','top'],['Report a bug','ReportBugButton','top'],['Report player','ReportPlayerButton','nativeGameButton'],['Call vote','CallVoteButton','nativeGameButton'],['Mute players','MutePlayersButton','nativeGameButton'],['Request coach','RequestCoachButton','nativeGameButton']];
  const dashboard=[['Dashboard bar','TopBar','nativeDashboard'],['Party chat','ToggleChatButton','top'],...Array.from({length:6},(_,i)=>['Party slot '+(i+1),'PartySlot'+i,'nativeParty']),['Queue status','QueueContainer','nativeConditional'],['Join party match','JoinPartyLobbyContainer','nativeConditional']];
@@ -1092,11 +1134,17 @@ function extraNativeMenuRows(){
  // Imported native Studio artwork/button containers remain represented by their own source controls.
  const root=childBlocks(tree(MAIN))[0],seen=new Set([...menu,...rows].map(l=>l[2])),counts=new Map();
  const count=b=>{for(const child of childBlocks(b)){counts.set(child.name,(counts.get(child.name)||0)+1);count(child)}};count(root);
- const runtime=new Set(['Background','mouseoveritempanel','RankModelPanel','RankTooltipPanel','NoGCMessage','NoGCImage','RankBorder','TooltipPanel','VRBGPanel','VRModeButton','CompetitiveAccessInfoPanel','EventPromo','SafeMode','ShowPromoCodesButton','SettingsButtonSDK','TF2SettingsButtonSDK','StoreHasNewItemsImage','BackToReplaysButton','icon_generator']);
+ const runtime=new Set(['mouseoveritempanel','RankModelPanel','RankTooltipPanel','NoGCMessage','NoGCImage','RankBorder','TooltipPanel','VRBGPanel','VRModeButton','CompetitiveAccessInfoPanel','EventPromo','SafeMode','ShowPromoCodesButton','SettingsButtonSDK','TF2SettingsButtonSDK','StoreHasNewItemsImage','BackToReplaysButton','icon_generator']);
  const add=(b,kind)=>{if(!seen.has(b.name)&&counts.get(b.name)===1&&val(b,'xpos')!==''&&val(b,'wide')!==''){rows.push([b.name,MAIN,b.name,kind,'']);seen.add(b.name)}};
  const children=b=>{for(const c of childBlocks(b)){if(val(c,'ControlName'))add(c,'nativeImportedChild');children(c)}};
  for(const b of childBlocks(root)){if(seen.has(b.name)||!val(b,'ControlName'))continue;
-  const kind=runtime.has(b.name)?'nativeConditional':'nativeImported';add(b,kind);if(kind==='nativeImported')children(b)
+  const kind=b.name==='Background'?'nativeImportedBackground':runtime.has(b.name)?'nativeConditional':'nativeImported';add(b,kind);if(kind==='nativeImported')children(b)
+ }
+ if(nativeMenuImported()){
+  const dashRoot=childBlocks(tree(DASH))[0],dashCounts=new Map(),dashSeen=new Set([...menu,...rows].filter(l=>l[1]===DASH).map(l=>l[2]));
+  const countDash=b=>{for(const child of childBlocks(b)){dashCounts.set(child.name,(dashCounts.get(child.name)||0)+1);countDash(child)}};
+  const scanDash=b=>{for(const c of childBlocks(b)){if(!dashSeen.has(c.name)&&dashCounts.get(c.name)===1&&nativeMenuValue(c,'ControlName')&&nativeMenuValue(c,'wide')!==''){rows.push([c.name,DASH,c.name,'nativeImportedChild','']);dashSeen.add(c.name)}scanDash(c)}};
+  countDash(dashRoot);scanDash(dashRoot)
  }
  return rows
 }
@@ -1117,7 +1165,8 @@ function nativeMenuHere(l,page=scene){
  return val(entry,'OnlyInReplay')!=='1'&&val(entry,'OnlyWhenVREnabled')!=='1'
 }
 const nativeMenuShared=l=>nativeMenuHere(l,'Menu')&&nativeMenuHere(l,'Pause');
-const nativeMenuRuntimeMove=l=>l?.[1]===DASH&&['FindAGameButton','ResumeButton'].includes(l[2]);
+const nativeMenuDashAutoMove=l=>l?.[1]===DASH&&['FindAGameButton','ResumeButton'].includes(l[2]);
+const nativeMenuRuntimeMove=l=>nativeMenuDashAutoMove(l)||nativeMenuPinnedLayer(l);
 const nativeMenuRuntimeVisibility=l=>l?.[1]===DASH&&['QuitButton','ResumeButton','DisconnectButton'].includes(l[2]);
 function nativeMenuNum(raw,total,size=0,other=0){
  const s=String(raw||'0').trim(),m=s.match(/^(cs|rs|c|r|f|p|o)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))?((?:[+-](?:\d+(?:\.\d*)?|\.\d+))*)$/i);
@@ -1135,16 +1184,17 @@ function nativeMenuLocalRect(b,parent=[0,0,W,H]){
  return [x+nativeMenuNum(nativeMenuValue(b,'xpos'),pw,w),y+nativeMenuNum(nativeMenuValue(b,'ypos'),ph,h),w,h]
 }
 function nativeMenuParent(l){
+ if(nativeMenuImported()){const layout=nativeMenuImportedLayout(l[1]);return layout.parents.get(info(l))||layout.viewport}
  const root=findBlock(tree(l[1]),l[1]===DASH?'MMDashboard':'MainMenuOverride'),path=nativeMenuPath(l).slice(0,-1);
  let rect=root?nativeMenuLocalRect(root):[0,0,W,H];
  for(const p of path)if(p!==root&&val(p,'wide')!=='')rect=nativeMenuLocalRect(p,rect);
  return rect
 }
 function nativeMenuRect(l,page=scene){
- const rect=nativeMenuLocalRect(info(l),nativeMenuParent(l));
- if(l[1]===DASH&&nativeMenuRuntimeMove(l)){
+ const rect=nativeMenuImported()?[...(nativeMenuImportedLayout(l[1]).rects.get(info(l))||nativeMenuLocalRect(info(l),nativeMenuParent(l)))]:nativeMenuLocalRect(info(l),nativeMenuParent(l));
+ if(nativeMenuDashAutoMove(l)){
   // CTFMatchmakingDashboard::UpdateDisconnectAndResume: move Play/Resume relative to the active rightmost button.
-  const rightId=page==='Pause'?'DisconnectButton':'QuitButton',right=findBlock(tree(DASH),rightId),host=nativeMenuParent(l);
+  const rightId=page==='Pause'?'DisconnectButton':'QuitButton',right=findBlock(tree(DASH),rightId),host=nativeMenuParent(l);if(!right)return rect;
   const x=nativeMenuLocalRect(right,host)[0],play=findBlock(tree(DASH),'FindAGameButton'),playRect=nativeMenuLocalRect(play,host);
   if(l[2]==='FindAGameButton'){rect[0]=x-rect[2]-1;rect[1]=host[1]}
   else rect[0]=x-playRect[2]-rect[2]-2
@@ -1152,6 +1202,14 @@ function nativeMenuRect(l,page=scene){
  return rect
 }
 function drawNativeMenuBackdrop(){
+ if(nativeMenuImported()&&(!Array.isArray(db.customResources)||db.customResources.includes(MAIN))){
+  if(scene!=='Menu')return;
+  box(0,0,W,H,'#151616');const layout=nativeMenuImportedLayout(MAIN),bg=findBlock(layout.src,'Background');
+  const frame=layout.frame,fill=nativeMenuValue(frame,'bgcolor_override',nativeMenuValue(frame,'bgcolor'));
+  if(fill&&nativeMenuValue(frame,'paintbackground')!=='0')box(...layout.viewport,css(fill,'rgba(0,0,0,0)'));
+  if(bg&&nativeMenuValue(bg,'visible','1')!=='0')drawNativeImportedNode(bg,layout,layout.rects.get(bg),new Map(),true);
+  return
+ }
  const img=art['console/background_2fort_widescreen'];
  if(scene==='Menu'&&img&&!usesShowcaseMap())ctx.drawImage(img,0,0,W,H);else if(scene==='Menu'&&!usesShowcaseMap())box(0,0,W,H,'#302b27')
 }
@@ -1190,7 +1248,75 @@ function nativeMenuFriends(b,rect){
  if(title)hudLabel(title,stockText(val(title,'labelText'),'Friends'),nativeMenuLocalRect(title,rect));
  if(list){const [x,y,w,h]=nativeMenuLocalRect(list,rect);text('Friends list (sample)',x+w/2,y+h/2,10,css('TanLight'),w)}
 }
+
+const nativeMenuIdleHidden=new Set(['MOTD_Panel','Notifications_Panel','mouseoveritempanel','RankTooltipPanel','TooltipPanel','NoGCMessage','NoGCImage','CompetitiveAccessInfoPanel','EventPromo','SafeMode','ShowPromoCodesButton','SettingsButtonSDK','TF2SettingsButtonSDK','VRBGPanel','VRModeButton','StoreHasNewItemsImage','BackToReplaysButton','QueueContainer','JoinPartyLobbyContainer','icon_generator']);
+function nativeMenuImportedVisible(b,f){
+ if(!b||nativeMenuValue(b,'visible','1')==='0')return false;
+ if(b.condition&&!/^\[\$(?:WIN32|WINDOWS)\]$/i.test(b.condition)&&!/^\[!\$(?:POSIX|LINUX|OSX|X360|PS3)\]$/i.test(b.condition))return false;
+ if(nativeMenuIdleHidden.has(b.name))return false;
+ const pause=scene==='Pause',id=b.name;
+ if((id==='TFCharacterImage'||id==='QuitButton'||id==='MOTD_ShowButtonPanel')&&pause)return false;
+ if(['ResumeButton','DisconnectButton','ReportPlayerButton','CallVoteButton','MutePlayersButton','RequestCoachButton'].includes(id)&&!pause)return false;
+ if(id==='TFCharacterImage'&&S.showPlayers)return false;
+ if((id==='StudioMenuArt'||/HUDStudioEdit\d+MenuArt/i.test(id))&&pause)return false;
+ if((id==='StudioPauseArt'||/HUDStudioEdit\d+PauseArt/i.test(id))&&!pause)return false;
+ const entry=f===MAIN?nativeMenuGameEntry(id):undefined;
+ return !(val(entry,'OnlyInGame')==='1'&&!pause||val(entry,'OnlyAtMenu')==='1'&&pause||val(entry,'OnlyInReplay')==='1'||val(entry,'OnlyWhenVREnabled')==='1')
+}
+function nativeMenuImportedControl(b){return !!b&&!!(nativeMenuValue(b,'ControlName')||nativeMenuValue(b,'fieldName'))&&!/(?:_kv$|^if_)/i.test(b.name)}
+function nativeMenuImportedRectVisible(r){return !!r&&r[2]>0&&r[3]>0&&r[0]<W&&r[1]<H&&r[0]+r[2]>0&&r[1]+r[3]>0}
+function drawNativeImportedNode(b,layout,rect,rowMap,background=false){
+ const f=layout.f;if(!nativeMenuImportedVisible(b,f)||!nativeMenuImportedControl(b)||!nativeMenuImportedRectVisible(rect))return false;
+ if(b.name==='Background'&&!background)return false;
+ // Runtime models (including rank/friends/party/account details) are not fabricated.
+ const ctrl=nativeMenuValue(b,'ControlName').toLowerCase(),label=nativeMenuValue(b,'labelText');
+ if(/modelpanel|steamfriendslist|avatarimagepanel/.test(ctrl))return false;
+ const paint=nativeMenuValue(b,'paintbackground'),fill=nativeMenuValue(b,'bgcolor_override',nativeMenuValue(b,'bgcolor'));
+ if(ctrl.includes('button')){
+  if(paint!=='0')box(...rect,css(nativeMenuValue(b,'defaultBgColor_override','Button.BgColor')));
+  if(nativeMenuValue(b,'paintborder')!=='0')drawBorder(nativeMenuValue(b,'border_default'),rect);
+  const caption=label?stockText(label,''):'';
+  if(caption)hudLabel(b,caption,rect,css('Button.TextColor'),'defaultFgColor_override')
+ }else{
+  if(paint==='1'||fill&&paint!=='0')box(...rect,css(fill,'rgba(0,0,0,0)'));
+  if(nativeMenuValue(b,'paintborder')==='1'||nativeMenuValue(b,'border'))drawBorder(nativeMenuValue(b,'border'),rect);
+  if(ctrl.includes('imagepanel')||nativeMenuValue(b,'image'))panelImage(b,rect);
+  if(ctrl.includes('label')&&label)hudLabel(b,stockText(label,''),rect)
+ }
+ // Children use the actual pinned/local layout; if an engine-repositioned parent is translated, inherit its delta.
+ const original=layout.rects.get(b)||rect,dx=rect[0]-original[0],dy=rect[1]-original[1];
+ for(const c of childBlocks(b).sort((a,b)=>px(nativeMenuValue(a,'zpos'))-px(nativeMenuValue(b,'zpos')))){
+  if(!nativeMenuImportedControl(c))continue;
+  const r=layout.rects.get(c);if(!r)continue;
+  const row=rowMap.get(c),cr=row&&nativeMenuDashAutoMove(row.l)?nativeMenuRect(row.l):[r[0]+dx,r[1]+dy,r[2],r[3]];
+  if(ctrl.includes('button')&&c.name==='SubImage'&&nativeMenuImportedVisible(c,f)&&nativeMenuImportedRectVisible(cr)){
+   panelImage(c,cr,'',css(nativeMenuValue(b,'image_drawcolor'),null));
+  }else drawNativeImportedNode(c,layout,cr,rowMap,background)
+ }
+ return true
+}
+function drawImportedNativeMenu(cleanView){
+ for(const f of [MAIN,DASH]){
+  const layout=nativeMenuImportedLayout(f),rowMap=new Map();
+  for(let i=0;i<menu.length;i++){const l=menu[i];if(l[1]===f&&hasControl(l))rowMap.set(info(l),{l,i})}
+  const children=childBlocks(layout.wrapper).sort((a,b)=>px(nativeMenuValue(a,'zpos'))-px(nativeMenuValue(b,'zpos')));
+  for(const b of children){
+   if(b===layout.frame||b.name==='Background')continue;
+   const row=rowMap.get(b),rect=row?nativeMenuRect(row.l):layout.rects.get(b);drawNativeImportedNode(b,layout,rect,rowMap)
+  }
+  if(cleanView)continue;
+  // Selection follows the same actual geometry, separately from painting: no hidden samples are forced on.
+  for(const {l,i} of [...rowMap.values()].sort((a,b)=>px(nativeMenuValue(info(a.l),'zpos'))-px(nativeMenuValue(info(b.l),'zpos')))){
+   const active=tab==='Menu & pause'&&sel===i;
+   if(!nativeMenuHere(l)||l[2]==='Background'&&scene==='Pause')continue;
+   const path=nativeMenuPath(l).slice(1),visible=path.every(b=>nativeMenuImportedVisible(b,f)),r=nativeMenuRect(l);
+   if((visible||active)&&nativeMenuImportedRectVisible(r))hit('Menu & pause',i,...r,active)
+  }
+ }
+}
+
 function drawNativeMenu(cleanView){
+ if(nativeMenuImported())return drawImportedNativeMenu(cleanView);
  const rows=menu.map((l,i)=>({l,i})).filter(({l})=>nativeMenuHere(l)&&hasControl(l));
  // Render the dashboard as the highest native group; children have local Z-order.
  rows.sort((a,b)=>((a.l[1]===DASH?10000:0)+px(val(info(a.l),'zpos')))-((b.l[1]===DASH?10000:0)+px(val(info(b.l),'zpos'))));
@@ -3239,7 +3365,7 @@ function draw(cleanView=false){
  if(!cleanView){drawGrid();if(pageSelection!==null)drawPageSelectionOutlines();else if(tab==='Layers')selectedOutline();drawAlignment();drawHandles()}
  if(!cleanView&&guide){box(W/2,0,.5,H,'#ffda5e99');box(0,H/2,W,.5,'#ffda5e99');line(12,12,W-24,H-24,'#ffffff66')}
  $('units').textContent=Math.round(W)+' × 480 units';
- $('desc').textContent=match?'Sample '+(mode==='KOTH'?'King of the Hill':mode==='CTF'?'Capture the Flag':'timed round')+' · '+team+' '+db.names[role]+' · Static HUD with sample match data':stockPages[scene]?editableScreens[scene]:pause?'Pause preview over a sample match. Linked controls are shared.':!S.showPlayers?globalThis.__studioAssetPack?globalThis.__studioAssetPack.menuPreviewVersion===2?'Native menu preview from '+(globalThis.__studioAssetPack.profileLabel||'your local resources')+'. Live services and character state are samples.':'Older asset pack: choose Asset pack to refresh local menu art and native resources.':'Player displays off. TF2 supplies its normal menu background; the editor uses a neutral sample.':usesShowcaseMap()?'Class portraits show showcase slots. TF2 renders live equipped models.':'Stock model preview without the custom showcase map.';
+ $('desc').textContent=match?'Sample '+(mode==='KOTH'?'King of the Hill':mode==='CTF'?'Capture the Flag':'timed round')+' · '+team+' '+db.names[role]+' · Static HUD with sample match data':stockPages[scene]?editableScreens[scene]:pause?'Pause preview over a sample match. Linked controls are shared.':!S.showPlayers?globalThis.__studioAssetPack?globalThis.__studioAssetPack.menuPreviewVersion===2?'Native menu preview from '+(globalThis.__studioAssetPack.profileLabel||'your local resources')+(nativeMenuImported()?'. Uses installed textures and inherited layout; unavailable live panels and animated textures are static.':'. Live services and character state are samples.'):'Older asset pack: choose Asset pack to refresh local menu art and native resources.':'Player displays off. TF2 supplies its normal menu background; the editor uses a neutral sample.':usesShowcaseMap()?'Class portraits show showcase slots. TF2 renders live equipped models.':'Stock model preview without the custom showcase map.';
 }
 const left=$('layers'),right=$('inspect'),detail=$('detail');
 function range(obj,k,label,min=0,max=100,suffix='%'){
@@ -3352,7 +3478,7 @@ function inspectLayer(){
  right.append(el('h2',(gameTab?gameNames:stockNames)[sel]),fileLabel(l[2]),
   props(f,b,fixed?['visible']:l[3]==='target'?['ypos','tall']:['xpos','ypos','wide','tall','zpos',...(runtime||runtimeMenuVisibility||gameBackgroundLayer(l)||l[3]==='meterBg'?[]:['visible'])]));
  if(runtimeMenuVisibility)right.append(hint('Visibility is controlled by TF2: this button appears in the applicable Main or Pause state.')); 
- if(!gameTab&&globalThis.__studioAssetPack&&nativeMenuRuntimeMove(l))right.append(hint('TF2 repositions this control at runtime relative to the exit/queue buttons; independent drag is disabled. Change size or edit the native resource.')); 
+ if(!gameTab&&globalThis.__studioAssetPack&&nativeMenuRuntimeMove(l))right.append(hint(nativeMenuPinnedLayer(l)?'This control is pinned to another native element. Change its source offsets or move the anchor to reposition it.':'TF2 repositions this control at runtime relative to the exit/queue buttons; independent drag is disabled. Change size or edit the native resource.')); 
  if(!gameTab&&globalThis.__studioAssetPack&&l[3]==='nativeImage'){inspectImages(l);inspectDecoration(l)}
  if(!gameTab&&l[3]!=='nativeImage'&&![0,3,5,8].includes(sel))right.append(props(f,b,['labeltext','font']),field('Fill',input(asHex(val(b,'defaultBgColor_override','#000000')),v=>change(()=>patch(f,b,{defaultBgColor_override:rgb(v)})),'color')));
  right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,l[2]),'wide'));
