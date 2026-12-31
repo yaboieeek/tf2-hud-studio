@@ -513,7 +513,7 @@ function validate(p,localDraft=false){
  }
  checkVisualUploads(p);checkVisualSounds(p)
 }
-const sizes=['1920x1080','2560x1440','1600x900','1280x720','1024x576','1920x1200','1280x1024','1024x768','2560x1080','3440x1440'];
+const sizes=['1920x1080','2560x1440','3840x2160','1600x900','1280x720','1024x576','1920x1200','1280x1024','1024x768','2560x1080','3440x1440'];
 function fitted(ctx,img,w,h,p){
  const iw=img.naturalWidth,ih=img.naturalHeight;
  ctx.fillStyle=p.matte;ctx.fillRect(0,0,w,h);
@@ -689,8 +689,8 @@ const menu=[
 ];
 const list=()=>stockPages[tab]||(tab==='Menu & pause'?menu:game);
 // Older designs may intentionally omit stock blocks using the source editor.
-const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg'].includes(l[3])),...menu.slice(0,9)];
-function layerBlock(l){return l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
+const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg','speedometer'].includes(l[3])),...menu.slice(0,9)];
+function layerBlock(l){return /^mode(?:Root|Frame|Native|Runtime)$/.test(l[3])?contextModeNode(l):/^round/.test(l[3])?contextRoundNode(l):/^special/.test(l[3])?contextSpecialNode(l):l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
 function hasControl(l){return !!layerBlock(l)}
 function info(l){const b=layerBlock(l);if(!b)throw Error('Missing '+l[2]);return b}
 function num(v,total,size=0){
@@ -703,6 +703,7 @@ function num(v,total,size=0){
  return v.startsWith('c')?total/2+px(v.slice(1)):v.startsWith('r')||v.startsWith('f')?total-px(v.slice(1)):px(v)
 }
 function controlParent(l){
+ if(l[3]==='speedometer')return nativeSpeedometerParent(l);
  if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuParent(l);
  if(stockPages[tab]&&stockPages[tab].includes(l))return stockParent(l);
  if(l[3]==='meterBg')return pos(game[l[5]]);
@@ -716,7 +717,7 @@ function controlParent(l){
  if(l[3]==='flag')return gameLayoutRect(findBlock(tree(LAY),'HudObjectiveStatus'));
  return [0,0,W,H]
 }
-function pos(l){if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuRect(l,scene);if(contextLayerInPage(l))return contextPagePos(l);if(l[1]===score)return l[3]==='stat'?statRect(l[2]):scoreRect(info(l));if(dashboardLayer(l))return characterNavRect(l);if(l[1]===LAY&&game.includes(l))return gameLayoutRect(info(l));return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
+function pos(l){if(l[3]==='speedometer')return nativeSpeedometerPos(l);if(globalThis.__studioAssetPack&&menu.includes(l))return nativeMenuRect(l,scene);if(contextLayerInPage(l))return contextPagePos(l);if(l[1]===score)return l[3]==='stat'?statRect(l[2]):scoreRect(info(l));if(dashboardLayer(l))return characterNavRect(l);if(l[1]===LAY&&game.includes(l))return gameLayoutRect(info(l));return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
 function anchor(v,total,size,raw){const n=Math.round(v);return raw.startsWith('r')?'r'+Math.round(total-v):raw.startsWith('c')?'c'+Math.round(v-total/2):str(n)}
 function css(v,fallback='#e8dfca'){
  const root=tree(SCHEME),colors=findBlock(root,'Colors'),settings=findBlock(root,'BaseSettings');
@@ -1453,7 +1454,7 @@ function gameResourceRect(f,b,parent){
  return path?r:nativeGameRect(b,parent)
 }
 function gameLayoutRect(b){const screen=[0,0,W,H];return importedGameplay()?nativeGamePinnedRect(b,screen,childBlocks(childBlocks(tree(LAY))[0])):localRect(b,screen)}
-const gameplayPinnedLayer=l=>l?.[1]===LAY&&game.includes(l)&&hasControl(l)&&!!val(info(l),'pin_to_sibling');
+const gameplayPinnedLayer=l=>l?.[3]==='speedometer'?hasControl(l)&&nativeSpeedometerFixed(l):l?.[1]===LAY&&game.includes(l)&&hasControl(l)&&!!val(info(l),'pin_to_sibling');
 function nativeGameInView(r){return r&&r[2]>0&&r[3]>0&&r[0]<W&&r[1]<H&&r[0]+r[2]>0&&r[1]+r[3]>0}
 function nativeGameAlpha(b){const n=Number(gameSourceValue(b,'alpha','255'));return Number.isFinite(n)?Math.max(0,Math.min(1,n/255)):1}
 function nativeGameDecorative(b){
@@ -2021,7 +2022,8 @@ function drawGame(cleanView,options={}){
   }
  }
  if(!reticlePainted)drawQuickGameplayReticle();
- if(S.quickReticle?.hit&&quickHitSample)paintQuickReticle(ctx,W/2,H/2,S.quickReticle,true)
+ if(S.quickReticle?.hit&&quickHitSample)paintQuickReticle(ctx,W/2,H/2,S.quickReticle,true);
+ drawNativeSpeedometer(cleanView)
 }
 
 
@@ -4085,8 +4087,803 @@ function inspectNativeButtonArt(l,host=right){
  host.append(panel);return true
 }
 
+// Contextual gameplay modes: authored native resources with synthetic game state.
+// Real map logic, player counts, enemy waves and economy are owned by TF2.
+const contextModeNames=['PassTime','Arena','MvM'];
+const contextModeState={passProgress:56,passPower:64,passState:'carried',arenaPhase:'playing',blueAlive:5,redAlive:4,mvmPhase:'wave',mvmProgress:65,mvmCurrency:850};
+const modeFiles={passBall:UI+'hudpasstimeballstatus.res',passScore:UI+'hudpasstimeteamscore.res',arenaCount:UI+'hudarenaplayercount.res',arenaVS:UI+'hudarenavspanel.res',arenaClock:UI+'hudarenacappointcountdown.res',mvmMain:UI+'hudmannvsmachinestatus.res',mvmWave:UI+'wavestatuspanel.res',mvmEnemy:UI+'enemycountpanel.res',mvmBoss:UI+'tankstatuspanel.res',mvmTank:UI+'tankprogressbar.res',mvmCash:UI+'hudcurrencyaccount.res',mvmWorld:UI+'mvminworldcurrency.res',mvmScore:UI+'mvmscoreboard.res',mvmCredit:UI+'mvmcreditsubpanel.res',mvmSpend:UI+'mvmcreditspendpanel.res'};
+const modeFieldPattern=/^(?:xpos|ypos|wide|tall|zpos|visible|enabled|alpha|pin_to_sibling|pin_to_sibling_corner|pin_corner_to_sibling|font|labeltext|textalignment|textinset[xy]|image|drawcolor|scaleimage|tileimage|fillcolor|paintbackground(?:type)?|paintborder|border(?:_[a-z]+)?|[a-z0-9_]*(?:fgcolor|bgcolor)(?:_override)?|src_corner_width|src_corner_height|draw_corner_width|draw_corner_height|color_[a-z0-9_]+|[a-z0-9_]+_minmode|count_ypos|count_offset|count_bg_min_width|support_label_yoffset|width_spacer|verbose|normal_height|verbose_height(?:_no_numbers)?)$/i;
+const modeSpec={PassTime:[{id:'ball',file:modeFiles.passBall,frame:'HudPasstimeBallStatus',label:'Ball / track'},{id:'score',file:modeFiles.passScore,frame:'HudTeamScore',label:'Team scores'}],Arena:[{id:'arenaCount',file:modeFiles.arenaCount,layout:'HudArenaPlayerCount',label:'Alive players'},{id:'arenaClock',file:modeFiles.arenaClock,layout:'HudArenaCapPointCountdown',label:'Capture countdown'},{id:'arenaVS',file:modeFiles.arenaVS,layout:'HudArenaVsPanel',label:'Pre-round versus'}],MvM:[{id:'mvmMain',file:modeFiles.mvmMain,layout:'HudMannVsMachineStatus',only:['WaveStatusPanel','BossStatusPanel','InWorldCurrencyPanel'],label:'Wave / boss position'},{id:'mvmWave',file:modeFiles.mvmWave,owner:'WaveStatusPanel',label:'Wave progress'},{id:'mvmEnemy',file:modeFiles.mvmEnemy,owner:'WaveStatusPanel',frame:'EnemyCountPanel',label:'Shared enemy tile'},{id:'mvmBoss',file:modeFiles.mvmBoss,owner:'BossStatusPanel',label:'Boss background'},{id:'mvmTank',file:modeFiles.mvmTank,owner:'BossStatusPanel',frame:'TankProgressBar',label:'Shared boss bar'},{id:'mvmCash',file:modeFiles.mvmCash,layout:'CurrencyStatusPanel',label:'Player credits'},{id:'mvmWorld',file:modeFiles.mvmWorld,owner:'InWorldCurrencyPanel',label:'Credits in world'},{id:'mvmScore',file:modeFiles.mvmScore,label:'Scoreboard'},{id:'mvmCredit',file:modeFiles.mvmCredit,label:'Shared credit summary'},{id:'mvmSpend',file:modeFiles.mvmSpend,label:'Shared credit spending'}]};
+const modeKeys=b=>[...new Set((b?.entries||[]).filter(e=>e.type==='pair'&&modeFieldPattern.test(e.key)&&!/\$_disabled_|LINUX|OSX|PS3|X360/i.test(e.condition||'')).map(e=>e.key))];
+const modeWrapper=f=>db.files[f]?childBlocks(tree(f))[0]:null;
+const modeChildPath=(node,path)=>path.reduce((b,i)=>childBlocks(b)[i],node);
+const modePathNode=(file,path)=>modeChildPath(modeWrapper(file),path);
+function contextModeSpec(l){return modeSpec[l[6]?.page]?.find(s=>s.id===l[6]?.spec)}
+function modeRuntimeXY(b,spec){return !!b&&((spec==='ball'&&/^(?:ProgressBallIcon|ProgressSelfPlayerIcon|ProgressBallCarrierName|playericon\d+|Goal(?:Blue|Red)\d+)$/i.test(b.name))||(spec==='mvmEnemy'&&b.name==='EnemyCountPanel')||(spec==='mvmTank'&&b.name==='TankProgressBar')||(spec==='mvmWave'&&b.name==='Background'))}
+function contextModeRows(page){
+ const out=[];for(const spec of modeSpec[page]||[]){const wrapper=modeWrapper(spec.file);if(!wrapper)continue;
+  if(spec.layout){const root=modeWrapper(LAY),idx=childBlocks(root).findIndex(b=>b.name===spec.layout);if(idx>=0&&!out.some(l=>l[1]===LAY&&l[2]===spec.layout)){const b=childBlocks(root)[idx];out.push([spec.label+' / native panel position',LAY,b.name,'modeRoot','',modeKeys(b),{page,spec:spec.id,path:[idx]}])}}
+  function visit(parent,path=[],label=[]){childBlocks(parent).forEach((b,i)=>{
+   if(spec.only&&path.length===0&&!spec.only.includes(b.name)||/^if_|\$_disabled_|model$|_kv$/i.test(b.name))return;
+   // Conditions under a native control are edited through native source; don't duplicate state overrides as independent controls.
+   const ctrl=nativeMenuValue(b,'ControlName')||nativeMenuValue(b,'fieldName'),keys=modeKeys(b),here=[...path,i],chain=[...label,b.name];
+   if(ctrl&&keys.length){let kind=modeRuntimeXY(b,spec.id)?'modeRuntime':spec.frame===b.name?'modeFrame':'modeNative';
+    if(spec.id==='ball'&&/^playericon\d+$/i.test(b.name))return; // identical runtime player placeholders; expose native first representative below.
+    if(kind==='modeRuntime')keys.splice(0,keys.length,...keys.filter(k=>spec.id==='mvmWave'&&b.name==='Background'?!/^(?:xpos|wide|tall)(?:_minmode)?$/i.test(k):!/^[xy]pos(?:_minmode)?$/i.test(k)));
+    if(spec.id==='mvmMain'&&b.name==='WaveStatusPanel')for(const k of ['count_ypos','count_offset','count_bg_min_width','support_label_yOffset','width_spacer','normal_height','verbose_height','verbose_height_no_numbers','color_normal','color_miniboss'])if(!keys.some(x=>x.toLowerCase()===k.toLowerCase()))keys.push(k);
+    out.push([spec.label+' / '+chain.join(' / '),spec.file,b.name,kind,'',keys,{page,spec:spec.id,path:here}]);
+   }
+   visit(b,here,chain)
+  })}visit(wrapper);
+  if(spec.id==='ball'){const i=childBlocks(wrapper).findIndex(b=>b.name==='playericon0'),b=childBlocks(wrapper)[i];if(i>=0)out.push(['Ball / track / player icon 0 (sample)',spec.file,b.name,'modeRuntime','',modeKeys(b).filter(k=>!/^[xy]pos/i.test(k)),{page,spec:spec.id,path:[i]}])}
+ }return out
+}
+function contextModePages(){return Object.fromEntries(contextModeNames.map(p=>[p,contextModeRows(p)]))}
+function contextModeNode(l){return l?.[6]?.path?modePathNode(l[1],l[6].path):null}
+function modeLayoutRect(name){const b=scoreDirect(modeWrapper(LAY),name);return b?nativeMenuLocalRect(b,[0,0,W,H]):[0,0,W,H]}
+function modeRootRect(spec){const wrapper=modeWrapper(spec.file);if(spec.layout)return modeLayoutRect(spec.layout);
+ if(spec.owner){if(spec.owner==='WaveStatusPanel'&&contextModeState.mvmPhase==='scoreboard'){const score=modeWrapper(modeFiles.mvmScore),b=scoreDirect(score,'WaveStatusPanel');if(b)return nativeMenuLocalRect(b,[(W-600)/2,35,600,400])}const m=modeWrapper(modeFiles.mvmMain),b=scoreDirect(m,spec.owner),parent=modeLayoutRect('HudMannVsMachineStatus'),siblings=childBlocks(m),cache=new Map(),wave=scoreDirect(m,'WaveStatusPanel');if(wave){const r=nativeMenuPinnedRect(wave,parent,siblings);r[3]=modeWaveValue(contextModeState.mvmPhase==='setup'?'verbose_height':'normal_height',contextModeState.mvmPhase==='setup'?65:35)+2;cache.set(wave,r)}return b?nativeMenuPinnedRect(b,parent,siblings,cache):[0,0,W,H]}
+ if(spec.id==='mvmScore')return [(W-600)/2,35,600,400];
+ if(spec.id==='mvmCredit'||spec.id==='mvmSpend'){const base=modeWrapper(modeFiles.mvmScore),credit=scoreDirect(base,'CreditStatsContainer'),host=credit?nativeMenuLocalRect(credit,[(W-600)/2,35,600,400]):[(W-400)/2,265,400,205],child=scoreDirect(credit,spec.id==='mvmCredit'?'PreviousWaveCreditInfoPanel':'PreviousWaveCreditSpendPanel');return child?nativeMenuLocalRect(child,host):host}
+ if(spec.frame){const b=scoreDirect(wrapper,spec.frame);return b?nativeMenuLocalRect(b,[0,0,W,H]):[0,0,W,H]}
+ return [0,0,W,H]
+}
+function modeWaveValue(key,d){const b=scoreDirect(modeWrapper(contextModeState.mvmPhase==='scoreboard'?modeFiles.mvmScore:modeFiles.mvmMain),'WaveStatusPanel');const n=Number(nativeMenuValue(b,key,String(d)));return Number.isFinite(n)?n:d}
+function modeEnemyRect(spec,index=0){const host=modeRootRect(spec),root=scoreDirect(modeWrapper(spec.file),'EnemyCountPanel'),base=nativeMenuLocalRect(root,host),count=3,gap=modeWaveValue('count_offset',5),width=base[2],x=host[0]+host[2]/2-(count*width+(count-1)*gap)/2;return [x+index*(width+gap),host[1]+modeWaveValue('count_ypos',32),width,base[3]]}
+function modeTemplateRect(spec,index=0){if(spec.id==='mvmEnemy')return modeEnemyRect(spec,index);const host=modeRootRect(spec),b=scoreDirect(modeWrapper(spec.file),spec.frame),r=nativeMenuLocalRect(b,host);return [host[0]+(host[2]-r[2])/2,host[1]+3,r[2],r[3]]}
+function modeParentForPath(spec,path){const root=modeWrapper(spec.file);let parent=modeRootRect(spec),owner=root;
+ for(const idx of path){const b=childBlocks(owner)[idx];if(!b)break;if(owner===root&&spec.frame===b.name){parent=['mvmEnemy','mvmTank'].includes(spec.id)?modeTemplateRect(spec):parent}else {const r=nativeMenuPinnedRect(b,parent,childBlocks(owner));if(spec.id==='ball'&&b.name==='BallPowerMeterFinalSectionContainer'){const fill=scoreDirect(owner,'BallPowerMeterFillContainer'),fr=nativeMenuLocalRect(fill,parent);r[0]+=fr[2]*.8;r[2]=fr[2]*.2}parent=r}owner=b}return parent
+}
+function contextModeParent(l){const spec=contextModeSpec(l);if(!spec||l[1]===LAY)return [0,0,W,H];return modeParentForPath(spec,l[6].path.slice(0,-1))}
+function modePosition(spec,b,path,copy=0){const root=modeWrapper(spec.file),parent=modeParentForPath(spec,path.slice(0,-1)),owner=modeChildPath(root,path.slice(0,-1));
+ if(spec.frame===b.name&&path.length===1)return ['mvmEnemy','mvmTank'].includes(spec.id)?modeTemplateRect(spec,copy):modeRootRect(spec);
+ let r=nativeMenuPinnedRect(b,parent,childBlocks(owner));
+ if(spec.id==='ball'&&b.name==='BallPowerMeterFinalSectionContainer'){const fill=scoreDirect(owner,'BallPowerMeterFillContainer'),fr=nativeMenuLocalRect(fill,parent);r[0]+=fr[2]*.8;r[2]=fr[2]*.2}
+ if(spec.id==='ball'&&modeRuntimeXY(b,spec.id)){
+  const lo=scoreDirect(root,'BlueProgressEnd'),hi=scoreDirect(root,'RedProgressEnd'),left=nativeMenuLocalRect(lo,modeRootRect(spec)),right=nativeMenuLocalRect(hi,modeRootRect(spec));
+  const progress=contextModeState.passProgress/100,baseX=left[0]+(right[0]-left[0])*progress,baseY=left[1]+(right[1]-left[1])*progress;
+  if(b.name==='ProgressBallIcon')r=[baseX-r[2]/2,baseY-r[3]/2,r[2],r[3]];
+  else if(b.name==='ProgressSelfPlayerIcon')r=[left[0]+(right[0]-left[0])*.25-r[2]/2,baseY-r[3]/2,r[2],r[3]];
+  else if(b.name==='ProgressBallCarrierName')r=[baseX-r[2]/2,baseY-33,r[2],r[3]];
+  else if(/^Goal(?:Blue|Red)\d+$/i.test(b.name)){const side=/Blue/i.test(b.name)?left:right;r=[side[0]-r[2]/2,side[1]-r[3]/2,r[2],r[3]]}
+  else if(/^playericon/i.test(b.name))r=[left[0]+(right[0]-left[0])*.4-r[2]/2,baseY-r[3]/2,r[2],r[3]]
+ }
+ if(['mvmEnemy','mvmTank'].includes(spec.id)&&path.length>1&&copy){const base=modeTemplateRect(spec,0),shift=modeTemplateRect(spec,copy);r=[r[0]+shift[0]-base[0],r[1]+shift[1]-base[1],r[2],r[3]]}
+ if(spec.id==='mvmWave'&&b.name==='Background'){const host=modeRootRect(spec),w=Math.max(1,modeWaveValue('count_bg_min_width',200)),h=modeWaveValue(contextModeState.mvmPhase!=='wave'?'verbose_height':'normal_height',contextModeState.mvmPhase!=='wave'?65:35);r=[host[0]+(host[2]-w)/2,r[1],w,h]}
+ return r
+}
+function contextModePos(l){const b=contextModeNode(l),spec=contextModeSpec(l);if(!b||!spec)return [0,0,0,0];if(l[1]===LAY)return nativeMenuLocalRect(b,[0,0,W,H]);return modePosition(spec,b,l[6].path)}
+function contextModeFixed(l){const b=contextModeNode(l);return !!b&&(l[3]==='modeRuntime'||l[3]==='modeFrame'||!!nativeMenuValue(b,'pin_to_sibling')||l[3]==='modeRoot'||(l[6]?.spec==='mvmMain'&&b.name==='WaveStatusPanel'))}
+function contextModeFolder(page,l){return contextModeSpec(l)?.label||'Native mode layout'}
+function modeInScenario(spec){const s=contextModeState;
+ if(spec.id==='arenaVS')return s.arenaPhase==='preround';if(spec.id==='arenaCount'||spec.id==='arenaClock')return s.arenaPhase!=='preround';
+ if(spec.id==='mvmScore'||spec.id==='mvmCredit'||spec.id==='mvmSpend')return s.mvmPhase==='scoreboard';if(spec.id==='mvmEnemy')return s.mvmPhase!=='wave';if(spec.id==='mvmWave')return true;if(spec.id==='mvmBoss'||spec.id==='mvmTank')return s.mvmPhase==='wave';if(spec.id==='mvmMain'||spec.id==='mvmWave'||spec.id==='mvmCash'||spec.id==='mvmWorld')return s.mvmPhase!=='scoreboard';return true
+}
+function modeVisible(spec,b,path){const id=b.name,s=contextModeState;
+ if(spec.id==='ball'){
+  if(/^Goal(?:Blue|Red)\d+$/i.test(id))return /0$/.test(id);if(/^playericon\d+$/i.test(id))return id==='playericon0';
+  if(/ProgressBallCarrierName/.test(id)&&s.passState!=='carried')return false;if(/^Event(?:Title|Bonus|Detail)Label$/.test(id)&&s.passState!=='stolen')return false;
+  if(/Progress(?:BallIcon|SelfPlayerIcon)/.test(id))return true;
+ }
+ if(spec.id==='mvmWorld'&&id==='CurrencyGood')return false;
+ if(spec.id==='mvmMain'&&id==='BossStatusPanel'&&s.mvmPhase!=='wave')return false;
+ if(spec.id==='mvmEnemy'&&id==='EnemyCountPanel'||spec.id==='mvmTank'&&id==='TankProgressBar')return true;
+ if(spec.id==='mvmEnemy'&&id==='EnemyCountCritImageBG')return false;
+ if(!contextVisible(b))return false;
+ return true
+}
+function modeSampleLabel(b,spec,copy=0){const s=contextModeState,label=nativeMenuValue(b,'labelText');const map={bluescore:'1',redscore:'2',blue_alive:String(s.blueAlive),red_alive:String(s.redAlive),capturetime:'8',wave_count:'3 / 6',enemy_count:['15','24','8'][copy]||'8',currency:String(s.mvmCurrency),popfile:'mannworks (sample)',difficultyvalue:'Advanced',header:spec.id==='mvmCredit'?'Previous wave':'Credits spent',creditscollected:'425',creditsmissed:'25',creditbonus:'50',ratingshadow:'A',rating:'A',upgrades:'400',buybacks:'0',bottles:'50',blueleader:'BLU Team',redleader:'RED Team',respecstatus:'',world_currency:'150'};
+ if(label.toLowerCase()==='#tf_playingto')return 'Playing to 5';
+ if(b.name==='ProgressBallCarrierName')return s.passState==='carried'?'Sample carrier':'';
+ if(b.name==='EventTitleLabel')return 'BALL STOLEN';if(b.name==='EventDetailLabel')return 'Sample RED player stole the ball';if(b.name==='EventBonusLabel')return '';
+ if(spec.id==='mvmCash'&&/^(?:Currency|CurrencyShadow)$/i.test(b.name))return String(s.mvmCurrency);if(spec.id==='mvmWorld'&&/^(?:CurrencyGood|CurrencyBad|bh_CurrencyBadShadow)$/i.test(b.name))return '150';
+ if(/^%.*%$/.test(label))return map[label.slice(1,-1).toLowerCase()]??'';return stockText(label,'')
+}
+function modeDynamicMaterial(b,spec,copy){if(spec.id==='mvmEnemy'&&b.name==='EnemyCountImage')return 'hud/leaderboard_class_'+['soldier','demo','heavy'][copy%3];if(spec.id==='ball'&&b.name==='ProgressSelfPlayerIcon')return 'passtime/hud/portrait_scout_'+(team==='RED'?'red':'blu');if(spec.id==='ball'&&/^playericon/i.test(b.name))return 'passtime/hud/portrait_soldier_'+(team==='RED'?'blu':'red');return ''}
+// Static authored VMT color is applied multiplicatively, as in the actual game material.
+const modeVmtColors=new Map();
+function modeMaterialTint(key,b){
+ const raw=db.customAssets?.['materials/'+key+'.vmt'],old=modeVmtColors.get(key);let rgba=old&&old.raw===raw?old.rgba:null;
+ if(raw&&old?.raw!==raw){try{const txt=atob(raw),match=txt.match(/"?\$color"?\s+"([^"\r\n]+)"/i);if(match){const v=match[1].trim(),n=v.replace(/[{}\[\]]/g,'').trim().split(/\s+/).map(Number);if(n.length>=3&&n.every(Number.isFinite)){const normalized=v.startsWith('[');rgba=[...n.slice(0,3).map(x=>Math.max(0,Math.min(255,Math.round(normalized?x*255:x)))),n.length>3?Math.max(0,Math.min(1,normalized?n[3]:n[3]/255)):1]}}}catch{}modeVmtColors.set(key,{raw,rgba})}
+ const tint=css(nativeMenuValue(b,'drawcolor'),null);if(!rgba)return tint;
+ const c=tint?.match(/^rgba\(([^)]+)\)$/)?.[1].split(',').map(Number);if(c&&c.length===4)rgba=rgba.map((v,i)=>i===3?v*c[i]:Math.round(v*c[i]/255));
+ return 'rgba('+rgba.join(',')+')'
+}
+function modeImage(b,r,key,tint,dynamic=false){
+ const img=stockImage(key),sw=px(nativeMenuValue(b,'src_corner_width')),sh=px(nativeMenuValue(b,'src_corner_height'));
+ // A replacement may be smaller than inherited stock pixel corner dimensions. A full
+ // texture sample preserves authored pixels instead of drawing invalid nine-slice strips.
+ if(dynamic||sw*2>=img.width||sh*2>=img.height)sprite(key,r,tint);else panelImage(b,r,'',tint)
+}
+function modePaint(b,r,spec,copy=0){if(!contextRectOnscreen(r))return;const ctrl=nativeMenuValue(b,'ControlName').toLowerCase(),id=b.name,fill=nativeMenuValue(b,'fillcolor',nativeMenuValue(b,'bgcolor_override',nativeMenuValue(b,'bgcolor'))),border=nativeMenuValue(b,'border');
+ if(/avatarimagepanel|modelpanel/.test(ctrl))return;
+ if(fill&&nativeMenuValue(b,'paintbackground','1')!=='0')box(...r,css(fill,'rgba(0,0,0,0)'));if(border)drawBorder(border,r);
+ const source=nativeMenuValue(b,'image'),key=modeDynamicMaterial(b,spec,copy)||materialKey(source);
+ if(source||modeDynamicMaterial(b,spec,copy)){
+  if(stockImage(key)){
+   const mvm=spec.id==='mvmWave'||spec.id==='mvmTank',fillBar=mvm&&id==='ProgressBar',backgroundBar=mvm&&id==='ProgressBarBG';
+   if(fillBar||backgroundBar){const spacer=spec.id==='mvmWave'?modeWaveValue('width_spacer',2):Math.max(0,px(nativeMenuValue(scoreDirect(modeWrapper(spec.file),'TankProgressBar'),'width_spacer','2')));r=[r[0],r[1],Math.max(0,r[2]*(fillBar?contextModeState.mvmProgress/100:1)+spacer),r[3]]}
+   const clipped=spec.id==='ball'&&id==='BallPowerMeterFill';
+   if(clipped){ctx.save();ctx.beginPath();ctx.rect(r[0],r[1],r[2]*contextModeState.passPower/100,r[3]);ctx.clip()}
+   modeImage(b,r,key,modeMaterialTint(key,b),!!modeDynamicMaterial(b,spec,copy));if(clipped)ctx.restore()
+  }else if(!/white$/i.test(source)){line(...r,'rgba(220,210,185,0.28)')}else box(r[0],r[1],id==='BallPowerMeterFill'?r[2]*contextModeState.passPower/100:r[2],r[3],css(nativeMenuValue(b,'drawcolor','TanLight')))
+ }
+ if(ctrl.includes('label')){const v=modeSampleLabel(b,spec,copy);if(v)hudLabel(b,v,r)}
+ if(ctrl==='sectionedlistpanel'){
+  const [x,y,w,h]=r;const font=nativeMenuValue(b,'font','ScoreboardMedium'),size=fontHeight(font,10),names=['Sample Scout','Sample Soldier','Sample Pyro','Sample Demoman','Sample Engineer','Sample Medic'];
+  for(let i=0;i<names.length;i++){const ry=y+18+i*19;if(ry+16>y+h)break;if(i%2===0)box(x,ry,w,18,'rgba(255,255,255,.035)');text(names[i],x+8,ry+8,size,css('TanLight'),w*.6,'left',font);text(String(1000+i*80),x+w*.85,ry+8,size,css('TanLight'),w*.14,'center',font)}
+ }
+}
+function drawContextModePage(cleanView=false){const page=scene,rows=stockPages[page]||contextModeRows(page);drawContextGameBackdrop(page);
+ for(const spec of modeSpec[page]||[]){if(!modeWrapper(spec.file))continue;const active=modeInScenario(spec),group=rows.map((l,i)=>({l,i,b:contextModeNode(l)})).filter(x=>x.b&&x.l[6]?.spec===spec.id),selected=group.find(x=>tab===page&&sel===x.i);
+  // Inactive scenario controls can be selected in Layers; inspection remains native.
+  if(!active){if(!cleanView&&selected){const r=contextModePos(selected.l);if(contextRectOnscreen(r))hit(page,selected.i,...r,true)}continue}
+  const draw=(wrapper,path=[],copy=0)=>{const a=childBlocks(wrapper).map((b,i)=>({b,i})).sort((x,y)=>px(nativeMenuValue(x.b,'zpos'))-px(nativeMenuValue(y.b,'zpos'))||((spec.id==='mvmWave'||spec.id==='mvmTank')?(Number(y.b.name==='ProgressBarBG')-Number(x.b.name==='ProgressBarBG')):0));for(const {b,i} of a){
+   if(spec.only&&path.length===0&&!spec.only.includes(b.name)||/^if_|\$_disabled_|model$|_kv$/i.test(b.name)||!(nativeMenuValue(b,'ControlName')||nativeMenuValue(b,'fieldName')))continue;
+   const p=[...path,i],r=modePosition(spec,b,p,copy),row=group.find(v=>v.l[1]===spec.file&&v.l[6].path.join(',')===p.join(',')),chosen=row&&row.i===sel&&tab===page;
+   if(!modeVisible(spec,b,p)){if(!cleanView&&chosen&&contextRectOnscreen(r))hit(page,row.i,...r,true);continue}
+   // Frame and generated owners control the real child geometry, not a decorative rectangle.
+   if(spec.frame!==b.name&&!(spec.id==='mvmMain'))modePaint(b,r,spec,copy);
+   if(!cleanView&&row&&copy===0&&contextRectOnscreen(r))hit(page,row.i,...r,chosen);const clip=spec.id==='ball'&&/BallPowerMeter(?:FinalSection|Fill)Container/.test(b.name);if(clip){ctx.save();ctx.beginPath();ctx.rect(...r);ctx.clip()}draw(b,p,copy);if(clip)ctx.restore()
+  }};
+  if(spec.id==='mvmEnemy'){for(let i=0;i<3;i++)draw(modeWrapper(spec.file),[],i)}else draw(modeWrapper(spec.file));
+  if(!cleanView)for(const {l,i} of group.filter(x=>x.l[1]===LAY)){const r=contextModePos(l);if(tab===page&&sel===i&&contextRectOnscreen(r))hit(page,i,...r,true)}
+ }
+}
+function inspectContextMode(l){const page=l[6]?.page||scene,b=contextModeNode(l),spec=contextModeSpec(l),refresh=()=>{render();autosave()};if(!b||!spec)return;
+ if(l[3]==='modeRuntime')right.append(hint('TF2 repositions this panel at runtime. Native style/size is editable; its independent canvas X/Y is not exported.'));
+ if(contextModeFixed(l)&&l[3]!=='modeRuntime')right.append(hint('Native container or pinned control. Edit the signed source offsets/anchor and native fields.'));
+ if(spec.id==='mvmMain'&&b.name==='WaveStatusPanel')right.append(hint('Count spacing, count Y, minimum background width and heights use native CWaveStatusPanel settings. Blank fields use game defaults; the game sizes the background to match the wave.'));
+ if(spec.id==='mvmEnemy'||spec.id==='mvmCredit'||spec.id==='mvmSpend')right.append(hint('Shared resource template: changes apply to all generated instances. Preview shows a representative instance only.'));
+ if(page==='PassTime')detail.append(title('PASS Time sample'),field('Ball %',input(contextModeState.passProgress,v=>{contextModeState.passProgress=clamp(Number(v),0,100);refresh()},'number',0,100)),field('Power %',input(contextModeState.passPower,v=>{contextModeState.passPower=clamp(Number(v),0,100);refresh()},'number',0,100)),field('Ball event',select([['carried','Carried'],['free','Free'],['stolen','Stolen event']],contextModeState.passState,v=>{contextModeState.passState=v;refresh()})),hint('Actual maps supply goal locations and players. Track marker positions use native anchor controls; ball and power are synthetic preview samples.'));
+ else if(page==='Arena')detail.append(title('Arena sample'),field('Phase',select([['playing','Playing'],['preround','Pre-round versus']],contextModeState.arenaPhase,v=>{contextModeState.arenaPhase=v;refresh()})),field('BLU alive',input(contextModeState.blueAlive,v=>{contextModeState.blueAlive=clamp(Math.round(Number(v)),0,32);refresh()},'number',0,32)),field('RED alive',input(contextModeState.redAlive,v=>{contextModeState.redAlive=clamp(Math.round(Number(v)),0,32);refresh()},'number',0,32)),hint('TF2 decides when the alive counts and versus panel are visible. All counts and names are samples.'));
+ else detail.append(title('MvM sample'),field('Scenario',select([['wave','Active wave'],['setup','Wave setup / enemies'],['scoreboard','MvM scoreboard']],contextModeState.mvmPhase,v=>{contextModeState.mvmPhase=v;refresh()})),field('Wave %',input(contextModeState.mvmProgress,v=>{contextModeState.mvmProgress=clamp(Number(v),0,100);refresh()},'number',0,100)),field('Credits',input(contextModeState.mvmCurrency,v=>{contextModeState.mvmCurrency=clamp(Math.round(Number(v)),0,99999);refresh()},'number',0,99999)),hint('TF2 creates enemy/boss rows, scoreboard columns and economy values at runtime. The editable resources define their shared native presentation, not actual wave or credits.'))
+}
+function restoreContextModeState(p){const s=p?.contextModeState||p;if(!s||typeof s!=='object')return;for(const [k,allowed] of Object.entries({passState:['carried','free','stolen'],arenaPhase:['playing','preround'],mvmPhase:['wave','setup','scoreboard']}))if(allowed.includes(s[k]))contextModeState[k]=s[k];for(const [k,max] of Object.entries({passProgress:100,passPower:100,blueAlive:32,redAlive:32,mvmProgress:100,mvmCurrency:99999}))if(Number.isFinite(s[k]))contextModeState[k]=Math.max(0,Math.min(max,s[k]))}
+
+// Native spectator, freeze-cam and round-result scenes. All players, times and scores are representative samples.
+const contextRoundNames=['Spectator','Killcam','RoundEnd'];
+const roundSpec=UI+'spectator.res',roundTournament=UI+'spectatortournament.res',roundTournamentHealth=UI+'spectatortournamentguihealth.res',
+ roundFreeze=UI+'freezepanel_basic.res',roundFreezeHealth=UI+'freezepanelkillerhealth.res',roundWin=UI+'winpanel.res',roundSummary=UI+'hudmatchsummary.res';
+let contextRoundState={spectator:'normal',killcam:'normal',round:'win',winner:'red',roster:6,itemCard:false};
+const roundFiles={
+ Spectator:[[roundSpec,'normal','main'],[roundTournament,'tournament','main'],[roundTournamentHealth,'tournament','health']],
+ Killcam:[[roundFreeze,'all','main'],[roundFreezeHealth,'all','health']],
+ RoundEnd:[[roundWin,'win','main'],[roundSummary,'summary','main']]
+};
+const roundFields=/^(?:xpos|ypos|wide|tall|zpos|visible|alpha|enabled|font|textalignment|textinset[xy]|labeltext|image|drawcolor|teambg_[23]|fg_image|bg_image|icon|iconcolor|fillcolor|bgcolor(?:_override)?|fgcolor(?:_override)?|[a-z0-9_]*(?:fgcolor|bgcolor)(?:_override)?|paintbackground|paintbackgroundtype|paintborder|border|scaleimage|tileimage|pin_to_sibling|pin_corner_to_sibling|pin_to_sibling_corner|team[12]_player_(?:base_(?:offset_)?[xy]|delta_[xy])|color_ready|color_notready|linegap|linespacing|[a-z]+_width|spacer|horiz_inset|[a-z0-9_]+_(?:minmode|lodef))$/i;
+const roundKeys=b=>[...new Set((b?.entries||[]).filter(e=>e.type==='pair'&&roundFields.test(e.key)&&roundActive(e)).map(e=>e.key))];
+const roundActive=b=>!b?.condition||/^\[\$(?:WIN32|WINDOWS)\]$/i.test(b.condition)||/^\[!\$(?:POSIX|LINUX|OSX|X360|PS3)\]$/i.test(b.condition);
+const roundValue=(b,k,d='')=>nativeMenuValue(b,k,d);
+const roundPath=p=>p.join('.');
+const roundScreen=()=>[0,0,W,H];
+const roundChildren=(raw,p)=>childBlocks(raw).map((b,i)=>({raw:b,path:[...p,i]}));
+const roundTrees=new WeakMap();
+// Source custom HUD #base can leave a plain authored override alongside its inherited WIN32 block.
+// Merge only this explicit plain/Windows pair for preview, never rewrite the source AST.
+function roundEffective(f){
+ const t=tree(f);if(roundTrees.has(t))return roundTrees.get(t);
+ function visit(candidates){
+  const active=candidates.filter(v=>roundActive(v.raw)&&!/^if_|^\$_disabled/i.test(v.raw.name));
+  const result=[],used=new Set();
+  for(const entry of active){
+   if(used.has(entry))continue;
+   const peers=active.filter(v=>v.raw.name.toLowerCase()===entry.raw.name.toLowerCase()),plain=peers.find(v=>!v.raw.condition),win=peers.find(v=>!!v.raw.condition);
+   const group=plain&&win?[plain,win]:[entry];group.forEach(x=>used.add(x));
+   const primary=group[0],pairs=primary.raw.entries.filter(e=>e.type==='pair'),keys=new Set(pairs.filter(roundActive).map(e=>e.key.toLowerCase()));
+   for(const extra of group.slice(1))for(const e of extra.raw.entries.filter(e=>e.type==='pair'&&roundActive(e)))if(!keys.has(e.key.toLowerCase())){pairs.push(e);keys.add(e.key.toLowerCase())}
+   const sources=group.flatMap(v=>roundChildren(v.raw,v.path));
+   // Child overrides inside a merged platform wrapper are plain too. In that case combine
+   // same-name inherited children as fallback, keeping the authored raw ordinal.
+   let kids;if(group.length>1){
+    const childGroups=new Map();for(const v of sources){const key=v.raw.name.toLowerCase();if(!childGroups.has(key))childGroups.set(key,[]);childGroups.get(key).push(v)}
+    kids=[];for(const values of childGroups.values()){const a=values[0];if(values.length===2&&!a.raw.condition&&!values[1].raw.condition){
+      const inherited={...values[1].raw,condition:'[$WIN32]'};kids.push(...visit([a,{raw:inherited,path:values[1].path}]))
+     }else kids.push(...visit(values))}
+   }else kids=visit(sources);
+   const b={...primary.raw,entries:[...pairs,...kids.map(n=>n.b)]};
+   result.push({b,path:primary.path,children:kids})
+  }
+  return result
+ }
+ const root=childBlocks(t)[0],r=visit(roundChildren(root,[0]));roundTrees.set(t,r);return r
+}
+function roundFind(nodes,id){for(const n of nodes){if(n.b.name.toLowerCase()===id.toLowerCase())return n;const v=roundFind(n.children,id);if(v)return v}}
+function roundNativeNode(l){let b=tree(l[1]);for(const i of l[6]?.path||[])b=childBlocks(b)[i];return b?.name===l[2]?b:null}
+function contextRoundNode(l){return roundNativeNode(l)}
+function roundRow(name,f,n,page,variant,source,template=false){
+ const l=[name,f,n.b.name,'roundNative','',[],{page,variant,source,template,path:n.path,round:true}];
+ l[5]=roundKeys(roundNativeNode(l));if(!l[5].length)return null;
+ if(/Avatar|RankModel|RankPanel|ModelPanel|ParticlePanel|DrawingPanel/i.test(n.b.name))l[3]='roundGameOwned';
+ return l
+}
+function roundResourceRows(f,page,variant,source){
+ if(!Object.hasOwn(db.files,f))return [];
+ const rows=[],prefix=source==='health'?'Health / ':page==='Spectator'?(variant==='tournament'?'Tournament / ':'Normal / '):page==='RoundEnd'?(variant==='summary'?'Match summary / ':'Round result / '):'';
+ function walk(nodes,parents=[],template=false){
+  for(const n of nodes){
+   const b=n.b,id=b.name,member=template||id.toLowerCase()==='playerpanels_kv',control=roundValue(b,'ControlName');
+   if((control||member||id==='MainStatsContainer')&&(!/^itemmodelpanel$/i.test(id))){const label=prefix+(member?'Player template / ':'')+id+(parents.includes('FreezePanelBase')?' (Windows)':'');const l=roundRow(label,f,n,page,variant,source,member);if(l)rows.push(l)}
+   if(!/^(?:itemmodelpanel|modelpanels_kv|rankmodelpanel)$/i.test(id))walk(n.children,[...parents,id],member)
+  }
+ }
+ walk(roundEffective(f));return rows
+}
+function roundLayoutRow(page,id,variant='all'){
+ if(!Object.hasOwn(db.files,LAY))return null;
+ const n=roundEffective(LAY).find(v=>v.b.name.toLowerCase()===id.toLowerCase());
+ return n?roundRow(id+' position',LAY,n,page,variant,'layout'):null
+}
+function contextRoundPages(){
+ const pages={};for(const page of contextRoundNames){
+  const rows=[];if(page==='Killcam')rows.push(roundLayoutRow(page,'FreezePanel'));
+  if(page==='RoundEnd')rows.push(roundLayoutRow(page,'WinPanel','win'),roundLayoutRow(page,'MatchSummary','summary'));
+  for(const [f,v,s] of roundFiles[page])rows.push(...roundResourceRows(f,page,v,s));
+  pages[page]=rows.filter(Boolean)
+ }return pages
+}
+function roundNum(raw,total,size=0,other=0){
+ const s=String(raw||'0');const mixed=s.match(/^([rfc]|[cr]s)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))?([+-])p(\d*\.\d+|\d+)$/i);
+ if(mixed)return nativeMenuNum((mixed[1]||'')+(mixed[2]||'0'),total,size,other)+(mixed[3]==='-'?-1:1)*total*+mixed[4];
+ return nativeMenuNum(s,total,size,other)
+}
+function roundLocalRect(b,parent,frame=false){
+ const [x,y,pw,ph]=parent,a=roundValue(b,'wide',frame?'f0':'100'),d=roundValue(b,'tall',frame?'f0':'30');
+ let w=roundNum(a,pw),h=roundNum(d,ph);if(a.startsWith('o'))w=roundNum(a,pw,0,h);if(d.startsWith('o'))h=roundNum(d,ph,0,w);
+ return [x+roundNum(roundValue(b,'xpos'),pw,w),y+roundNum(roundValue(b,'ypos'),ph,h),w,h]
+}
+function roundRect(n,parent,siblings,seen=new Set(),frame=false){
+ const b=n.b,r=roundLocalRect(b,parent,frame),pin=roundValue(b,'pin_to_sibling');
+ if(!pin||seen.has(n))return r;
+ const sib=siblings.find(c=>c!==n&&(c.b.name.toLowerCase()===pin.toLowerCase()||roundValue(c.b,'fieldName').toLowerCase()===pin.toLowerCase()));
+ if(!sib||seen.has(sib))return r;
+ const next=new Set(seen);next.add(n);const s=roundRect(sib,parent,siblings,next),a=nativeMenuPinCorner(roundValue(b,'pin_corner_to_sibling'),r[2],r[3]),z=nativeMenuPinCorner(roundValue(b,'pin_to_sibling_corner'),s[2],s[3]);
+ const offset=k=>/^[+-]?\d+(?:\.\d+)?$/.test(roundValue(b,k))?+roundValue(b,k):0;
+ r[0]=s[0]+z[0]-a[0]-offset('xpos');r[1]=s[1]+z[1]-a[1]-offset('ypos');return r
+}
+function roundVariant(page){return page==='Spectator'?contextRoundState.spectator:page==='RoundEnd'?(contextRoundState.round==='summary'?'summary':'win'):'all'}
+function roundOwnerRect(page,variant){
+ const id=page==='Killcam'?'FreezePanel':page==='RoundEnd'?(variant==='summary'?'MatchSummary':'WinPanel'):'';
+ const n=id?roundEffective(LAY).find(v=>v.b.name.toLowerCase()===id.toLowerCase()):null;
+ return n?roundRect(n,roundScreen(),roundEffective(LAY),new Set(),true):roundScreen()
+}
+function roundPrimaryFile(page,variant){return page==='Spectator'?(variant==='tournament'?roundTournament:roundSpec):page==='Killcam'?roundFreeze:variant==='summary'?roundSummary:roundWin}
+function roundPrimaryFrame(f,host){
+ const nodes=roundEffective(f),id=f===roundSpec?'Spectator':f===roundTournament?'specgui':f===roundSummary?'MatchSummary':'';
+ const n=id?roundFind(nodes,id):null;
+ if(n&&roundValue(n.b,'tall')!=='')return roundRect(n,host,nodes,new Set(),true);return host
+}
+function roundRosterInstances(n,parent){
+ const b=n.b,t=roundFind(n.children,'playerpanels_kv');if(!t)return [];
+ const w=roundNum(roundValue(t.b,'wide'),parent[2]),h=roundNum(roundValue(t.b,'tall'),parent[3]),out=[];
+ for(const [side,color] of [[1,'blue'],[2,'red']])for(let i=0;i<contextRoundState.roster;i++){
+  const p='team'+side+'_player_',off=px(roundValue(b,p+'base_offset_x')),x=(off?parent[2]/2+off:px(roundValue(b,p+'base_x')))+i*px(roundValue(b,p+'delta_x')),y=px(roundValue(b,p+'base_y'))+i*px(roundValue(b,p+'delta_y'));
+  const spec=color==='blue'?6-i:7+i;
+  out.push({r:[parent[0]+x,parent[1]+y,w,h],color,i,hp:[125,170,175,95,150,80][i%6],maxHp:[125,200,175,175,150,125][i%6],classId:[1,3,4,4,5,8][i%6],specIndex:spec>0&&spec<=12?spec:0,name:'Player '+(color==='blue'?i+1:i+contextRoundState.roster+1)})
+ }
+ return out
+}
+function roundHealthHost(page,variant,source){
+ const f=roundPrimaryFile(page,variant),layout=roundLayout(f,page,variant),name=page==='Killcam'?'FreezePanelHealth':'HealthIcon';
+ const n=roundFind(roundEffective(f),name),r=n&&layout.rects.get(roundPath(n.path));return r||[0,0,0,0]
+}
+function roundLayout(f,page,variant){
+ const nodes=roundEffective(f),rects=new Map(),parents=new Map(),items=[],isHealth=f===roundFreezeHealth||f===roundTournamentHealth,host=isHealth?roundHealthHost(page,variant):roundPrimaryFrame(f,roundOwnerRect(page,variant)),primary=f===roundSpec?'spectator':f===roundTournament?'specgui':f===roundSummary?'matchsummary':'';
+ function walk(values,parent,ancestors=[],template=false){
+  for(const n of values){
+   const b=n.b,id=b.name,lower=id.toLowerCase(),frame=!ancestors.length&&lower===primary,member=template||lower==='playerpanels_kv';
+   let r=frame?host:roundRect(n,parent,values);
+   if(f===roundSummary&&/^(?:Blue|Red)TeamPanel$/.test(id))r[0]=parent[0]; // HudMatchSummary_SlideInPanels ends at x=0.
+   if(/^(?:itempanel)$/i.test(id)){r[0]=W-10-r[2];r[1]=H-12-r[3]} // SDK positions inspected item card bottom-right.
+   if(f===roundFreeze&&id==='FreezeLabelKiller'){
+    const avatar=values.find(v=>v.b.name==='AvatarImage');if(avatar)r[0]=roundRect(avatar,parent,values)[0]; // no avatar in sample.
+   }
+   if(lower==='playerpanels_kv'){const owner=ancestors.at(-1),first=owner&&roundRosterInstances(owner,parent)[0];if(first)r=first.r}
+   const k=roundPath(n.path);rects.set(k,r);parents.set(k,parent);items.push({n,r,parent,ancestors,template:member,frame});
+   walk(n.children,r,[...ancestors,n],member)
+  }
+ }
+ walk(nodes,host);return {rects,parents,items,host}
+}
+function contextRoundParent(l){
+ const {page,variant,source,path}=l[6];if(source==='layout')return roundScreen();return roundLayout(l[1],page,variant).parents.get(roundPath(path))||roundScreen()
+}
+function contextRoundPos(l){
+ const {page,variant,source,path}=l[6];if(source==='layout'){const n={b:roundNativeNode(l)};return roundRect(n,roundScreen(),[n],new Set(),true)}
+ return roundLayout(l[1],page,variant).rects.get(roundPath(path))||[0,0,0,0]
+}
+function contextRoundFixed(l){
+ const b=roundNativeNode(l),id=l[2],m=l[6];
+ return m.template||m.source==='health'||l[3]==='roundGameOwned'||!!roundValue(b,'pin_to_sibling')||/^(?:Spectator|specgui|MatchSummary|itempanel|BlueTeamPanel|RedTeamPanel|FreezeLabelKiller)$/i.test(id)
+}
+function roundStateVisible(item,f){
+ const {n,ancestors,frame}=item,b=n.b,id=b.name,lower=id.toLowerCase(),parentNames=ancestors.map(v=>v.b.name.toLowerCase());
+ if(frame||/^(?:freezePanel|playerpanels_kv)$/i.test(id))return false;
+ if(/avatar|rankpanel|rankmodel|particlepanel|drawingpanel|badge/i.test(id))return false;
+ if(parentNames.some(v=>/rankpanel|rankmodel/.test(v))||lower==='spectator_extras')return false;
+ const liveCard=lower==='itempanel'||parentNames.includes('itempanel');
+ if(liveCard){if(!contextRoundState.itemCard||contextRoundState.round==='summary'&&f===roundSummary)return false;if(lower==='itempanel')return true}
+ if(f===roundFreeze){
+  if(lower.includes('nemesis')||parentNames.includes('nemesissubpanel')){if(contextRoundState.killcam!=='nemesis')return false;if(lower==='nemesislabel2')return false}
+  if(lower.includes('screenshot')||parentNames.includes('screenshotpanel'))return false
+ }
+ if(f===roundWin){
+  if(/^advancingteamlabel/i.test(id))return contextRoundState.round==='advancing'&&contextVisible(b);
+  if(/^winningteamlabel/i.test(id)&&contextRoundState.round==='advancing')return false;
+  if((lower==='teamscorespanel'||parentNames.includes('teamscorespanel'))&&contextRoundState.round==='advancing')return false
+ }
+ if(f===roundSummary){
+  if(/teamwinner/i.test(id)||/teamlabel/i.test(id)||/leaderavatar/i.test(id))return false;
+  if(['statsbgpanel','statslabelpanel'].includes(lower))return contextVisible(b,true);
+ }
+ if(['buybacklabel','readybg','readyimage','respawntime'].includes(lower))return false;
+ return contextVisible(b)&&!ancestors.some(a=>!contextVisible(a.b)&&!['playerpanels_kv','specgui','matchsummary','mainstatscontainer','statslabelpanel','statspanel',...(liveCard?['itempanel']:[])].includes(a.b.name.toLowerCase()))
+}
+function roundSampleLabel(b,f,d={}){
+ const id=b.name.toLowerCase(),value=roundValue(b,'labelText'),win=contextRoundState.winner==='blue'?'BLU':'RED';
+ const dynamic={reinforcementslabel:'Respawn in 8 seconds',maplabel:'Map: ctf_2fort',switchcammodekeylabel:'SPACE',cycletargetfwdkeylabel:'MOUSE1',cycletargetrevkeylabel:'MOUSE2',tiplabel:'Tip: Stay near your teammates.',freezelabel:contextRoundState.killcam==='nemesis'?'Your nemesis':'Killed by',freezelabelkiller:'Sample player',freezelabelkiller2:'Sample player',nemesislabel:'Your nemesis',winningteamlabel:contextRoundState.round==='stalemate'?'STALEMATE':win+' wins',advancingteamlabel:win+' advances',winreasonlabel:contextRoundState.round==='stalemate'?'Time expired':'Captured all control points',detailslabel:'',topplayerslabel:contextRoundState.round==='stalemate'?'Top players':win+' MVPs',blueteamlabel:'BLU',redteamlabel:'RED',blueteamscore:'2',redteamscore:'3',playername:d.name||'',specindex:d.specIndex?String(d.specIndex):'',chargeamount:d.classId===5?'55%':'',respawntime:'',playerstatushealthvalue:String(d.hp??125)};
+ const base=id.replace(/dropshadow$/,'');if(Object.hasOwn(dynamic,base))return dynamic[base];
+ const match=id.match(/^(?:killstreak)?player(\d+)(name|class|score)$/);if(match){const idx=+match[1]-1;return match[2]==='name'?['Sample Scout','Sample Soldier','Sample Medic'][idx%3]:match[2]==='class'?['Scout','Soldier','Medic'][idx%3]:String([18,12,8][idx%3])}
+ if(id.endsWith('medalvalue'))return '0';
+ if(id==='itemlabel'&&contextRoundState.itemCard)return 'Sample player’s item';
+ const vars={...dynamic,killername:'Sample player',nemesisname:'Your nemesis',nemesisadvice:'',tip:dynamic.tiplabel,playername:d.name||'',health:String(d.hp??125),blue: 'BLU',red:'RED',blueteamname:'BLU',redteamname:'RED'};
+ if(/%[a-z0-9_]+%/i.test(value))return value.replace(/%([a-z0-9_]+)%/gi,(_,k)=>vars[k.toLowerCase()]??'');
+ return stockText(value,'')
+}
+function roundDrawNative(item,f,d={}){
+ const {n,r,frame}=item,b=n.b,id=b.name,lower=id.toLowerCase();if(!contextRectOnscreen(r)||!roundStateVisible(item,f))return false;
+ const a=Number(roundValue(b,'alpha','255'));ctx.save();ctx.globalAlpha*=Number.isFinite(a)?clamp(a,0,255)/255:1;
+ const fill=roundValue(b,'fillcolor'),bg=roundValue(b,'bgcolor_override',roundValue(b,'bgcolor')),control=roundValue(b,'ControlName').toLowerCase();
+ if(fill)box(...r,css(fill,'rgba(0,0,0,0)'));else if(bg&&roundValue(b,'paintbackground','1')!=='0')box(...r,css(bg,'rgba(0,0,0,0)'));
+ else if(f===roundSpec&&['topbar','bottombarblank'].includes(lower))box(...r,css('Panel.BgColor','#000000'));
+ let border=roundValue(b,'border');if(f===roundWin&&['winpanelbgborder','bluescorebg','redscorebg'].includes(lower)){
+  // CTFWinPanel sets the native scheme border using the winning team.
+  if(lower==='winpanelbgborder')border=contextRoundState.round==='stalemate'?'TFFatLineBorder':'TFFatLineBorder'+(contextRoundState.winner==='blue'?'Blue':'Red')+'BG';
+  else border='TFFatLineBorder'+(lower==='bluescorebg'?'Blue':'Red')+'BG'
+ }
+ if(border)drawBorder(border,r);
+ if(control==='ctfclassimage'&&d.classId){
+  // CTFPlayerPanel::Update uses the live class portrait's _alpha material, not the opaque menu image.
+  const stem=(db.names[d.classId]||'Scout').toLowerCase(),k='vgui/class_portraits/'+stem+(d.color==='blue'?'_blue':'')+'_alpha';
+  if(stockImage(k))sprite(k,r)
+ }
+ else if(/playerstatushealthimage$/.test(lower)){
+  // CTFHealthPanel::Paint shows only the bottom health fraction of the material.
+  const fraction=Math.min(1,Math.max(0,(d.hp??125)/(d.maxHp??125)));
+  if(stockImage('hud/health_color')&&fraction>0){ctx.save();ctx.beginPath();ctx.rect(r[0],r[1]+r[3]*(1-fraction),r[2],r[3]*fraction);ctx.clip();sprite('hud/health_color',r);ctx.restore()}
+ }
+ else if(roundValue(b,'image')){const side=d.color||(f===roundFreeze?'blue':contextRoundState.winner);panelImage(b,r,side)}
+ if(control.includes('label')){const text=roundSampleLabel(b,f,d);if(text)hudLabel(b,text,r)}
+ ctx.restore();return !frame
+}
+function roundDrawHealth(f,parent,d,collect){
+ if(!Object.hasOwn(db.files,f)||!contextRectOnscreen(parent))return;
+ // VGUI clips children to their HealthIcon parent. Depleting HUD variants use a
+ // deliberately enormous health sprite which must not leak into adjacent labels.
+ ctx.save();ctx.beginPath();ctx.rect(...parent);ctx.clip();
+ try{
+  for(const n of [...roundEffective(f)].sort((a,b)=>px(roundValue(a.b,'zpos'))-px(roundValue(b.b,'zpos')))){
+   if(/bonus|buildingstatushealth/i.test(n.b.name))continue;
+   const r=roundRect(n,parent,roundEffective(f)),item={n,r,ancestors:[],frame:false};
+   if(roundDrawNative(item,f,d)){
+    const x=Math.max(r[0],parent[0]),y=Math.max(r[1],parent[1]),w=Math.min(r[0]+r[2],parent[0]+parent[2])-x,h=Math.min(r[1]+r[3],parent[1]+parent[3])-y;
+    if(w>0&&h>0)collect(f,n,[x,y,w,h])
+   }
+  }
+ }finally{ctx.restore()}
+}
+function drawContextRoundPage(cleanView){
+ matchBackdrop();const page=scene,variant=roundVariant(page),f=roundPrimaryFile(page,variant);
+ if(!Object.hasOwn(db.files,f))return;
+ const layout=roundLayout(f,page,variant),rows=stockPages[page];
+ const collect=(file,n,r)=>{if(cleanView)return;const i=rows.findIndex(l=>l[1]===file&&roundPath(l[6].path)===roundPath(n.path));if(i>=0&&contextRectOnscreen(r))hit(page,i,...r,tab===page&&sel===i)};
+ const items=layout.items;
+ // Whole scene's native top-level stacking and nested control hierarchy.
+ const renderLevel=(ancestors=[])=>{
+  const children=items.filter(o=>o.ancestors.length===ancestors.length&&o.ancestors.every((v,i)=>v===ancestors[i])&&!o.template).sort((a,b)=>px(roundValue(a.n.b,'zpos'))-px(roundValue(b.n.b,'zpos')));
+  for(const o of children){
+   if(roundDrawNative(o,f))collect(f,o.n,o.r);
+   if(f===roundFreeze&&o.n.b.name==='FreezePanelHealth'&&roundStateVisible(o,f))roundDrawHealth(roundFreezeHealth,o.r,{hp:125},collect);
+   renderLevel([...ancestors,o.n])
+  }
+ };
+ renderLevel();
+ if(f===roundTournament){
+  const gui=roundFind(roundEffective(f),'specgui'),tpl=gui&&roundFind(gui.children,'playerpanels_kv');
+  if(tpl)for(const d of roundRosterInstances(gui,layout.host)){
+   ctx.save();ctx.beginPath();ctx.rect(...d.r);ctx.clip();
+   // CTFPlayerPanel::UpdateBorder selects the team scheme border at runtime.
+   drawBorder('TFFatLineBorder'+(d.color==='blue'?'Blue':'Red')+'BG',d.r);
+   for(const n of [...tpl.children].sort((a,b)=>px(roundValue(a.b,'zpos'))-px(roundValue(b.b,'zpos')))){
+    const r=roundRect(n,d.r,tpl.children),item={n,r,ancestors:[tpl],frame:false};
+    if(roundDrawNative(item,f,d))collect(f,n,r);
+    if(n.b.name==='HealthIcon'&&roundStateVisible(item,f))roundDrawHealth(roundTournamentHealth,r,d,collect)
+   }
+   ctx.restore();collect(f,tpl,d.r)
+  }
+ }
+ if(!cleanView&&tab===page){const l=rows[sel];if(l?.[6]?.source==='layout')hit(page,sel,...contextRoundPos(l),true)}
+}
+function inspectContextRound(l){
+ const page=l[6].page,variant=l[6].variant;
+ const set=(k,v)=>{
+  const prior=roundVariant(page);contextRoundState[k]=v;const next=roundVariant(page);
+  if(next!==prior&&tab===page&&variant!=='all'&&variant!==next){const i=stockPages[page].findIndex(x=>x[6]?.variant===next&&x[6]?.source==='main');if(i>=0)sel=i}
+  render();autosave()
+ };
+ const controls=[];
+ if(page==='Spectator'){
+  controls.push(field('Spectator sample',select([['normal','Normal spectator'],['tournament','Tournament team rosters']],contextRoundState.spectator,v=>set('spectator',v))));
+  if(contextRoundState.spectator==='tournament')controls.push(field('Team size (sample)',select([[6,'6 players'],[9,'9 players'],[12,'12 players']],contextRoundState.roster,v=>set('roster',+v))))
+ }
+ if(['Spectator','Killcam'].includes(page))controls.push(field('Inspected item',select([['off','Hidden'],['on','Native card only']],contextRoundState.itemCard?'on':'off',v=>set('itemCard',v==='on'))));
+ if(page==='Killcam')controls.push(field('Death sample',select([['normal','Killed by'],['nemesis','Nemesis']],contextRoundState.killcam,v=>set('killcam',v))));
+ if(page==='RoundEnd')controls.push(field('Round state',select([['win','Team wins'],['stalemate','Stalemate'],['advancing','Team advances'],['summary','Match summary']],contextRoundState.round,v=>set('round',v))),field('Winning team',select([['red','RED'],['blue','BLU']],contextRoundState.winner,v=>set('winner',v))));
+ detail.append(row(...controls));
+ if(variant!=='all'&&variant!==roundVariant(page))right.append(btn('Preview this resource state',()=>set(page==='Spectator'?'spectator':'round',variant==='normal'?'normal':variant),'wide'));
+ if(l[6].template)right.append(hint('This is a native shared roster template. Geometry changes affect every repeated player; drag is disabled because the game supplies each row’s position.'));
+ if(l[3]==='roundGameOwned')right.append(hint('Game-owned content: live avatars, model, rank, particle effects and item descriptions cannot be simulated or exported as game data.'));
+ right.append(hint(page==='RoundEnd'?'Representative result values; match-summary animation starts off-screen and ends in the shown position. Live list rows, medals/rank and avatars are engine-owned.':page==='Spectator'?'Sample spectator overlay. Team names, health and class portraits are synthetic samples; inspected item content and live camera/bindings are game-owned.':'Sample native Windows freeze panel; no live opponent avatar, equipped items or death camera content.'))
+}
+function restoreContextRoundState(saved){
+ if(!saved||typeof saved!=='object')return;
+ if(['normal','tournament'].includes(saved.spectator))contextRoundState.spectator=saved.spectator;
+ if(['normal','nemesis'].includes(saved.killcam))contextRoundState.killcam=saved.killcam;
+ if(['win','stalemate','advancing','summary'].includes(saved.round))contextRoundState.round=saved.round;
+ if(['red','blue'].includes(saved.winner))contextRoundState.winner=saved.winner;
+ if([6,9,12].includes(saved.roster))contextRoundState.roster=saved.roster;
+ if(saved.itemCard===true||saved.itemCard===false)contextRoundState.itemCard=saved.itemCard
+}
+function contextRoundFolder(page,l){
+ const m=l[6];if(m.source==='layout')return 'Native panel position';if(m.source==='health')return 'Shared health template';if(m.template)return 'Tournament player template';
+ if(page==='Spectator')return m.variant==='tournament'?'Tournament frame & controls':'Normal spectator';
+ if(page==='Killcam')return /nemesis/i.test(l[2])?'Nemesis panel':/item/i.test(l[2])?'Inspected item template':'Freeze panel';
+ return m.variant==='summary'?'Match summary':'Round result & MVPs'
+}
+
+
+// Distinct game-owned contextual panels. All sample states are preview-only.
+const contextSpecialNames=['EngineerStatus','SpyDisguise','ItemPickup'];
+const specialBuildingFiles=['hud_obj_sentrygun','hud_obj_dispenser','hud_obj_tele_entrance','hud_obj_tele_exit'].map(x=>UI+x+'.res');
+const specialBuildingLabels=['Sentry','Dispenser','Teleporter entrance','Teleporter exit'];
+const specialSpyFile=UI+'disguise_menu/hudmenuspydisguise.res',specialPickupFile=UI+'econ/itempickuppanel.res';
+const specialClasses=['scout','soldier','pyro','demoman','heavy','engineer','medic','sniper','spy'];
+const specialClassNames=['Scout','Soldier','Pyro','Demoman','Heavy','Engineer','Medic','Sniper','Spy'];
+const specialSpyItem=(side,slot)=>UI+'disguise_menu/'+specialClasses[slot]+'_'+side+'.res';
+let contextSpecialState={buildings:['running','running','building','absent'],levels:[3,2,1,1],sampleBuilding:0,spyTeam:'red',spyGroup:false,spyGroupIndex:-1,pickup:'multiple'};
+const specialBuildingStates=['absent','building','running','alert'];
+function restoreContextSpecialState(v){
+ if(!v||typeof v!=='object')return;
+ contextSpecialState.buildings=Array.from({length:4},(_,i)=>specialBuildingStates.includes(v.buildings?.[i])?v.buildings[i]:contextSpecialState.buildings[i]);
+ contextSpecialState.levels=Array.from({length:4},(_,i)=>[1,2,3].includes(v.levels?.[i])?v.levels[i]:contextSpecialState.levels[i]);
+ if(Number.isInteger(v.sampleBuilding)&&v.sampleBuilding>=0&&v.sampleBuilding<4)contextSpecialState.sampleBuilding=v.sampleBuilding;
+ if(['red','blue'].includes(v.spyTeam))contextSpecialState.spyTeam=v.spyTeam;if(typeof v.spyGroup==='boolean')contextSpecialState.spyGroup=v.spyGroup;if([-1,0,1,2].includes(v.spyGroupIndex))contextSpecialState.spyGroupIndex=v.spyGroupIndex;
+ if(['single','multiple','discarded','achievement'].includes(v.pickup))contextSpecialState.pickup=v.pickup
+}
+function specialPathNode(treeNode,path){
+ let b=treeNode;for(const e of path||[]){b=childBlocks(b).filter(x=>x.name.toLowerCase()===e.name.toLowerCase())[e.ordinal];if(!b)return null}return b
+}
+const contextSpecialNode=l=>l&&db.files[l[1]]?specialPathNode(tree(l[1]),l[6]?.path):null;
+function specialPathChildren(b,path=[]){
+ const counts=new Map();return childBlocks(b).map(c=>{const key=c.name.toLowerCase(),ordinal=counts.get(key)||0;counts.set(key,ordinal+1);return {b:c,path:[...path,{name:c.name,ordinal}]}})
+}
+const specialWindows=b=>!/(?:LINUX|OSX|PS3|X360|!\$WIN|\$_disabled_)/i.test(b.condition||'');
+const specialPropertyKeys=b=>[...new Set([...contextKVKeys(b),...(b?.entries||[]).filter(e=>e.type==='pair'&&/^(?:modelpanels_(?:spacing|width|height|ypos)|model_(?:xpos|ypos|wide|tall|center_[xy])|text_(?:xpos|ypos|wide|tall|center|forcesize)|inventory_image_type|hide_collection_panel|name_only|model_only|image_\w+)$/i.test(e.key)&&pcs(b,e.key).length).map(e=>e.key)])];
+function contextSpecialPages(){
+ const pages=Object.fromEntries(contextSpecialNames.map(p=>[p,[]]));
+ const add=(page,f,b,path,kind,meta={},name=b.name,filter=null)=>{
+  if(!b||!specialWindows(b))return;
+  const keys=specialPropertyKeys(b).filter(k=>!filter||filter(k));if(!keys.length)return;
+  pages[page].push([name,f,b.name,kind,'',keys,{page,path,...meta}])
+ };
+ const root=(page,id)=>{const a=specialPathChildren(tree(LAY))[0];if(!a)return;const p=specialPathChildren(a.b,a.path).find(x=>x.b.name===id);if(p)add(page,LAY,p.b,p.path,'specialRoot',{},page==='EngineerStatus'?'Building status position':'Disguise menu position')};
+ const scan=(page,f,meta={},prefix='')=>{
+  if(!db.files[f])return;const a=specialPathChildren(tree(f))[0];if(!a)return;
+  function visit(b,path){for(const x of specialPathChildren(b,path)){
+   if(!specialWindows(x.b)||/^if_|^\$/i.test(x.b.name))continue;
+   const id=x.b.name,ctrl=nativeMenuValue(x.b,'ControlName');
+   if(page==='EngineerStatus'&&id==='BuildingStatusItem')add(page,f,x.b,x.path,'specialBuildingRoot',meta,prefix+' / Card size',k=>!/^(?:xpos|ypos|visible)/i.test(k));
+   else if(page==='ItemPickup'&&id==='item_pickup')add(page,f,x.b,x.path,'specialPickupRoot',meta,'Pickup frame & shared card geometry',k=>!/^(?:xpos|ypos|wide|tall|visible)/i.test(k));
+   else if(page==='ItemPickup'&&['modelpanelskv','itemmodelpanel'].includes(id.toLowerCase()))add(page,f,x.b,x.path,'specialPickupTemplate',meta,id==='modelpanelskv'?'Shared item card style':'Item image style');
+   else if(ctrl&&(nativeMenuValue(x.b,'wide')!==''&&nativeMenuValue(x.b,'tall')!==''))add(page,f,x.b,x.path,'specialNative',meta,(prefix?prefix+' / ':'')+id,(page==='EngineerStatus'&&/^(?:BuiltPanel|NotBuiltPanel|RunningPanel|BuildingPanel|Icon_(?:Sentry|Upgrade)_\d|WrenchIcon|SapperIcon|AlertTray|Health|Background)$/i.test(id)||page==='SpyDisguise'&&/^class_item_|^Number(?:Label|Bg)/i.test(id))?k=>!/^visible$|^icon$/i.test(k):null);
+   visit(x.b,x.path)
+  }}visit(a.b,a.path)
+ };
+ root('EngineerStatus','BuildingStatus_Engineer');
+ specialBuildingFiles.forEach((f,slot)=>scan('EngineerStatus',f,{slot},specialBuildingLabels[slot]));
+ root('SpyDisguise','HudMenuSpyDisguise');
+ scan('SpyDisguise',specialSpyFile);
+ for(const side of ['red','blue'])for(let slot=0;slot<9;slot++)scan('SpyDisguise',specialSpyItem(side,slot),{side,slot},side.toUpperCase()+' / '+specialClassNames[slot]);
+ scan('ItemPickup',specialPickupFile);
+ return pages
+}
+const specialScreen=()=>[0,0,W,H];
+const specialRoot=(page)=>findBlock(tree(LAY),page==='EngineerStatus'?'BuildingStatus_Engineer':'HudMenuSpyDisguise');
+function specialRootRect(page){const b=specialRoot(page);return b?nativeMenuLocalRect(b,specialScreen()):specialScreen()}
+function specialBuildingRect(slot){
+ const p=specialRootRect('EngineerStatus');let y=p[1]+9;for(let i=0;i<slot;i++){const b=findBlock(tree(specialBuildingFiles[i]),'BuildingStatusItem');y+=px(nativeMenuValue(b,'tall','31'))}
+ const b=findBlock(tree(specialBuildingFiles[slot]),'BuildingStatusItem');return [p[0]+9,y,px(nativeMenuValue(b,'wide','150')),px(nativeMenuValue(b,'tall','31'))]
+}
+function specialSpySlotRect(side,slot){const wrapper=childBlocks(tree(specialSpyFile))[0],siblings=childBlocks(wrapper),b=siblings.find(x=>x.name.toLowerCase()==='class_item_'+side+'_'+(slot+1));return b?nativeMenuPinnedRect(b,specialRootRect('SpyDisguise'),siblings):[0,0,0,0]}
+const specialPickupRoot=()=>findBlock(tree(specialPickupFile),'item_pickup');
+function specialPickupCardRect(index=0){const b=specialPickupRoot(),w=px(nativeMenuValue(b,'modelpanels_width','500')),h=px(nativeMenuValue(b,'modelpanels_height','260')),spacing=px(nativeMenuValue(b,'modelpanels_spacing','40'));return [W/2-w/2+index*(w+spacing),px(nativeMenuValue(b,'modelpanels_ypos','110')),w,h]}
+function specialParentAndPos(l){
+ const b=contextSpecialNode(l),m=l[6],p=m.page;
+ if(!b)return {parent:specialScreen(),rect:[0,0,0,0]};
+ if(l[3]==='specialRoot')return {parent:specialScreen(),rect:specialRootRect(p)};
+ if(l[3]==='specialBuildingRoot')return {parent:specialRootRect(p),rect:specialBuildingRect(m.slot)};
+ if(l[3]==='specialPickupRoot')return {parent:specialScreen(),rect:specialScreen()};
+ if(l[3]==='specialPickupTemplate')return {parent:specialScreen(),rect:specialPickupCardRect()};
+ let parent=p==='EngineerStatus'?specialBuildingRect(m.slot):p==='SpyDisguise'?(m.side?specialSpySlotRect(m.side,m.slot):specialRootRect(p)):specialScreen(),cur=tree(l[1]);
+ for(const [i,e] of m.path.entries()){
+  const siblings=childBlocks(cur),node=siblings.filter(x=>x.name.toLowerCase()===e.name.toLowerCase())[e.ordinal];if(!node)break;
+  if(i===m.path.length-1)return {parent,rect:nativeMenuPinnedRect(node,parent,siblings)};
+  if(i>0&&nativeMenuValue(node,'ControlName')&&nativeMenuValue(node,'wide')!==''&&nativeMenuValue(node,'tall')!=='')parent=nativeMenuPinnedRect(node,parent,siblings);
+  cur=node
+ }
+ return {parent,rect:[0,0,0,0]}
+}
+const contextSpecialParent=l=>specialParentAndPos(l).parent,contextSpecialPos=l=>specialParentAndPos(l).rect;
+function contextSpecialFixed(l){return !l||l[3]!=='specialNative'&&l[3]!=='specialRoot'||!!nativeMenuValue(contextSpecialNode(l),'pin_to_sibling')}
+function specialShown(l,b){
+ const m=l[6],p=m.page,id=b.name,anc=m.path.map(x=>x.name);
+ // Custom HUDs deliberately park unused controls at r-6969. Pin helpers approximate
+ // nonliteral offsets, so do not paint those authored offscreen controls at a fake pin origin.
+ if(['xpos','ypos'].some(k=>{const v=nativeMenuValue(b,k),n=v.match(/[+-]?\d+(?:\.\d+)?$/);return n&&Math.abs(Number(n[0]))>=6000}))return false;
+ if(l[3]==='specialRoot'||l[3]==='specialBuildingRoot'||l[3]==='specialPickupTemplate'||l[3]==='specialPickupRoot')return true;
+ if(p==='EngineerStatus'){
+  const state=contextSpecialState.buildings[m.slot],level=contextSpecialState.levels[m.slot],active=state!=='absent',running=active&&state!=='building';
+  if(anc.includes('NotBuiltPanel'))return !active&&(id==='NotBuiltPanel'||contextVisible(b));
+  if(anc.includes('BuiltPanel')&&!active)return false;
+  if(anc.includes('BuildingPanel')&&state!=='building'||anc.includes('RunningPanel')&&!running)return false;
+  if(['BuiltPanel','BuildingPanel','RunningPanel'].includes(id))return true;
+  if(/^Icon_Sentry_\d$/.test(id))return +id.at(-1)===(active?level:1);
+  if(/^Icon_Upgrade_\d$/.test(id))return running&&+id.at(-1)===level;
+  if(id==='AlertTray'||id==='WrenchIcon')return state==='alert';
+  if(id==='SapperIcon')return false;
+  if(id==='Health')return active;
+  if(/^Upgrade(?:Icon)?$/.test(id)&&level===3)return false;
+  if(anc.includes('ChargingPanel'))return false;if(id==='FullyChargedPanel')return running;
+ }else if(p==='SpyDisguise'){
+  if(m.side&&m.side!==contextSpecialState.spyTeam)return false;
+  const item=id.match(/^class_item_(red|blue)_\d+$/);if(item)return item[1]===contextSpecialState.spyTeam;
+  if(/^Number(?:Bg|Label)[123]$/.test(id))return contextSpecialState.spyGroup&&contextSpecialState.spyGroupIndex===-1;
+  const keyVisible=!contextSpecialState.spyGroup||contextSpecialState.spyGroupIndex===Math.floor((m.slot??0)/3);
+  if(m.side&&id==='NumberBg')return keyVisible;
+  if(m.side&&id==='NewNumberLabel')return contextSpecialState.spyGroup&&keyVisible;
+  if(m.side&&id==='NumberLabel')return !contextSpecialState.spyGroup
+ }else if(p==='ItemPickup'){
+  const sample=contextSpecialState.pickup;
+  if(id==='DiscardedLabel')return sample==='discarded';
+  if(/^classimage/i.test(id))return sample==='achievement';
+  if(id==='PrevButton'||id==='NextButton')return sample==='multiple';
+  if(id==='DiscardButton')return sample!=='discarded';
+ }
+ // Respect explicit resource visibility and hidden ancestors except runtime-controlled state panels.
+ return contextVisible(b)&&!anc.slice(1,-1).some((n,i)=>{const owner=specialPathNode(tree(l[1]),m.path.slice(0,i+2));return owner&&!contextVisible(owner)&&!['BuiltPanel','BuildingPanel','RunningPanel','NotBuiltPanel','FullyChargedPanel','ChargingPanel'].includes(n)})
+}
+function specialDrawBuilding(l,b,r){
+ const m=l[6],state=contextSpecialState.buildings[m.slot],id=b.name,ctrl=nativeMenuValue(b,'ControlName').toLowerCase();
+ if(id==='Background'&&/^obj_status_background/.test(nativeMenuValue(b,'icon'))){const icon='obj_status_background'+(m.slot===0?'_tall':'')+'_'+(state==='absent'?'disabled':team==='RED'?'red':'blue');hudIcon(icon,r,css(nativeMenuValue(b,'iconColor'),null));return}
+ if(ctrl==='cbuildinghealthbar'){box(...r,css('Black'));box(r[0],r[1]+r[3]*.27,r[2],r[3]*.73,css(state==='alert'?'LowHealthRed':'ProgressOffWhite'));return}
+ if(id==='KillsLabel'){hudLabel(b,'3 + 1',r);return}
+ if(id==='TimesUsedLabel'){hudLabel(b,'5',r);return}
+ contextPaint(b,r,{progress:state==='building'?.55:.72},true)
+}
+function specialDrawPickupCards(){
+ if(contextSpecialState.pickup==='discarded')return;
+ const root=specialPickupRoot(),template=scoreDirect(root,'modelpanelskv'),keys=['rocketlauncher','shotgun','shovel'];
+ if(!template)return;let count=contextSpecialState.pickup==='multiple'?2:1;
+ // Same centered native modelpanels spacing/width/y as CItemPickupPanel::PerformLayout.
+ for(let i=0;i<count;i++){const r=specialPickupCardRect(i),[x,y,w,h]=r;
+  const bg=nativeMenuValue(template,'bgcolor_override');if(bg)box(...r,css(bg,'rgba(0,0,0,0)'));if(nativeMenuValue(template,'paintborder','1')!=='0')line(...r,css('TanLight'));
+  const modelW=px(nativeMenuValue(template,'model_wide','240')),modelH=px(nativeMenuValue(template,'model_tall','160')),mx=x+px(nativeMenuValue(template,'model_xpos','0')),my=nativeMenuValue(template,'model_center_y')==='1'?y+(h-modelH)/2:y+px(nativeMenuValue(template,'model_ypos','0'));
+  const key=keys[i],im=art[key]?key:preview.inventory?.[key]?.image;if(im&&stockImage(im)){const a=stockImage(im),s=Math.min(modelW/a.width,modelH/a.height);sprite(im,[mx+(modelW-a.width*s)/2,my+(modelH-a.height*s)/2,a.width*s,a.height*s])}
+  else {text(i?'Shotgun':'Rocket Launcher',mx+modelW/2,my+modelH/2,13,css('TanLight'),modelW,'center')}
+  const tx=x+px(nativeMenuValue(template,'text_xpos','245')),tw=px(nativeMenuValue(template,'text_wide','230'));text(i?'Shotgun':'Rocket Launcher',tx+tw/2,y+h/2,17,css('TanLight'),tw,'center');text('Sample stock item',tx+tw/2,y+h/2+24,10,css('TanLight'),tw,'center')
+ }
+}
+function drawContextSpecialPage(cleanView=false){
+ const page=scene,rows=stockPages[page]||contextSpecialPages()[page]||[];
+ if(page==='ItemPickup'){const root=specialPickupRoot();box(0,0,W,H,css(nativeMenuValue(root,'bgcolor_override','46 43 42 255')));specialDrawPickupCards()}
+ else{const prior={scene,tab,role,mode};try{scene='Gameplay';tab='Layers';mode='Round';role=page==='EngineerStatus'?9:8;drawGame(true,{skipKinds:page==='EngineerStatus'?['flag','teams','building']:['flag','teams','disguise']})}finally{({scene,tab,role,mode}=prior)}}
+ const order=rows.map((l,i)=>({l,i,b:contextSpecialNode(l)})).filter(x=>x.b).sort((a,b)=>{const rank=x=>x.l[3]!=='specialNative'?-100:px(nativeMenuValue(x.b,'zpos'));return rank(a)-rank(b)});
+ for(const {l,i,b} of order){
+  const r=contextSpecialPos(l),active=tab===page&&sel===i;if(!contextRectOnscreen(r))continue;
+  const shown=specialShown(l,b);if(!shown){if(active&&!cleanView)hit(page,i,...r,true);continue}
+  if(l[3]==='specialNative'){
+   if(page==='EngineerStatus')specialDrawBuilding(l,b,r);
+   else if(page==='SpyDisguise'){if(l[6].side&&/^NewNumberLabel$|^NumberLabel$/.test(b.name))hudLabel(b,String(contextSpecialState.spyGroup?l[6].slot%3+1:l[6].slot+1),r);else contextPaint(b,r,{},true)}
+   else {const count=contextSpecialState.pickup==='multiple'?2:1,labels={ItemsFoundLabel:stockText(nativeMenuValue(b,'labelText'),'New items acquired').replace(/%numitems%/gi,String(count)),SelectedItemFoundMethodLabel:'You found a new item!',SelectedItemNumberLabel:contextSpecialState.pickup==='multiple'?'1 / 2':'1 / 1',OpenLoadoutButton:'Open loadout'};if(labels[b.name]&&/label/i.test(nativeMenuValue(b,'ControlName')))hudLabel(b,labels[b.name],r);else nativeMenuNode(b,r,labels[b.name]||stockText(nativeMenuValue(b,'labelText'),''),true)}
+  }
+  if(!cleanView){const [x,y,w,h]=r,left=Math.max(0,x),top=Math.max(0,y),rw=Math.min(W,x+w)-left,rh=Math.min(H,y+h)-top;if(rw>0&&rh>0)hit(page,i,left,top,rw,rh,active)}
+ }
+}
+function inspectContextSpecial(l){
+ const page=l[6].page,b=contextSpecialNode(l),refresh=()=>{render();autosave()};if(!b)return;
+ if(page==='EngineerStatus'){
+  const i=contextSpecialState.sampleBuilding;
+  detail.append(field('Building',select(specialBuildingLabels.map((label,j)=>[String(j),label]),String(i),v=>{const n=Number(v);if(Number.isInteger(n)&&n>=0&&n<4){contextSpecialState.sampleBuilding=n;refresh()}})),
+   field('State',select(specialBuildingStates,contextSpecialState.buildings[i],v=>{if(specialBuildingStates.includes(v)){contextSpecialState.buildings[i]=v;refresh()}})),
+   field('Level',select([['1','1'],['2','2'],['3','3']],String(contextSpecialState.levels[i]),v=>{const n=Number(v);if([1,2,3].includes(n)){contextSpecialState.levels[i]=n;refresh()}})));
+  right.append(hint('TF2 stacks status cards by building priority with a native 9-unit inset. Root position, card size, child geometry and style are native. Card X/Y, built visibility, background team icons and live counters are game-owned. Alert sample is illustrative.'))
+ }else if(page==='SpyDisguise'){
+  detail.append(field('Disguise team',select([['red','RED'],['blue','BLU']],contextSpecialState.spyTeam,v=>{contextSpecialState.spyTeam=v;refresh()})),field('Number selection',select([['single','Nine keys'],['group','Three groups']],contextSpecialState.spyGroup?'group':'single',v=>{contextSpecialState.spyGroup=v==='group';refresh()})));
+  right.append(hint('Team and disguise selection are simulated. The native menu has independent RED/BLU slot geometry and class artwork. Game owns visibility and live key choices.'));
+  if(contextSpecialState.spyGroup)detail.append(field('Group stage',select([['-1','Choose category'],['0','Offense'],['1','Defense'],['2','Support']],String(contextSpecialState.spyGroupIndex),v=>{contextSpecialState.spyGroupIndex=+v;refresh()})));
+  if(l[6].side&&l[6].side!==contextSpecialState.spyTeam)detail.append(btn('Preview selected team',()=>{contextSpecialState.spyTeam=l[6].side;refresh()},'wide'))
+ }else{detail.append(field('Sample state',select([['multiple','Multiple items'],['single','Single item'],['achievement','Achievement'],['discarded','Discarded']],contextSpecialState.pickup,v=>{contextSpecialState.pickup=v;refresh()})));right.append(hint('Full-screen bounds and item card centering are forced by TF2. Shared modelpanels_* geometry and actual template values export; item images, names, count and model attributes are examples, not your inventory. No item or command is ever executed.'))}
+ if(contextSpecialFixed(l))right.append(hint('This geometry is game-owned or shared. Adjust the editable native fields, not independent canvas positioning.'))
+}
+function contextSpecialFolder(t,l){
+ const m=l[6];if(t==='EngineerStatus')return m.slot==null?'Native status position':specialBuildingLabels[m.slot];
+ if(t==='SpyDisguise')return m.side?m.side.toUpperCase()+' class cards':'Native panel & slots';
+ return /Template|Root/.test(l[3])?'Shared card & screen layout':'Acquired item controls'
+}
+
+// Imported native speedometer sample. Only the selected local HUD's own supported PlayerSpeed/Clamp material is accepted.
+// No game command, shader execution or generated animation. Decode one actual VTF frame at a time.
+const speedometerFile='resource/ui/hudplayerclass.res';
+let speedometerSample=320;
+const speedometerFrameLimit=8;
+let speedometerRawCache=null,speedometerMetaCache=null,speedometerFrames=new Map(),speedometerPending=null,speedometerDesired=null,speedometerPreviewCanvas=null,speedometerPreviewStatus=null,speedometerFailed='';
+function speedometerAssetKey(value){
+ const key=String(value||'').trim().replaceAll('\\','/').replace(/^(?:\.\.\/)+/,'').replace(/^materials\//i,'').replace(/\.(?:vmt|vtf)$/i,'').toLowerCase();
+ if(!key||key.length>190||!/^[a-z0-9_#./ -]+$/.test(key)||key.split('/').some(v=>!v||v==='.'||v==='..'||v.trim()!==v))return '';
+ return key
+}
+function speedometerMaterialMeta(image){
+ if(!db?.customAssets||!image)return null;
+ const key=speedometerAssetKey(image);if(!key)return null;
+ const material=[key,key.startsWith('vgui/')?key:'vgui/'+key].find(k=>Object.hasOwn(db.customAssets,'materials/'+k+'.vmt'));
+ if(!material)return null;
+ const vmt=db.customAssets['materials/'+material+'.vmt'];
+ if(typeof vmt!=='string'||vmt.length>100000)return null;
+ if(speedometerMetaCache?.material===material&&speedometerMetaCache?.vmt===vmt&&db.customAssets['materials/'+speedometerMetaCache.texture+'.vtf']===speedometerMetaCache.raw)return speedometerMetaCache;
+ try{
+  const shader=childBlocks(parseKv(new TextDecoder().decode(bytes(vmt)).replaceAll('\\','/')))[0],proxies=scoreDirect(shader,'Proxies');
+  // Accept exactly the observed simple native speed-to-frame path, not arbitrary proxy or shader evaluation.
+  if(!shader||!/^unlitgeneric$/i.test(shader.name)||!proxies||scoreChildren(proxies).length!==2)return null;
+  const speed=scoreDirect(proxies,'PlayerSpeed'),clampNode=scoreDirect(proxies,'Clamp');
+  if(!speed||!clampNode||Number(val(speed,'scale','1'))!==1||!val(speed,'resultVar')||val(speed,'resultVar').toLowerCase()!==val(clampNode,'srcVar1').toLowerCase()||val(clampNode,'resultVar').toLowerCase()!=='$frame')return null;
+  const min=Number(val(clampNode,'min')),max=Number(val(clampNode,'max')),texture=speedometerAssetKey(val(shader,'$basetexture'));
+  if(!texture||!Number.isInteger(min)||!Number.isInteger(max)||min<0||max<min||max>65535)return null;
+  const raw=db.customAssets['materials/'+texture+'.vtf'];if(typeof raw!=='string'||raw.length<96||raw.length>32*1024*1024)return null;
+  const h=bytes(raw.slice(0,96)),v=new DataView(h.buffer,h.byteOffset,h.byteLength);
+  if(h[0]!==86||h[1]!==84||h[2]!==70||h[3]!==0)return null;
+  const width=v.getUint16(16,true),height=v.getUint16(18,true),flags=v.getUint32(20,true),frames=v.getUint16(24,true),format=v.getUint32(52,true),depth=Math.max(1,v.getUint16(63,true));
+  if(!width||!height||width>512||height>128||depth!==1||flags&0x4000||format!==15||frames<2||frames>10000||max>=frames)return null;
+  const imageBytes=Math.ceil(width/4)*Math.ceil(height/4)*16,bytesApprox=Math.floor(raw.length*3/4);
+  if(bytesApprox<imageBytes*frames+64)return null;
+  speedometerMetaCache={material,texture,raw,vmt,width,height,frames,min,max};return speedometerMetaCache
+ }catch{return null}
+}
+function speedometerNodes(f){
+ if(!db.files[f])return [];
+ try{
+  const wrapper=childBlocks(tree(f))[0],out=[];
+  function walk(p){for(const b of scoreChildren(p)){if(/speedometer/i.test(b.name)&&/imagepanel/i.test(val(b,'ControlName'))&&val(b,'image'))out.push(b);walk(b)}}
+  walk(wrapper);return out
+ }catch{return []}
+}
+function nativeSpeedometerInfo({includeVariant=true}={}){
+ if(!globalThis.__studioAssetPack||!db?.customResources?.length||!db.customAssets)return null;
+ const find=(f,variantId='')=>{
+  const nodes=speedometerNodes(f);
+  for(const node of nodes.filter(b=>!/shadow/i.test(b.name))){
+   const meta=speedometerMaterialMeta(val(node,'image'));if(!meta)continue;
+   const siblings=nodes.filter(b=>b===node||/shadow/i.test(b.name)&&speedometerMaterialMeta(val(b,'image'))?.texture===meta.texture);
+   return {...meta,f,id:node.name,node,nodes:siblings,variantId,active:f===speedometerFile}
+  }
+  return null
+ };
+ const direct=find(speedometerFile);if(direct||!includeVariant)return direct;
+ for(const plan of db.customVariants||[])for(const target of plan.targets||[]){
+  if(target.wrapper!==speedometerFile||!target.source.endsWith('.res'))continue;
+  const pending=find(target.source,plan.id);if(pending)return pending
+ }
+ return null
+}
+function nativeSpeedometerRows(){
+ const info=nativeSpeedometerInfo({includeVariant:false});if(!info)return [];
+ return info.nodes.map(b=>[/shadow/i.test(b.name)?'Speedometer shadow':'Speedometer',speedometerFile,b.name,'speedometer','',[...layoutKeys,'visible','drawcolor'].filter(k=>pcs(b,k).length)])
+}
+function restoreSpeedometerSample(p){
+ speedometerSample=Number.isInteger(p?.speedometerSample)&&p.speedometerSample>=0&&p.speedometerSample<=65535?p.speedometerSample:320;
+ const meta=nativeSpeedometerInfo();if(meta)speedometerSample=Math.min(meta.max,Math.max(meta.min,speedometerSample))
+}
+function setSpeedometerSample(value){
+ const n=Number(value),meta=nativeSpeedometerInfo();if(!Number.isInteger(n)||n<0||n>65535)throw Error('Invalid speedometer sample.');
+ speedometerSample=meta?Math.min(meta.max,Math.max(meta.min,n)):n;return speedometerSample
+}
+function speedometerFrame(meta,value=speedometerSample){return Math.max(meta.min,Math.min(meta.max,Math.round(Number(value)||0)))}
+function speedometerPrepare(meta){
+ if(speedometerRawCache?.texture!==meta.texture||speedometerRawCache?.raw!==meta.raw){
+  speedometerRawCache={texture:meta.texture,raw:meta.raw,data:bytes(meta.raw)};
+  speedometerFrames=new Map();speedometerFailed='';
+ }
+ return speedometerRawCache
+}
+async function decodeNativeSpeedometerFrame(meta,frame,decoder){
+ if(!meta?.raw||!Number.isInteger(frame)||frame<meta.min||frame>meta.max)throw Error('Invalid native speedometer frame.');
+ const cached=speedometerPrepare(meta);
+ if(!decoder)decoder=(await import('./browser-pack-preview.mjs')).readTexture;
+ const adapter={async read(p){if(p!=='materials/'+meta.texture+'.vtf')throw Error('Only the selected local speedometer VTF may be decoded.');return cached.data}};
+ const result=await decoder(adapter,meta.texture,frame);
+ if(result?.width!==meta.width||result?.height!==meta.height||result.data?.length!==meta.width*meta.height*4)throw Error('Unexpected native speedometer frame dimensions.');
+ return result
+}
+function speedometerCanvas(img,tint=''){
+ const c=el('canvas');c.width=img.width;c.height=img.height;const g=c.getContext('2d'),pixels=g.createImageData(img.width,img.height);pixels.data.set(img.data);
+ const rgba=/^rgba\(([^)]+)\)$/.exec(tint)?.[1].split(',').map(Number);
+ if(rgba?.length===4&&rgba.every(Number.isFinite))for(let i=0;i<pixels.data.length;i+=4){for(let j=0;j<3;j++)pixels.data[i+j]=Math.round(pixels.data[i+j]*rgba[j]/255);pixels.data[i+3]=Math.round(pixels.data[i+3]*rgba[3])}
+ g.putImageData(pixels,0,0);return c
+}
+function speedometerReady(meta,frame){
+ if(speedometerRawCache?.texture!==meta.texture||speedometerRawCache?.raw!==meta.raw)return null;
+ const img=speedometerFrames.get(frame);if(img){speedometerFrames.delete(frame);speedometerFrames.set(frame,img)}
+ return img||null
+}
+function paintSpeedometerSample(meta,frame){
+ const canvas=speedometerPreviewCanvas;
+ if(!canvas||canvas.isConnected===false)return;
+ const img=speedometerReady(meta,frame);
+ if(!img){if(speedometerPreviewStatus)speedometerPreviewStatus.textContent=speedometerFailed===meta.texture+':'+frame?'Frame preview unavailable. Native file remains unchanged.':'Loading local frame '+frame+'...';return}
+ canvas.width=img.width;canvas.height=img.height;const g=canvas.getContext('2d');g.drawImage(speedometerCanvas(img),0,0);
+ if(speedometerPreviewStatus)speedometerPreviewStatus.textContent='Actual stored frame '+frame+' of '+(meta.frames-1)+' (sample only)'
+}
+function requestNativeSpeedometer(meta,frame){
+ if(!meta||speedometerReady(meta,frame)||speedometerFailed===meta.texture+':'+frame)return;
+ speedometerDesired={meta,frame};
+ if(speedometerPending)return;
+ const job=speedometerDesired;speedometerDesired=null;
+ speedometerPending=decodeNativeSpeedometerFrame(job.meta,job.frame).then(img=>{
+  if(speedometerRawCache?.raw!==job.meta.raw)return;
+  speedometerFrames.set(job.frame,img);while(speedometerFrames.size>speedometerFrameLimit)speedometerFrames.delete(speedometerFrames.keys().next().value);
+ },()=>{speedometerFailed=job.meta.texture+':'+job.frame}).finally(()=>{
+  speedometerPending=null;
+  const current=nativeSpeedometerInfo(),want=speedometerDesired;speedometerDesired=null;
+  if(current){const frame=speedometerFrame(current);paintSpeedometerSample(current,frame);if(current.active&&['Gameplay','Pause'].includes(scene))draw()}
+  if(want&&current?.raw===want.meta.raw)requestNativeSpeedometer(want.meta,want.frame)
+ });
+}
+function nativeSpeedometerParent(l){return controlParent(game[1])}
+function nativeSpeedometerRect(b){return gameResourceRect(speedometerFile,b,nativeSpeedometerParent())}
+function nativeSpeedometerPos(l){return nativeSpeedometerRect(info(l))}
+function nativeSpeedometerFixed(l){return !!val(info(l),'pin_to_sibling')}
+function drawNativeSpeedometer(cleanView=true){
+ if(!['Gameplay','Pause'].includes(scene))return;
+ const meta=nativeSpeedometerInfo({includeVariant:false});if(!meta)return;
+ const frame=speedometerFrame(meta),img=speedometerReady(meta,frame);
+ if(!img){requestNativeSpeedometer(meta,frame);return}
+ // The native shadow is pinned to the main image. Render actual source rects and drawcolor only.
+ for(const b of [...meta.nodes].sort((a,b)=>px(val(a,'zpos'))-px(val(b,'zpos'))||Number(/shadow/i.test(b.name))-Number(/shadow/i.test(a.name)))){
+  if(!visibleControl(b))continue;
+  const r=nativeSpeedometerRect(b);if(!nativeGameInView(r))continue;
+  const color=val(b,'drawcolor'),tint=color?css(color,null):'',alpha=nativeGameAlpha(b);
+  ctx.save();ctx.globalAlpha*=alpha;ctx.drawImage(speedometerCanvas(img,tint),...r);ctx.restore();
+  if(!cleanView&&scene==='Gameplay'){const i=game.findIndex(l=>l[1]===speedometerFile&&l[2]===b.name);if(i>=0)hit('Gameplay',i,...r,tab==='Gameplay'&&sel===i)}
+ }
+}
+function mountNativeSpeedometer(host){
+ const meta=nativeSpeedometerInfo();if(!meta)return false;
+ const card=el('section',null,'quick-card');card.append(title('Native speedometer'),hint('Detected the selected local HUD material using PlayerSpeed -> Clamp -> frame. The sample reads actual stored frames; it is not live speed, shader execution, or a new HUD feature.'));
+ if(!meta.active){
+  card.append(hint('This native local preset is available but not applied.'),btn('Apply local speedometer preset',()=>change(()=>{const result=applyQuickVariant(meta.variantId);if(!result.changed)throw Error('Preset already matches this design.')},'Applied native speedometer preset'),'wide'))
+ }else{
+  for(const b of meta.nodes)card.append(title(/shadow/i.test(b.name)?'Native shadow':'Native position and color'),fileLabel(speedometerFile+' / '+b.name),props(speedometerFile,b,[...layoutKeys,'visible','drawcolor'].filter(k=>pcs(b,k).length)));
+  card.append(hint('Native resource geometry/color edits export normally. The sample speed is editor-only.'));
+ }
+ const range=el('input');range.type='range';range.min=meta.min;range.max=meta.max;range.step=1;range.value=speedometerFrame(meta);range.setAttribute('aria-label','Native speedometer sample speed');
+ const value=el('span',String(range.value)+' u/s');const canvas=el('canvas');canvas.width=meta.width;canvas.height=meta.height;canvas.style.width='100%';canvas.style.maxWidth='256px';canvas.style.imageRendering='pixelated';canvas.setAttribute('aria-label','Actual local speedometer frame');
+ const status=hint('');speedometerPreviewCanvas=canvas;speedometerPreviewStatus=status;
+ const refresh=()=>{const n=setSpeedometerSample(range.value);value.textContent=n+' u/s';paintSpeedometerSample(meta,n);requestNativeSpeedometer(meta,n)};
+ range.oninput=refresh;range.onchange=()=>{refresh();autosave()};card.append(field('Sample speed (u/s)',range),value,canvas,status,fileLabel('Local material '+meta.material+' / '+meta.width+' x '+meta.height+' / '+meta.frames+' stored frames'));
+ host.append(card);paintSpeedometerSample(meta,speedometerFrame(meta));requestNativeSpeedometer(meta,speedometerFrame(meta));return true
+}
+
 // Contextual scene navigation stays compact. Native source edits use the same editor/undo/export pipeline.
-const contextPageNames={Backpack:'Backpack',Crafting:'Crafting',TeamPicker:'Team picker (join game)',ClassPicker:'Class picker (join game)',EngineerBuild:'Engineer build menu',EngineerDestroy:'Engineer destroy menu',Medic:'Medic / ÜberCharge',Payload:'Payload',ControlPoints:'Control points'};
+const contextPageNames={Backpack:'Backpack',Crafting:'Crafting',TeamPicker:'Team picker (join game)',ClassPicker:'Class picker (join game)',EngineerBuild:'Engineer build menu',EngineerDestroy:'Engineer destroy menu',Medic:'Medic / ÜberCharge',Payload:'Payload',ControlPoints:'Control points',PassTime:'PASS Time',Arena:'Arena',MvM:'Mann vs. Machine',Spectator:'Spectator / tournament',Killcam:'Killcam / death',RoundEnd:'Round end / match summary',EngineerStatus:'Engineer building status',SpyDisguise:'Spy disguise menu',ItemPickup:'Item pickup'};
 const contextPageDescriptions={
  Backpack:'Native backpack panel: shared 10 × 5 grid, filter controls, page-button templates and stock sample items. No live inventory.',
  Crafting:'Native Crafting recipe list, filter and input/output card templates. Representative stock recipe; no items consumed or game command run.',
@@ -4096,20 +4893,29 @@ const contextPageDescriptions={
  EngineerDestroy:'Native Engineer destroy menu. Choose built/not-built state samples; native layout and template edits are shared.',
  Medic:'Native Medic charge and target panels over a representative match. TF2 supplies actual charge, target and animations.',
  Payload:'Native Payload track, cart and progress state sample. The map supplies real geometry and checkpoints.',
- ControlPoints:'Native control point and capture-progress template sample. TF2 supplies map icons and actual point positions.'
+ ControlPoints:'Native control point and capture-progress template sample. TF2 supplies map icons and actual point positions.',
+ PassTime:'Native PASS Time ball and goals, progress and score. Representative gameplay states, not a live match.',
+ Arena:'Native Arena count, versus and capture countdown representative state.',
+ MvM:'Native Mann vs. Machine wave, credits and scoreboard representative state.',
+ Spectator:'Native spectator/tournament panels and representative team status, not live players.',
+ Killcam:'Native death/freezepanel layout and representative player details.',
+ RoundEnd:'Native round-end and match summary templates with sample outcomes.',
+ EngineerStatus:'Native built building status panel templates with representative health and levels.',
+ SpyDisguise:'Native disguise selection menu and actual team/class choices, no game action.',
+ ItemPickup:'Native acquired-item dialog and card templates, sample stock items only.'
 };
 const contextPage=page=>Object.hasOwn(contextPageNames,page)&&!!stockPages[page];
 function setupContextPages(){
- const pages={...contextGamePages(),...contextJoinPages()};
+ const pages={...contextGamePages(),...contextJoinPages(),...contextModePages(),...contextRoundPages(),...contextSpecialPages()};
  const backpack=contextBackpackRows();if(backpack.length)pages.Backpack=backpack;
  const crafting=contextCraftingRows();if(crafting.length)pages.Crafting=crafting;
  for(const [page,rows] of Object.entries(pages))if(rows.length){stockPages[page]=rows;pageNames[page]=contextPageNames[page];editableScreens[page]=contextPageDescriptions[page]}
 }
 function contextLayerInPage(l,page=scene){return contextPage(page)&&stockPages[page].includes(l)}
-function contextPageParent(l){return scene==='Backpack'?contextBackpackParent(l):scene==='Crafting'?contextCraftingParent(l):contextJoinNames.includes(scene)?contextJoinParent(l):contextGameParent(l)}
-function contextPagePos(l){return scene==='Backpack'?contextBackpackPos(l):scene==='Crafting'?contextCraftingPos(l):contextJoinNames.includes(scene)?contextJoinPos(l):contextGamePos(l)}
+function contextPageParent(l){return scene==='Backpack'?contextBackpackParent(l):scene==='Crafting'?contextCraftingParent(l):contextJoinNames.includes(scene)?contextJoinParent(l):contextModeNames.includes(scene)?contextModeParent(l):contextRoundNames.includes(scene)?contextRoundParent(l):contextSpecialNames.includes(scene)?contextSpecialParent(l):contextGameParent(l)}
+function contextPagePos(l){return scene==='Backpack'?contextBackpackPos(l):scene==='Crafting'?contextCraftingPos(l):contextJoinNames.includes(scene)?contextJoinPos(l):contextModeNames.includes(scene)?contextModePos(l):contextRoundNames.includes(scene)?contextRoundPos(l):contextSpecialNames.includes(scene)?contextSpecialPos(l):contextGamePos(l)}
 function contextPageFixed(l,page=scene){
- return contextLayerInPage(l,page)&&hasControl(l)&&(page==='Backpack'?contextBackpackFixed(l):page==='Crafting'?contextCraftingFixed(l):contextJoinNames.includes(page)?contextJoinFixed(l):contextGameFixed(l))
+ return contextLayerInPage(l,page)&&hasControl(l)&&(page==='Backpack'?contextBackpackFixed(l):page==='Crafting'?contextCraftingFixed(l):contextJoinNames.includes(page)?contextJoinFixed(l):contextModeNames.includes(page)?contextModeFixed(l):contextRoundNames.includes(page)?contextRoundFixed(l):contextSpecialNames.includes(page)?contextSpecialFixed(l):contextGameFixed(l))
 }
 function contextPageGroupOwner(ref,l){
  if(!contextLayerInPage(l,ref.t))return null;
@@ -4118,23 +4924,27 @@ function contextPageGroupOwner(ref,l){
  search(tree(l[1]));for(const b of ancestors.reverse()){
   const i=rows.findIndex(x=>x[1]===l[1]&&x!==l&&hasControl(x)&&info(x)===b);if(i>=0)return {t:ref.t,i}
  }
+ if(contextSpecialNames.includes(ref.t)&&l[3]!=='specialRoot'){const i=rows.findIndex(x=>x[3]==='specialRoot');if(i>=0)return {t:ref.t,i}}
  if(ref.t!=='Backpack'){
   const i=rows.findIndex(x=>x[3]==='contextRoot'||x[2]==='ObjectiveStatusEscort');
   if(i>=0&&rows[i]!==l&&l[6]?.page===ref.t&&!(l[6]?.target)&&l[2]!=='CMainTargetID')return {t:ref.t,i}
  }
  return null
 }
-function drawContextPage(cleanView){if(scene==='Backpack')drawContextBackpackPage(cleanView);else if(scene==='Crafting')drawContextCraftingPage(cleanView);else if(contextJoinNames.includes(scene))drawContextJoinPage(cleanView);else drawContextGamePage(cleanView)}
-function inspectContextPage(l){if(scene==='Backpack')inspectContextBackpack(l);else if(scene==='Crafting')inspectContextCrafting(l);else if(contextJoinNames.includes(scene))inspectContextJoin(l);else inspectContextGame(l)}
+function drawContextPage(cleanView){if(scene==='Backpack')drawContextBackpackPage(cleanView);else if(scene==='Crafting')drawContextCraftingPage(cleanView);else if(contextJoinNames.includes(scene))drawContextJoinPage(cleanView);else if(contextModeNames.includes(scene))drawContextModePage(cleanView);else if(contextRoundNames.includes(scene))drawContextRoundPage(cleanView);else if(contextSpecialNames.includes(scene))drawContextSpecialPage(cleanView);else drawContextGamePage(cleanView)}
+function inspectContextPage(l){if(scene==='Backpack')inspectContextBackpack(l);else if(scene==='Crafting')inspectContextCrafting(l);else if(contextJoinNames.includes(scene))inspectContextJoin(l);else if(contextModeNames.includes(scene))inspectContextMode(l);else if(contextRoundNames.includes(scene))inspectContextRound(l);else if(contextSpecialNames.includes(scene))inspectContextSpecial(l);else inspectContextGame(l)}
 function drawContextGameBackdrop(page){
  const prior={scene,tab,role,mode};
  try{
   scene='Gameplay';tab='Layers';mode='Round';
   if(page==='EngineerBuild'||page==='EngineerDestroy')role=9;else if(page==='Medic')role=5;
-  drawGame(true,{skipKinds:page==='Medic'?['ammo','medic','flag','teams','target']:['flag','teams']});
+  drawGame(true,{skipKinds:page==='Medic'?['ammo','medic','flag','teams','target']:['Arena','MvM'].includes(page)?['flag','teams','timer','koth']:['flag','teams']});
  }finally{({scene,tab,role,mode}=prior)}
 }
 function contextPageFolder(t,l){
+ if(contextModeNames.includes(t))return contextModeFolder(t,l);
+ if(contextRoundNames.includes(t))return contextRoundFolder(t,l);
+ if(contextSpecialNames.includes(t))return contextSpecialFolder(t,l);
  if(t==='Backpack'){
   if(dashboardLayer(l))return 'Shared dashboard navigation';
   if(l[1]===characterFile)return 'Shared frame & tabs';
@@ -4161,6 +4971,7 @@ function contextPageFolder(t,l){
  return l[3]==='contextRoot'?'Native panel position':t==='Payload'?'Payload track & cart':'Control point & capture progress'
 }
 function restoreContextPreview(p){
+ restoreContextModeState(p.contextModeState);restoreContextRoundState(p.contextRoundState);restoreContextSpecialState(p.contextSpecialState);restoreSpeedometerSample(p);
  backpackPreviewCount=[1,5,10,20,30,50].includes(p.backpackPreviewCount)?p.backpackPreviewCount:20;
  backpackPreviewPage=Number.isInteger(p.backpackPreviewPage)?clamp(p.backpackPreviewPage,1,backpackPreviewCount):1;
  contextCraftingCategory=Number.isInteger(p.contextCraftingCategory)?clamp(p.contextCraftingCategory,0,contextCraftingCategoryNames.length-1):0;
@@ -5424,7 +6235,7 @@ function mountQuickCustomize(host){
  else if(quickCustomizeSection==='combat')mountQuickCombat(body);
  else if(quickCustomizeSection==='reticle')mountQuickReticle(body);
  else if(quickCustomizeSection==='animation')mountQuickAnimations(body);
- else if(quickCustomizeSection==='variants'){if(!mountQuickVariants(body))body.append(el('h2','Imported HUD presets'),hint('No validated local native variants are included in this asset source. Re-select the installed HUD to discover available local presets.'))}
+ else if(quickCustomizeSection==='variants'){if(!mountQuickVariants(body))body.append(el('h2','Imported HUD presets'),hint('No validated local native variants are included in this asset source. Re-select the installed HUD to discover available local presets.'));mountNativeSpeedometer(body)}
  else mountQuickDesignPresets(body);
  wrap.append(body);host.append(wrap)
 }
@@ -5480,7 +6291,7 @@ function draw(cleanView=false){
  if(match)drawGame(cleanView);else if(contextPage(scene))drawContextPage(cleanView);else if(stockPages[scene])drawStockPage(cleanView);else{drawMenu(cleanView);previewPopup()}
  if(!cleanView){drawGrid();if(pageSelection!==null)drawPageSelectionOutlines();else if(tab==='Layers')selectedOutline();drawAlignment();drawHandles()}
  if(!cleanView&&guide){box(W/2,0,.5,H,'#ffda5e99');box(0,H/2,W,.5,'#ffda5e99');line(12,12,W-24,H-24,'#ffffff66')}
- $('units').textContent=Math.round(W)+' × 480 units';
+ $('units').textContent=Math.round(W)+' × 480 units · Check layout';
  $('desc').textContent=match?'Sample '+(mode==='KOTH'?'King of the Hill':mode==='CTF'?'Capture the Flag':'timed round')+' · '+team+' '+db.names[role]+' · Static HUD with sample match data':stockPages[scene]?editableScreens[scene]:pause?'Pause preview over a sample match. Linked controls are shared.':!S.showPlayers?globalThis.__studioAssetPack?globalThis.__studioAssetPack.menuPreviewVersion===2?'Native menu preview from '+(globalThis.__studioAssetPack.profileLabel||'your local resources')+(nativeMenuImported()?'. Uses installed textures and inherited layout; unavailable live panels and animated textures are static.':'. Live services and character state are samples.'):'Older asset pack: choose Asset pack to refresh local menu art and native resources.':'Player displays off. TF2 supplies its normal menu background; the editor uses a neutral sample.':usesShowcaseMap()?'Class portraits show showcase slots. TF2 renders live equipped models.':'Stock model preview without the custom showcase map.';
 }
 const left=$('layers'),right=$('inspect'),detail=$('detail');
@@ -5608,7 +6419,7 @@ function inspectLayer(){
  if(gameTab){
   if(gameBackgroundLayer(l))inspectGameBackground(l);else inspectParentBackground(l);
   if(l[3]==='meterBg')inspectDecoration(l);
-  inspectMeterLayer(l);inspectNativeGameExtras(l);
+  inspectMeterLayer(l);inspectNativeGameExtras(l);if(l[3]==='speedometer')mountNativeSpeedometer(right);
   if(l[3]==='class'&&importedGameplay())right.append(field('Class display sample',select([['model','3D game model (not rendered)'],['portrait','2D native class icon']],gameClassPreview,v=>{gameClassPreview=v;render();autosave()})),hint('TF2 controls this choice with cl_hud_playerclass_use_playermodel. The editor cannot render your equipped 3D model; switching this preview does not alter game settings.'));
   const preview=(fn)=>v=>{fn(v);render();autosave()};
   const controls=row(field('Class',select(db.names.slice(1).map((s,i)=>[i+1,s]),role,preview(n=>{role=+n;sel=0}))),
@@ -5708,7 +6519,7 @@ function resources(){
  if(current){raw.setSelectionRange(current.b.start,current.b.start);raw.scrollTop=Math.max(0,(raw.value.slice(0,current.b.start).split('\n').length-3)*20)}
 }
 function render(){
- normalizePage();
+ syncNativeSpeedometerRows();normalizePage();
  prepareImages();loadPhoto();syncFont();hover=-1;
  $('spacing').value=S.step;$('hudName').value=S.hudName;
  for(const k of ['grid','snap']){$(k).className=S[k]?'active':'';$(k).setAttribute('aria-pressed',String(S[k]))}
@@ -5720,6 +6531,19 @@ function render(){
  if(pageSelection!==null)inspectPageSelection();else if(tab==='Layers')layersPanel();else if(tab==='Buttons')buttonPage();else if(tab==='Players')players();else if(tab==='Background')background();else if(tab==='Colors')scheme();else if(tab==='Typography')fontPage();else if(tab==='Resources')resources();else if(tab==='Screens')mountVisualResources(detail);else if(tab==='Text')mountLocalization(detail);else if(tab==='Customize')mountQuickCustomize(detail);else if(stockPages[tab])inspectStockPage();else inspectLayer();workspace();applyDockLayout();$('count').textContent=pageNames[scene]+' / '+[...$('stack').children].filter(n=>n.category!=='folder').length+' layers';
  draw();if(dirty)autosave();
 }
+function layoutOverflowReport(items,width,height){
+ const overflow=[];
+ for(const a of items){
+  const {x,y,w,h}=a;if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0||x>=width||y>=height||x+w<=0||y+h<=0)continue;
+  if(x>=-1&&y>=-1&&x+w<=width+1&&y+h<=height+1)continue;
+  const r=pageRef(a.kind,a.i);if(!r)continue;const name=pageRefName(r);if(!name||overflow.includes(name))continue;overflow.push(name)
+ }
+ return overflow
+}
+$('units').onclick=()=>{
+ const items=layoutOverflowReport(hits,W,H);
+ noticeStudio(items.length?'Layout check: '+items.length+' visible sample bounds cross the frame ('+items.slice(0,4).join(', ')+(items.length>4?', …':'')+'). Some native clipping is intentional.':'Layout check: no partially clipped selectable sample bounds at this resolution.')
+};
 function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*480/r.height]}
 let extraSelection=[],smart=true;
 
@@ -6466,6 +7290,11 @@ function initDockLayout(){
 
 const stockNames=['News mailbox','Loadout','Mann Co. Store','Settings','Play','Quit TF2','Resume game','Disconnect','News article'];
 const gameNames=['Health cross','Class portrait','Weapon ammo','Chat','Kill feed','Round timer','Shared item meter (base)','Medic ÜberCharge','Sticky count / shield recharge','Sticky launch charge','Engineer buildings','Spy disguise','Bow charge','King of the Hill timers','Team status','Damage numbers','Crosshair','Target ID','CTF objectives','Engineer metal','Health background','Ammo background','Class portrait background',...genericMeterDefs.map(v=>v[1]),...meterBackgroundDefs.map(l=>l[0])];
+function syncNativeSpeedometerRows(){
+ const at=game.findIndex(l=>l[3]==='speedometer');
+ if(at>=0){game.splice(at);gameNames.splice(at)}
+ for(const l of nativeSpeedometerRows()){game.push(l);gameNames.push(l[0])}
+}
 function showItem(t,i,extend=false){
  if(!leave())return;
  draft=false;
@@ -6503,7 +7332,7 @@ function defaultFolder(t,i,l){
  if(t==='Gameplay'){
   if([0,1,2,17,19].includes(i)||gameBackgroundLayer(l))return 'Health, class & ammo';
   if(meterKinds.includes(l[3])||l[3]==='meterBg')return 'Weapon & item meters';
-  if([10,11].includes(i))return 'Class abilities & meters';
+  if([10,11].includes(i)||l[3]==='speedometer')return 'Class abilities & meters';
   if([5,13,14,18].includes(i))return 'Round & objectives';
   return 'Combat & communication'
  }
@@ -6662,7 +7491,7 @@ function thumbnail(t,i){
   const img=stock|| (t==='Players'?art[S.slots[i]]:t==='Background'?(S.mode!=='stage'&&image||art.stage):t==='Gameplay'&&i===1?art[classImage(role,team==='RED'?'red':'blue')]:null);
   if(img){
    const k=(stock?Math.min:Math.max)(90/img.width,62/img.height);c.drawImage(img,(90-img.width*k)/2,(62-img.height*k)/2,img.width*k,img.height*k)
-  }else frame.replaceChildren(fa(t==='Gameplay'?gameGlyphs[i]:t==='Menu & pause'?menuGlyphs[i]:t==='Players'?'user':stockPages[t]?'sliders':'font'))
+  }else frame.replaceChildren(fa(t==='Gameplay'?(gameGlyphs[i]||'stopwatch'):t==='Menu & pause'?menuGlyphs[i]:t==='Players'?'user':stockPages[t]?'sliders':'font'))
  }
  return frame
 }
@@ -6799,7 +7628,7 @@ async function autosave(){
  if(!readyForSave||moving||draft)return;
  const id=++revision;
  try{
-  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,gameClassPreview,gameFlagPreview,equipmentDesignPreview,contextState,backpackPreviewPage,backpackPreviewCount,contextCraftingCategory,contextCraftingRecipeIndex,contextJoinState,pause,tab,sel,res,blockId});
+  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,gameClassPreview,gameFlagPreview,equipmentDesignPreview,contextState,backpackPreviewPage,backpackPreviewCount,contextCraftingCategory,contextCraftingRecipeIndex,contextJoinState,contextModeState,contextRoundState,contextSpecialState,speedometerSample,pause,tab,sel,res,blockId});
   try{localStorage.setItem(storageKey,data)}
   catch(e){
    if(id!==revision)return;
@@ -6854,12 +7683,18 @@ function rememberView(){
  if(advancedEditorTab(tab))return;
  pageViews[scene]={tab,sel,item:arranging()?objects()[sel]:null,query:$('layerSearch').value,kind:kindFilter,scroll:$('stack').scrollTop}
 }
+function initialContextLayer(name){
+ if(!contextPage(name))return 0;
+ const preferred=name==='ClassPicker'?contextJoinState.classId:({TeamPicker:'teambutton0',PassTime:'ProgressLevelBar',Arena:'blueteam',MvM:'WaveCountLabel',Spectator:'ReinforcementsLabel',Killcam:'FreezeLabelKiller',RoundEnd:'WinningTeamLabel',EngineerStatus:'BuildingStatusItem',SpyDisguise:'class_item_1',ItemPickup:'modelpanelskv'}[name]||'');
+ const rows=stockPages[name]||[],index=preferred?rows.findIndex(l=>l[2].toLowerCase()===preferred.toLowerCase()&&hasControl(l)):rows.findIndex(l=>hasControl(l)&&visibleControl(info(l))&&val(info(l),'ypos')!=='r-6969');
+ return index>=0?index:Math.max(0,rows.findIndex(l=>hasControl(l)&&visibleControl(info(l))&&val(info(l),'ypos')!=='r-6969'))
+}
 function switchPage(name){
  if(!leave()||moving)return;
  rememberView();dismiss();draft=false;clearPageSelection();scene=name;pause=name==='Pause';filter='';
  const v=pageViews[name];
  tab=v?.tab||(pause?'Menu & pause':name==='Menu'?'Buttons':name);
- sel=v?.sel??(pause?6:0);
+ sel=v?.sel??(pause?6:initialContextLayer(name));
  if(v?.item&&arranging())sel=objects().indexOf(v.item);
  $('layerSearch').value=v?.query||'';kindFilter=v?.kind||'';
  $('stack').scrollTop=v?.scroll||0;$('inspect').scrollTop=0;
@@ -6875,11 +7710,18 @@ function drawPages(){
   a.setAttribute('aria-pressed',String(scene===k));n.append(a)
  }
  const other=Object.entries(contextPageNames).filter(([page])=>contextPage(page));
- if(other.length){const more=select([['','More screens...'],...other],contextPage(scene)?scene:'',value=>{if(value)switchPage(value)});more.setAttribute('aria-label','More native screens');more.id='moreScreens';more.className=contextPage(scene)?'active':'';n.append(more)}
- n.append(el('div',null,'grow'));
- for(const [name,icon] of [['Customize','sliders'],['Screens','window-maximize'],['Colors','circle-half-stroke'],['Typography','font'],['Text','language'],['Resources','file-code']]){
-  const a=btn(name==='Colors'?'Color Scheme':name==='Customize'?'Quick Customize':name,()=>{rememberView();go(name)},tab===name?'active':'');a.prepend(fa(icon));a.setAttribute('aria-pressed',String(tab===name));n.append(a)
+ if(other.length){
+  const groups=[['Items',['Backpack','Crafting','ItemPickup']],['Joining',['TeamPicker','ClassPicker']],['Classes',['EngineerBuild','EngineerDestroy','EngineerStatus','Medic','SpyDisguise']],['Game modes',['Payload','ControlPoints','PassTime','Arena','MvM']],['Match views',['Spectator','Killcam','RoundEnd']]];
+  const more=el('select');more.add(new Option('More screens...',''));
+  const listed=new Set();
+  for(const [label,pages] of groups){const group=el('optgroup');group.label=label;for(const [page,name] of other.filter(([page])=>pages.includes(page))){group.append(new Option(name,page));listed.add(page)}if(group.children.length)more.append(group)}
+  for(const [page,name] of other)if(!listed.has(page))more.add(new Option(name,page));
+  more.value=contextPage(scene)?scene:'';more.onchange=()=>{if(more.value)switchPage(more.value)};more.setAttribute('aria-label','More native screens');more.id='moreScreens';more.className=contextPage(scene)?'active':'';n.append(more)
  }
+ n.append(el('div',null,'grow'));
+ const customize=btn('Quick Customize',()=>{rememberView();go('Customize')},tab==='Customize'?'active':'');customize.prepend(fa('sliders'));customize.setAttribute('aria-pressed',String(tab==='Customize'));n.append(customize);
+ const advanced=[['Screens','Screen resources'],['Colors','Color Scheme'],['Typography','Typography'],['Text','Text'],['Resources','Raw resources']];
+ const tools=select([['','Advanced tools...'],...advanced],advanced.some(([name])=>name===tab)?tab:'',value=>{if(value){rememberView();go(value)}});tools.id='advancedTools';tools.className=advanced.some(([name])=>name===tab)?'active':'';tools.setAttribute('aria-label','Advanced editing tools');n.append(tools)
 }
 function normalizePage(){
  pause=scene==='Pause';

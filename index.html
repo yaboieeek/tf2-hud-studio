@@ -233,6 +233,9 @@ section{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidde
 #detail .quick-body pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:8px;background:#171717;color:#ded7c3}
 #detail .quick-body .pick{grid-template-columns:40px minmax(0,1fr)}
 
+/* Compact navigation: the seven primary pages stay visible; less-used screens and source tools are grouped. */
+#nav #moreScreens,#nav #advancedTools{max-width:215px;min-width:116px;font-size:12px}#preview .caption #units{font:inherit;color:#9da5ab;background:transparent;border:0;padding:0 3px;white-space:nowrap;cursor:pointer}#preview .caption #units:hover,#preview .caption #units:focus-visible{color:var(--hot);text-decoration:underline}
+
 .packSetup{max-width:min(620px,94vw);padding:24px;border:1px solid #525252;border-radius:8px;background:#1e1e1e;box-shadow:0 12px 40px #0009}.packSetup p{margin:12px 0}.packSetup a{color:#efcc50}.packSetup input{margin-top:8px}.packSetup h1{font-size:28px}.packSetup ol{padding-left:22px}
 </style>
 <body><div id="loading">Opening HUD Studio…</div>
@@ -240,7 +243,7 @@ section{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidde
 <nav id="nav"></nav><main id="workspace"><aside id="leftDock" hidden aria-label="Left panel dock"></aside>
 <section><div class="toolbar"><h2 id="title"></h2><div class="grow"></div><select id="size" aria-label="Game resolution"></select><button id="grid" title="Toggle grid">Grid</button><button id="snap" title="Snap while dragging. Hold Alt to bypass.">Snap</button><select id="spacing" aria-label="Grid spacing in HUD units"><option value="4">4 units</option><option value="8">8 units</option><option value="12">12 units</option><option value="16">16 units</option><option value="24">24 units</option><option value="32">32 units</option><option value="48">48 units</option></select><button id="guide">Guides</button><button id="png">Save PNG</button></div>
 <div id="options"></div><div id="canvasArea"><div id="preview"><div class="frame"><canvas id="view" width="1920" height="1080"></canvas></div>
-<div class="caption"><span id="desc"></span><span id="units"></span></div></div><div id="sourceDesk"><div id="libraryDock"><div class="panelHead"><span id="libraryName"></span></div><div id="layers"></div></div></div></div></section>
+<div class="caption"><span id="desc"></span><button id="units" title="Check visible preview bounds at the current resolution" aria-label="Check layout at current resolution"></button></div></div><div id="sourceDesk"><div id="libraryDock"><div class="panelHead"><span id="libraryName"></span></div><div id="layers"></div></div></div></div></section>
 <aside id="dock">
 <div id="propDock"><div class="panelHead">Properties</div><div id="inspect"></div></div>
 
