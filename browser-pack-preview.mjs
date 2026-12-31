@@ -62,7 +62,8 @@ async function decodeMaterial(name,key=name){
  if(props.$distancealphafromdetail!=='1')throw Error('Unsupported detail material '+name);
  const img=await texture(props.$detail.toLowerCase());
  const color=(props.$outlinecolor||'').match(/[\d.]+/g)?.map(v=>Math.round(255*Number(v)));
- const smooth=(a,b,t)=>{const u=Math.max(0,Math.min(1,(t-a)/(b-a)));return u*u*(3-2*u)};
+ // Source material floats accept a numeric prefix (some stock VMTs contain malformed trailing decimal text).
+ const smooth=(a,b,t)=>{a=Number.parseFloat(a);b=Number.parseFloat(b);if(!Number.isFinite(a)||!Number.isFinite(b))return 0;if(a===b)return t>=b?1:0;const u=Math.max(0,Math.min(1,(t-a)/(b-a)));return u*u*(3-2*u)};
  for(let y=0;y<img.height;y++)for(let x=0;x<img.width;x++){
   const i=(y*img.width+x)*4,j=(Math.floor(y*base.height/img.height)*base.width+Math.floor(x*base.width/img.width))*4;
   const t=img.data[i+3]/255;
@@ -105,9 +106,13 @@ try{
   }
  }
  let icons;try{icons=findBlock(parseKv(await resource('scripts/mod_textures.txt')),'TextureData')}catch(e){warning('HUD icon resource',e)}
- for(const id of ['obj_status_sentrygun_1','obj_status_dispenser','obj_status_tele_entrance','obj_status_tele_exit','obj_status_background_tall_disabled','obj_status_background_disabled','ico_metal','sniperrifle']){
+ for(const id of ['obj_status_sentrygun_1','obj_status_dispenser','obj_status_tele_entrance','obj_status_tele_exit','obj_status_background_tall_disabled','obj_status_background_disabled','ico_metal','sniperrifle','hud_menu_bg','hud_menu_item_bg','hud_menu_item_bg_outline','hud_menu_item_bg_active','hud_menu_sentry_build','hud_menu_dispenser_build','hud_menu_tele_entrance_build','hud_menu_tele_exit_build','ico_demolish','ico_build','ico_key_blank','cappoint_progressbar_teardrop','cappoint_progressbar_teardrop_left','cappoint_progressbar_teardrop_right','cappoint_progressbar_blocked']){
   const value=getPair(findBlock(icons,id),id==='sniperrifle'?'dfile':'file');if(value)await material(value.toLowerCase());else warning('HUD icon '+id,'Missing stock reference')
  }
+ // Native Engineer, Payload and Control Point contextual scene art (local VPK only).
+ for(const name of ["cart_track","cart_track_neutral_opaque","cart_track_red","cart_track_blue","cart_track_red_opaque","cart_track_blue_opaque","cart_track_arrow","cart_home_blue","cart_home_red","cart_home_blue_opaque","cart_home_red_opaque","cart_home_blue_square","cart_home_red_square","cart_point_neutral","cart_point_red","cart_point_blue","cart_point_neutral_opaque","cart_point_red_opaque","cart_point_blue_opaque","cart_neutral","cart_blue","cart_red","cart_neutral_bottom","cart_blue_bottom","cart_red_bottom","cart_alert","cart_arrow_left","cart_arrow_right","cart_blocked","cart_icon"])await material('hud/'+name);
+ for(const name of ["capture_icon","capture_icon_white","progress_bar_red","progress_bar_blu","progress_bar_nocap","progress_bar_pointer","progress_bar_pointer_left","progress_bar_pointer_right"])await material('vgui/'+name);
+ for(const name of ["icon_obj_timer","icon_obj_neutral","icon_obj_red","icon_obj_blu","icon_obj_neutral_locked","icon_obj_red_locked","icon_obj_blu_locked","icon_obj_white","icon_obj_a","icon_obj_b","icon_obj_c","icon_obj_d","icon_obj_e","icon_obj_cap_mask","capture_highlight","warning_highlight"])await material('sprites/obj_icons/'+name);
  try{save('fort',await texture('vgui/maps/menu_photos_ctf_2fort'))}catch(e){checkSignal(signal);throw Error('Required stock map photo unavailable: '+e.message)}
  try{save('unknown',await texture('vgui/class_portraits/silhouette'))}catch(e){warning('Stock unknown silhouette',e)}
  await material('vgui/class_portraits/silhouette_alpha');
@@ -162,7 +167,8 @@ try{
   scattergun:13,sniperrifle:14,minigun:15,smg:16,syringegun:17,rocketlauncher:18,grenadelauncher:19,
   stickybomb_launcher:20,flamethrower:21,pistol:22,revolver:24,pda_engineer:25,cigarette_case:27,medigun:29,
   invis_watch:30,sapper:735,double_barrel:45,bow:56,directhit:127,lochnload:308,soda_popper:448,shortstop:220,
-  leechgun:36,tomislav:424,backburner:40,ambassador:61,frontierjustice:141};
+  leechgun:36,tomislav:424,backburner:40,ambassador:61,frontierjustice:141,
+  scrap_metal:5000,reclaimed_metal:5001,refined_metal:5002,manco_key:5021,ghastly_gibus:116,ghostly_gibus:940,pyrovision_goggles:744,ellis_hat:263,bills_hat:126,earbuds:143,team_captain:378};
  const itemFile='scripts/items/items_game.txt';
  let schema;try{schema=parseKv(await resource(itemFile))}catch(e){warning('Stock inventory schema',e)}
  const blocks=name=>new Map(childBlocks(findBlock(schema,name)).map(b=>[b.name,b]));
