@@ -12,12 +12,13 @@ export async function readTexture(vpk,key){
  const width=view.getUint16(16,true),height=view.getUint16(18,true),size=width*height;
  if(!width||!height||width>4096||height>4096)throw Error('Unsupported texture dimensions '+key);
  const format=view.getUint32(52,true),blocks=Math.ceil(width/4)*Math.ceil(height/4);
- const length=format===15?blocks*16:format===13||format===20?blocks*8:format===12||format===0?size*4:0;
+ const length=format===15?blocks*16:format===13||format===20?blocks*8:format===12||format===0?size*4:format===2||format===3?size*3:0;
  if(!length)throw Error('Unsupported VTF format '+format+' for '+key);
  if(buf.length-length<64)throw Error('Truncated texture '+key);
  let data;
  if(format===15)data=decodeDXT5(buf,buf.length-length,width,height);
  else if(format===13||format===20)data=decodeDXT1(buf,buf.length-length,width,height);
+ else if(format===2||format===3){const raw=buf.subarray(buf.length-length);data=new Uint8Array(size*4);for(let i=0,j=0;i<raw.length;i+=3,j+=4){data[j]=raw[i+(format===3?2:0)];data[j+1]=raw[i+1];data[j+2]=raw[i+(format===3?0:2)];data[j+3]=255}}
  else{data=buf.slice(buf.length-length);if(format===12)for(let i=0;i<data.length;i+=4)[data[i],data[i+2]]=[data[i+2],data[i]]}
  return {width,height,data}
 }
@@ -103,6 +104,37 @@ try{
  }
  try{save('fort',await texture('vgui/maps/menu_photos_ctf_2fort'))}catch(e){checkSignal(signal);throw Error('Required stock map photo unavailable: '+e.message)}
  try{save('unknown',await texture('vgui/class_portraits/silhouette'))}catch(e){warning('Stock unknown silhouette',e)}
+ // Native menu preview art is read from the selected local stock archive.
+ onProgress('Reading stock menu art, logo and button icons...');
+ await material('logo/new_tf2_logo');
+ await material('console/background_2fort_widescreen');
+ const menuCharacters={};
+ try{
+  const characters=childBlocks(parseKv((await resource('scripts/characterbackgrounds.txt')).replaceAll('\\','/')))[0];
+  for(const entry of childBlocks(characters).filter(b=>/^basic_/.test(b.name))){
+   const image=getPair(entry,'image');if(image?.startsWith('../')){const key=image.slice(3).toLowerCase();if(await material(key))menuCharacters[entry.name.slice(6).toLowerCase()]=key}
+  }
+ }catch(e){warning('Stock menu character art',e)}
+ const menuImages=new Set(),menuBorders=new Set();
+ const walkMenu=(b,collectBorders=true)=>{
+  for(const e of b?.entries||[]){
+   if(e.type==='block'){if(!/^if_|SaxxySettings|icon_generator/i.test(e.name))walkMenu(e,collectBorders);continue}
+   if(e.type!=='pair'||!e.value)continue;
+   const k=e.key.toLowerCase(),v=e.value.replaceAll('\\','/').replace(/\.vmt$/i,'');
+   if(['image','subimage'].includes(k)&&!v.startsWith('%')){
+    const name=(v.startsWith('../')?v.slice(3):'vgui/'+v).toLowerCase();
+    if(!name.startsWith('console/')&&!name.includes('..'))menuImages.add(name)
+   }else if(collectBorders&&/^border(?:_|$)/.test(k))menuBorders.add(v)
+  }
+ };
+ for(const f of ['resource/ui/mainmenuoverride.res','resource/ui/matchmakingdashboard.res','resource/ui/dashboardpartymember.res','resource/gamemenu.res']){
+  try{walkMenu(parseKv((await resource(f)).replaceAll('\\','/')))}catch(e){warning('Stock menu resource '+f,e)}
+ }
+ try{
+  const borders=findBlock(parseKv((await resource('resource/clientscheme.res')).replaceAll('\\','/')),'Borders');
+  for(const name of menuBorders){const b=findBlock(borders,name);if(b)walkMenu(b,false)}
+ }catch(e){warning('Stock menu borders',e)}
+ for(const name of menuImages)await material(name);
  onProgress('Reading installed fonts and English labels…');
  const fonts={};
  for(const [family,f] of Object.entries({'TF2':'tf2','TF2 Build':'tf2build','TF2 Secondary':'tf2secondary','TF2 Professor':'tf2professor'})){
@@ -145,7 +177,7 @@ try{
   await material(image,key)}catch(e){warning('Stock inventory '+key,e)}
  }
  checkSignal(signal);onProgress('Stock preview materials ready.');
- return {images,fonts,labels,inventory,warnings}
+ return {images,fonts,labels,inventory,menuCharacters,warnings}
 }finally{stock.close();misc.close()}
 
 

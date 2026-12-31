@@ -4,8 +4,11 @@ import {buildBrowserDatabase} from './browser-pack-db.mjs';
 import {extractBrowserPreview,readTexture,encodePng} from './browser-pack-preview.mjs';
 import {buildBrowserLocalization} from './browser-pack-localization.mjs';
 import {licensedAssets} from './licensed-pack-assets.mjs';
+import {enumerateBrowserHuds,overlayBrowserHud} from './browser-custom-hud.mjs';
+export const listBrowserHuds=enumerateBrowserHuds;
+async function profileHash(id){const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id)));return Array.from(digest.subarray(0,8),n=>n.toString(16).padStart(2,'0')).join('')}
 const check=signal=>{if(signal?.aborted)throw new DOMException('Import cancelled.','AbortError')};
-export async function buildBrowserPack(source,{signal,onProgress=()=>{}}={}){
+export async function buildBrowserPack(source,{signal,onProgress=()=>{},custom=null}={}){
  const report=message=>{
   check(signal);
   if(typeof message==='string')onProgress(message);
@@ -23,5 +26,12 @@ export async function buildBrowserPack(source,{signal,onProgress=()=>{}}={}){
  report('3/3 Reading local language resources...');
  const localization=await buildBrowserLocalization(folder,{signal,onProgress:report});check(signal);
  report('Preparing local pack...');
- return {format:'tf2-hud-studio-local-assets-v1',database,preview,localization};
+ if(custom){
+  report('Reading the selected custom HUD (read only)...');
+  const result=await overlayBrowserHud(folder,database,preview,localization,custom,{signal,onProgress:report});check(signal);
+  const name=result.name.replace(/[\x00-\x1f\x7f]/g,'').slice(0,160);
+  const profileKey='custom_'+await profileHash(typeof custom==='string'?custom:custom.id);
+  return {format:'tf2-hud-studio-local-assets-v1',menuPreviewVersion:2,database:result.db,preview:result.preview,localization:result.localization,profileKey,profileLabel:name,customImport:{name,files:result.stats.files,bytes:result.stats.bytes,previews:result.stats.previews},importWarnings:result.stats.warnings.slice(0,30).map(s=>s.slice(0,500))};
+ }
+ return {format:'tf2-hud-studio-local-assets-v1',menuPreviewVersion:2,database,preview,localization,profileKey:'stock',profileLabel:'Stock TF2'};
 }
