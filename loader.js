@@ -4,18 +4,20 @@
  const loading=document.getElementById('loading'), assetButton=document.getElementById('assetPack');
  const isObj=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
  const b64=v=>typeof v==='string'&&v.length<=32*1024*1024&&/^[A-Za-z0-9+/]*={0,2}$/.test(v);
- const safePath=p=>typeof p==='string'&&p.length<=220&&/^[a-z0-9_./ -]+$/i.test(p)&&!p.split('/').some(s=>!s||s.trim()!==s||s.endsWith('.')||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s));
+ const safePath=p=>typeof p==='string'&&p.length<=220&&/^[a-z0-9_./ #\-]+$/i.test(p)&&!p.split('/').some(s=>!s||s.trim()!==s||s.endsWith('.')||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s)||['__proto__','constructor','prototype'].includes(s.toLowerCase()));
  const fixedPath=p=>['info.vdf','scripts/hudanimations_manifest.txt','resource/fonts/barlowcondensed-semibold.ttf'].includes(p)||/^materials\/vgui\/(?:cs2_|five_)[a-z0-9_]+\.(?:vmt|vtf)$/i.test(p);
  const resourcePath=p=>safePath(p)&&(/^(?:resource|scripts)\/.+\.res$/i.test(p)||['scripts/hudanimations_tf.txt','scripts/hudanimations_custom.txt','scripts/hudanimations_manifest.txt','scripts/hudanimations.txt','scripts/chapterbackgrounds.txt','scripts/mod_textures.txt'].includes(p));
 
  const customAssetPath=p=>safePath(p)&&(/^(?:materials\/.+\.(?:vmt|vtf)|resource\/(?:fonts\/)?[^/]+\.(?:ttf|otf))$/i.test(p)||p==='info.vdf'||customLocalePath(p));
  const customLocalePath=p=>safePath(p)&&/^resource\/[a-z0-9_/-]+_[a-z]+\.txt$/i.test(p);
- const customResourcePath=p=>safePath(p)&&(/^(?:resource\/.+\.(?:res|vdf)|scripts\/(?:hudlayout\.res|hudanimations[a-z0-9_]*\.txt|mod_textures\.txt|chapterbackgrounds\.txt))$/i.test(p)||customLocalePath(p));
+ const customIncludePath=p=>/^(?:_budhud|_tf2hud|_stream_?|#customization|#users|#dev)\/(?:.+\.(?:res|vdf)|(?:.*\/)?(?:hudanimations[a-z0-9_]*\.txt|mod_textures\.txt|chapterbackgrounds\.txt))$/i.test(p)&&!p.toLowerCase().split('/').some(s=>['cfg','vscripts','maps','sound','items'].includes(s));
+ const customResourcePath=p=>safePath(p)&&(/^(?:resource\/.+\.(?:res|vdf)|scripts\/(?:hudlayout\.res|hudanimations[a-z0-9_]*\.txt|mod_textures\.txt|chapterbackgrounds\.txt))$/i.test(p)||customLocalePath(p)||customIncludePath(p));
  function checkCustomPack(p){
   const d=p.database,profile=p.profileKey!=='stock',assets=d.customAssets??{},resources=d.customResources??[],locales=d.customLocales??[],originals=d.customOriginalResources??{};
   if(!isObj(assets)||!isObj(originals)||Object.keys(originals).length>3500||!Array.isArray(resources)||!Array.isArray(locales)||Object.keys(assets).length>3500||resources.length>3500||locales.length>128)throw Error('Invalid imported HUD content.');
   if(!profile&&(Object.keys(assets).length||resources.length||locales.length||Object.keys(originals).length))throw Error('Custom resources require a separate HUD profile.');
-  if(!Object.entries(assets).every(([k,v])=>customAssetPath(k)&&b64(v))||!resources.every(k=>customResourcePath(k)&&Object.hasOwn(d.files,k))||!locales.every(k=>customLocalePath(k)&&Object.hasOwn(p.localization,k)))throw Error('Invalid custom HUD path.');
+  const invalidAsset=Object.entries(assets).find(([k,v])=>!customAssetPath(k)||!b64(v)),invalidRes=resources.find(k=>!customResourcePath(k)||!Object.hasOwn(d.files,k)),invalidLocale=locales.find(k=>!customLocalePath(k)||!Object.hasOwn(p.localization,k));
+  if(invalidAsset||invalidRes!==undefined||invalidLocale!==undefined)throw Error('Invalid or unsupported custom HUD path: '+String(invalidAsset?.[0]??invalidRes??invalidLocale).slice(0,240)+'.');
   if(!Object.entries(originals).every(([k,v])=>resources.includes(k)&&typeof v==='string'&&v.length<=6000000))throw Error('Invalid original HUD resources.');
   const bytes=Object.values(assets).reduce((n,v)=>n+v.length,0);if(bytes>64*1024*1024)throw Error('Selected custom HUD assets exceed the 64 MB encoded limit.');
   return {profile,resources:new Set(resources),locales:new Set(locales),bytes:bytes+Object.values(originals).reduce((n,v)=>n+v.length*2,0)}
