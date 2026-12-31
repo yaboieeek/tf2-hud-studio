@@ -419,7 +419,7 @@ const uiColors=['#52a4ff','#1e2834','#edf0f3'];
 const newButton=(i=2,x=-54,y=394)=>({icon:'',display:'text',iconSize:16,iconColor:'#ffffff',iconAlpha:100,label:['PRACTICE','MUTE PLAYERS','RELOAD HUD','RESTART SOUND'][i]||'NEW BUTTON',action:i,cmd:'',x,y,w:108,h:24,bg:i===0?uiColors[0]:uiColors[1],fg:i===0?'#0a0e14':uiColors[2],hover:i===1?'#953531':'#4e79a6',over:'#ffffff',alpha:100,border:'#93a9bf',edge:0,edgeAlpha:100,textAlpha:100,font:'HudFont_body',show:true});
 const validHudName=name=>typeof name==='string'&&name.length>=1&&name.length<=64&&/^[A-Za-z0-9_][A-Za-z0-9_ -]*$/.test(name)&&name===name.trim()&&!/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name);
 const initialHudName=()=>{const name=globalThis.__studioAssetPack?.profileLabel;if(globalThis.__studioAssetPack?.profileKey?.startsWith('custom_')&&typeof name==='string'){const safe=name.replace(/\.vpk$/i,'').replace(/[^A-Za-z0-9_ -]/g,'-').trim().slice(0,64).trim();if(validHudName(safe))return safe}return 'MyCustomHud'};
-const blank=()=>({hudName:initialHudName(),quickReticle:quickReticleDefaults(),visualUploads:{},visualSounds:{},animatedTextures:{},menuAnimation:'',stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:globalThis.__studioAssetPack?[]:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
+const blank=()=>({hudName:initialHudName(),quickReticle:quickReticleDefaults(),visualUploads:{},visualSounds:{},animatedTextures:{},themeMaterials:{},menuAnimation:'',stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:globalThis.__studioAssetPack?[]:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
 let db,S=blank(),image=null,generatedNamespaceCache=null;
 function generatedNamespace(){
  if(generatedNamespaceCache)return generatedNamespaceCache;
@@ -512,7 +512,7 @@ function validate(p,localDraft=false){
   if(!Object.hasOwn(db.files,f)||typeof t!=='string'||!t.trim())throw Error('Unsupported resource file.');
   if(f.endsWith('.res')&&!db.bad.includes(f))parseKv(t);
  }
- checkVisualUploads(p);checkVisualSounds(p);checkAnimatedTextures(p)
+ checkVisualUploads(p);checkVisualSounds(p);checkAnimatedTextures(p);checkThemeMaterials(p)
 }
 const sizes=['1920x1080','2560x1440','3840x2160','1600x900','1280x720','1024x576','1920x1200','1280x1024','1024x768','2560x1080','3440x1440'];
 function fitted(ctx,img,w,h,p){
@@ -591,7 +591,7 @@ function compile(){
   files['materials/vgui/'+generatedMaterial('studio_background')+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "vgui/'+generatedMaterial('studio_background')+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
   files['materials/vgui/'+generatedMaterial('studio_background')+'.vtf']=texture();
  }
- exportVisualUploads(files);exportVisualSounds(files);exportAnimatedTextures(files);
+ exportVisualUploads(files);exportVisualSounds(files);exportAnimatedTextures(files);exportThemeMaterials(files);
  // Preserve raw imported includes and original conditional source when untouched.
  for(const [f,source] of Object.entries(db.customOriginalResources||{}))if(files[f]===db.files[f]&&!Object.hasOwn(S.files,f))files[f]=source;
  const infoText=files['info.vdf'] instanceof Uint8Array?new TextDecoder().decode(files['info.vdf']):files['info.vdf'];
@@ -638,7 +638,7 @@ function select(items,value,fn){
 }
 function noticeStudio(text,fail=false){$('msg').textContent=text;$('msg').style.color=fail?'#ffa18d':''}
 function warn(e){noticeStudio(e.message||str(e),true)}
-function snapshot(){return {...S,quickReticle:{...S.quickReticle},visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},animatedTextures:{...S.animatedTextures},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
+function snapshot(){return {...S,quickReticle:{...S.quickReticle},visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},animatedTextures:{...S.animatedTextures},themeMaterials:{...S.themeMaterials},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
 function remember(before){historyBack.push(before);if(historyBack.length>50)historyBack.shift();future.length=0;dirty=true}
 function change(fn,note='Design changed'){
  const before=snapshot();try{fn();remember(before);noticeStudio(note);render()}catch(e){S=before;render();warn(e)}
@@ -2363,6 +2363,7 @@ function checkStockImages(p){
 }
 function stockNativeImageNode(l){return importedNativeBackground(l)?.stock||info(l)}
 function stockImage(key){
+ const generated=themeMaterialImage(key);if(generated)return generated;
  const animated=animatedTextureImage(key);if(animated)return animated;
  if(key?.startsWith('vgui/studio_controls/'))return decals.get(S.stockUploads?.[key.slice(5)]);
  if(key?.startsWith('vgui/studio_visual/'))return decals.get(S.visualUploads?.[key.slice(5)]);
@@ -3265,22 +3266,23 @@ function drawStockPage(cleanView){
     const g=k=>val(root,k),style=b;
     w=px(val(style,'wide'));h=px(val(style,'tall'));
     x=parent[0]+parent[2]/2+px(g(k<4?'item_xpos_offcenter_a':'item_xpos_offcenter_b'));y=parent[1]+px(g('item_ypos'))+row*px(g('item_ydelta'));
-    [x,y,w,h]=previewRect(l,[x,y,w,h]);if(val(style,'paintborder')!=='0')drawInventoryBorder([x,y,w,h]);
-    box(x,y,w,h,css(val(style,'bgcolor_override'),'#52463d'));
+    [x,y,w,h]=previewRect(l,[x,y,w,h]);box(x,y,w,h,css(val(style,'bgcolor_override'),'#52463d'));
+    if(val(style,'paintborder')!=='0')drawInventoryBorder([x,y,w,h]);
     const sampleOverride=equipmentDesignPreview&&S.stockSamples?.[sampleId(l)];
     if(weapon||sampleOverride)itemImage(style,weapon,x,y,w,l);
     const font=inventoryCaptionFont(style),size=fontHeight(font,11),caption=weapon?preview.inventory?.[weapon]?.name||sampleName(k):sampleName(k);
     if(val(style,'model_only')!=='1')text(caption,x+w/2,weapon||sampleOverride?y+px(val(style,'text_ypos'))+size/2:y+h/2,size,weapon?cream:css(val(style,'noitem_textcolor')),w,'center',font);break
    }
    case 'items': {
-    const style=findBlock(b,'modelpanels_selection_kv'),cw=px(val(style,'wide')),ch=px(val(style,'tall'));
+    const style=findBlock(b,'modelpanels_selection_kv'),base=findBlock(b,'modelpanels_kv'),cw=px(val(style,'wide')),ch=px(val(style,'tall'));
     const dx=cw+px(g('item_backpack_xdelta')),dy=ch+px(g('item_backpack_ydelta'));
     const samples=[weaponsByClass[role][0],...sampleAlternates[role]],columns=6;
     w=(Math.min(samples.length,columns)-1)*dx+cw;h=Math.floor((samples.length-1)/columns)*dy+ch;
     x=parent[0]+parent[2]/2+px(g('item_backpack_offcenter_x'));y=parent[1]+px(g('item_ypos'));
     samples.forEach((weapon,j)=>{
      const a=x+j%columns*dx,c=y+Math.floor(j/columns)*dy;
-     if(val(style,'paintborder','1')!=='0')drawInventoryBorder([a,c,cw,ch]);
+     const fill=val(style,'bgcolor_override',val(base,'bgcolor_override'));if(fill)box(a,c,cw,ch,css(fill,'rgba(0,0,0,0)'));
+     if(val(style,'paintborder',val(base,'paintborder','1'))!=='0')drawInventoryBorder([a,c,cw,ch]);
      itemImage(style,weapon,a,c,cw);
      if(!j){
       const label=findBlock(tree(UI+'econ/itemmodelpanel.res'),'equippedlabel');
@@ -3297,9 +3299,10 @@ function drawStockPage(cleanView){
     const strip=stockPages.Equipment.find(v=>v[3]==='presets');
     if(!hasControl(strip)||!visibleControl(info(strip)))return;
     [x,y,w,h]=presetButtonRect(l);
-    const loaded=l[6]===presetPreview,fg=css(loaded?'Econ.Button.PresetDefaultColorFg':'Button.TextColor');
-    box(x,y,w,h,css(loaded?'Econ.Button.PresetDefaultColorBg':'Button.BgColor'));
-    hudLabel(b,sample,[x,y,w,h],fg);break
+    const loaded=l[6]===presetPreview,fg=loaded?'Econ.Button.PresetDefaultColorFg':val(b,'defaultFgColor_override','Button.TextColor'),bg=loaded?'Econ.Button.PresetDefaultColorBg':val(b,'defaultBgColor_override','Button.BgColor');
+    if(val(b,'paintbackground','1')!=='0')box(x,y,w,h,css(bg));
+    if(val(b,'paintborder','1')!=='0')drawBorder(val(b,'border_default'),[x,y,w,h]);
+    hudLabel(b,sample,[x,y,w,h],css(fg),'defaultFgColor_override','font',fg);break
    }
    case 'statistics':h=Math.min(h,50);break;
    case 'stat': {
@@ -7522,6 +7525,34 @@ function mountQuickVariants(host){
  return true
 }
 
+// Original semantic-theme guidance. Public design heuristics and verified native Source roles;
+// no external artwork, user paths, private resources, or network activity.
+function aiThemeKnowledgeCards(){
+ return [
+  ['economic-rose-palette','Coherent loadout and inventory theme','supported',
+   ['loadout','equipment','backpack','items','inventory','theme','semantic palette','rose','pink','pink themed','pastel','dark pink','contrast','surface','accent','card','tabs','hover','selected'],
+   ['Loadout','Equipment','Items','Backpack'],
+   'Style by function rather than recoloring every texture. Suggested original dark rose: base surface #291927, raised surface #3B2637, primary text #FBE8F3, secondary text #CEB5C8, accent #F18BB8, hover #FFB7D6, dark text on filled accents #25121D. Primary text on these surfaces is 11.81-14.21:1; secondary text on raised surface is 7.29:1; accent on raised surface is 6.01:1; dark text on accent is 7.71:1. Reuse these roles on the real frame, card templates, tabs, and independent utility buttons. Retain active/hover distinctions and existing native labels. Use 4.5:1 for ordinary text and 3:1 for important non-text control boundaries as design checks, not a game accessibility certification.',
+   'These ratios assume opaque flat colors. Verify final composite over transparency, texture, animation, and actual player/item art. Keep RED/BLU, rarity, item quality, danger, and disabled meanings distinct; do not make every state pink. Use only supported targets already present in the editor context.',
+   ['Character frame and navigation','Shared equipment and inventory card templates','Existing scheme colors and borders'],
+   ['https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html','https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html','https://toonhud.com/','https://tf2huds.dev/hud/ColourHUD']],
+  ['economy-material-states','Native card materials, tabs and interaction states','partial',
+   ['loadout','equipment','backpack','items','inventory','card background','texture','material','baked','border','surface','hover','active','selected','inactive','tabs','theme','pink'],
+   ['Loadout','Equipment','Items','Backpack'],
+   'Use semantic surface colors for the authored frame, independent header/footer decorations, and shared item-card template fields. A native card border or background may be a baked scalable material: changing a panel color does not magically recolor the texture. Prefer a neutral original local material only when the editor exposes that exact native role; preserve border corner scaling and separate active/hover/focus image or color fields. Use an accent line or stronger contrast to distinguish selected tabs and buttons. Keep actual item image and rarity information readable.',
+   'Native inventory cards are generated by TF2. Shared template geometry and actual material references are editable; arbitrary individual card placement or item-image replacement is not established by recoloring a template. Existing class tiles have two material states; nearby inactive tiles use runtime geometry, not a third texture. Do not promise every shader honors tint or every runtime state is previewed.',
+   ['Native character information frame','Shared item-card and inventory templates','Scheme border and material roles','Native class image-button states'],
+   ['https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/econ/item_model_panel.h','https://github.com/ValveSoftware/source-sdk-2013/tree/master/src/game/client/tf','https://tf2huds.dev/hud/Improved-Default-HUD','https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html']],
+  ['minimal-icons-scope','Minimal original icons without changing item identity','partial',
+   ['icons','minimal icons','simple icons','icon pack','glyph','utility tile','backpack icon','class icon','loadout icons','equipment icons','inventory icons','active image','inactive image','pink icons'],
+   ['Loadout','Equipment','Items','Backpack'],
+   'Disambiguate the requested icon scope: five native loadout utility shortcuts (backpack, crafting, armory, trade and War Paint), nine class picker buttons, or actual game item pictures. For an explicit utility icon request, consistent original geometric marks with readable labels, shared stroke/spacing, and distinct native active/inactive states are suitable. Use an available verified local media choice or a supported original icon operation; no third-party art or icon package is needed. A theme-only request should change colors and surfaces without replacing familiar icons. A requested class icon change should remain separate from team and gameplay portrait assets.',
+   'Do not fabricate new icon targets or game commands. Class button hover/near sizes are computed by TF2; item cards derive art from item schema and runtime model rendering. Actual inventory images, class identities, rarity marks and pickup icons are not interchangeable. Do not send local file names or image bytes to the model. If the editor context lacks a supported native icon target, say so and keep existing art.',
+   ['Existing utility ImageButton material states','Existing class-picker ImageButton material states','Runtime inventory item model and image roles'],
+   ['https://github.com/ValveSoftware/source-sdk-2013/tree/master/src/game/client/tf','https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/econ/item_model_panel.h','https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html','https://tf2huds.dev/hud/Improved-Default-HUD']]
+ ]
+}
+
 // Curated capability index: observations from public author docs and native Source controls.
 // No downloaded HUD content, user profile data, network requests or executable actions.
 // Status describes this Studio's safe editing/export coverage, not retail verification.
@@ -7551,13 +7582,15 @@ const aiKnowledgeCards=Object.freeze([
  ['local-presets','Imported native presets and scoped reset','supported',['preset','settings','customization','criticalflaw','budhud','redux','theme','variants','reset','minimal'],['Customize'],'Offer scoped changes to verified current local resource owners; apply one preset transaction with undo. Retain source originals and distinguish normal/minmode modes.','Only selected local HUD resources, no moving enable folders, executing config/developer shortcuts, or copying another HUD. Unsupported controls stay read-only or explicitly preview-only.',['resource/clientscheme.res','scripts/hudlayout.res'],['https://criticalflaw.ca/TF2HUD.Editor/screenshots/','https://tf2huds.dev/hud/ColourHUD']],
  ['loading-screen','Loading screen and background art','partial',['loading screen','loading','background','wallpaper','map','art','menu','lethal company','retro'],['Menu','Pause','Screens'],'Use user-owned local background image or bounded animated material; preserve separate native loading/menu resource roles and unaffected essential loading status controls.','Map-specific runtime background, models and custom maps are not automatic. Do not download or bundle copyrighted HUD artwork, maps, music, or existing assets without authorization.',['resource/ui/','materials/vgui/'],['https://tf2huds.dev/hud/CosmosHUD','https://tf2huds.dev/hud/ColourHUD']],
  ['export-safety','Native exports versus preview samples','supported',['export','zip','install','safe','native','preview','game files','custom hud','import','steam'],['Menu','Pause','Gameplay','Scoreboard','Loadout','Equipment','Items','Backpack','Customize'],'Use actual selected local HUD resources and native supported fields. Keep custom artwork and source dependencies in the local export; explicitly distinguish runtime sample, preview-only layout and real native geometry.','No automatic game installation or modification, no game asset upload, no live inventory or account data, no copyrighted material copied from unrelated HUDs.',['resource/ui/','scripts/hudlayout.res','materials/vgui/'],['https://github.com/ValveSoftware/source-sdk-2013','https://criticalflaw.ca/TF2HUD.Editor/screenshots/']]
+,...aiThemeKnowledgeCards()
 ].map(([id,title,status,tags,pages,guidance,limits,owners,sources])=>Object.freeze({id,title,status,tags:Object.freeze(tags),pages:Object.freeze(pages),guidance,limits,owners:Object.freeze(owners),sources:Object.freeze(sources)})));
-function aiKnowledgeWords(value){return String(value??'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean)}
+function aiKnowledgeWords(value){return String(value??'').toLowerCase().replace(/\bload[ -]+out\b/g,'loadout').replace(/\bminimalistic\b/g,'minimal').replace(/\bicons\b/g,'icon').replace(/\bcolou?r(s)?\b/g,'color$1').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean)}
 function retrieveAiKnowledge(prompt,pages=[],limit=4){
  const query=aiKnowledgeWords(typeof prompt==='string'?prompt.slice(0,4000):'').join(' '),words=new Set(query.split(' ').filter(x=>x.length>2)),ignored=new Set(['make','want','look','like','please','hud','tf2','this','that','with','what','have','use','more','some','need','the','for','and','can']);
  for(const w of ignored)words.delete(w);
  const scope=new Set((Array.isArray(pages)?pages:[]).slice(0,20).map(p=>String(p).toLowerCase()));
  const max=Math.min(8,Math.max(0,Math.floor(Number.isFinite(limit)?limit:4)));
+ const themeIntent=/\b(?:pink|rose|pastel|theme|themed|palette|color|colors|recolor|recolour|aesthetic|style|surface)\b/.test(query),iconIntent=/\b(?:icon|glyph|symbols?)\b/.test(query),economyIntent=/\b(?:loadout|equipment|backpack|items|inventory|card|tabs)\b/.test(query)||['loadout','equipment','backpack','items'].some(p=>scope.has(p));
  const rows=aiKnowledgeCards.map((card,index)=>{
   let score=0,matched=false;
   for(const tag of card.tags){
@@ -7568,6 +7601,9 @@ function retrieveAiKnowledge(prompt,pages=[],limit=4){
   for(const w of aiKnowledgeWords(card.title))if(words.has(w)){score++;matched=true}
   const scoped=card.pages.some(p=>scope.has(p.toLowerCase()));
   if(scoped)score+=matched?2:1;
+  if(card.id==='minimal-icons-scope'&&!iconIntent)score=0;
+  else if(['economic-rose-palette','economy-material-states'].includes(card.id)){if(!economyIntent)score=0;else if(themeIntent)score+=18;}
+  else if(economyIntent&&iconIntent&&card.id==='minimal-icons-scope')score+=12;
   return {card,index,score}
  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index);
  return rows.slice(0,max).map(({card})=>({id:card.id,title:card.title,status:card.status,tags:[...card.tags],pages:[...card.pages],guidance:card.guidance,limits:card.limits,owners:[...card.owners],sources:[...card.sources]}))
@@ -7575,6 +7611,488 @@ function retrieveAiKnowledge(prompt,pages=[],limit=4){
 function aiKnowledgeTags(cards){
  return [...new Set((Array.isArray(cards)?cards:[]).slice(0,8).flatMap(c=>Array.isArray(c?.tags)?c.tags.filter(t=>typeof t==='string'&&t.length<=64).slice(0,20):[]))]
 }
+
+// Native, original procedural theme materials; descriptors only in local designs.
+// No stock pixels, downloaded art, arbitrary markup, audio or executable content.
+const themeMaterialLimits=Object.freeze({minSize:2,maxSize:256,maxEntries:256,maxBytes:24*1024*1024});
+const themeMaterialIdPattern=/^studio_theme\/theme_[a-f0-9]{16}$/;
+const themeMaterialFieldPattern=/^(?:image|subimage|image_(?:default|normal|armed|selected|depressed|disabled)|(?:active|inactive|default|armed|selected)image|imagepath|fg_image|bg_image|teambg_[23](?:_lodef)?)$/i;
+const themeIconNames=Object.freeze(['scout','soldier','pyro','demoman','heavyweapons','engineer','medic','sniper','spy','backpack','crafting','armory','trade','paintkits','random']);
+function themeMaterialId(value){if(typeof value!=='string')return null;const normalized=value.toLowerCase().replaceAll('\\','/').replace(/^(?:\.\.\/)?vgui\//,'').replace(/\.vmt$/,'');return themeMaterialIdPattern.test(normalized)?normalized:null}
+function themeMaterialColor(value){
+ if(typeof value!=='string')throw Error('Use an RGBA color.');
+ const hex=value.trim().match(/^#([a-f0-9]{6}|[a-f0-9]{8})$/i),parts=hex?hex[1].match(/../g).map(x=>parseInt(x,16)):value.trim().split(/\s+/).map(x=>/^\d{1,3}$/.test(x)?Number(x):NaN);
+ if(parts.length===3)parts.push(255);
+ if(parts.length!==4||parts.some(x=>!Number.isInteger(x)||x<0||x>255))throw Error('Invalid RGBA color.');
+ return parts.join(' ')
+}
+function themeMaterialDimension(n){if(!Number.isInteger(n)||n<themeMaterialLimits.minSize||n>themeMaterialLimits.maxSize||(n&(n-1)))throw Error('Theme material size must be a power of two, 2–256.');return n}
+function themeMaterialDescriptor(input){
+ if(!input||typeof input!=='object'||Array.isArray(input)||!['solid','frame','icon','stripe'].includes(input.kind))throw Error('Invalid theme material kind.');
+ const fields=input.kind==='solid'?['kind','width','height','fill']:input.kind==='stripe'?['kind','width','height','fill','thickness']:input.kind==='frame'?['kind','width','height','fill','edge','thickness','radius']:['kind','width','height','fill','icon','style'];
+ if(Object.keys(input).some(k=>!fields.includes(k)))throw Error('Unsupported theme material setting.');
+ const kind=input.kind,width=themeMaterialDimension(input.width??64),height=themeMaterialDimension(input.height??64),fill=themeMaterialColor(input.fill);
+ if(kind==='solid')return {kind,width,height,fill};
+ if(kind==='stripe'){const thickness=input.thickness??8;if(!Number.isInteger(thickness)||thickness<1||thickness>height)throw Error('Invalid stripe thickness.');return {kind,width,height,fill,thickness}}
+ if(kind==='frame'){
+  const edge=themeMaterialColor(input.edge),thickness=input.thickness??4,radius=input.radius??0,half=Math.min(width,height)/2;
+  if(!Number.isInteger(thickness)||thickness<1||thickness>half||!Number.isInteger(radius)||radius<0||radius>half)throw Error('Invalid theme edge or corner radius.');
+  return {kind,width,height,fill,edge,thickness,radius}
+ }
+ const icon=input.icon,style=input.style??'outline';if(!themeIconNames.includes(icon)||!['outline','filled'].includes(style))throw Error('Invalid original glyph.');return {kind,width,height,fill,icon,style}
+}
+function themeMaterialHash(input){
+ const desc=themeMaterialDescriptor(input),s=JSON.stringify(desc);let a=2166136261,b=3335557771;
+ for(let i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),16777619);b=Math.imul(b^s.charCodeAt(i),2246822519)}
+ const part=n=>(n>>>0).toString(16).padStart(8,'0');return 'studio_theme/theme_'+part(a)+part(b)
+}
+function themeMaterialPathCollision(id){
+ const raw=typeof db!=='undefined'&&db?db.customAssets||{}:{},fixed=typeof db!=='undefined'&&db?db.fixed||{}:{},base='materials/vgui/'+id;
+ return ['.vmt','.vtf'].some(ext=>Object.hasOwn(raw,base+ext)||Object.hasOwn(fixed,base+ext))
+}
+function themeMaterialImported(id){
+ const raw=typeof db!=='undefined'&&db?db.customAssets||{}:{},fixed=typeof db!=='undefined'&&db?db.fixed||{}:{},base='materials/vgui/'+id;
+ return ['.vmt','.vtf'].every(ext=>Object.hasOwn(raw,base+ext)||Object.hasOwn(fixed,base+ext))
+}
+function registerThemeMaterial(input){
+ const desc=themeMaterialDescriptor(input),id=themeMaterialHash(desc),current=S.themeMaterials||{};
+ if(themeMaterialPathCollision(id))throw Error('Theme material conflicts with imported native artwork.');
+ if(current[id]&&JSON.stringify(themeMaterialDescriptor(current[id]))!==JSON.stringify(desc))throw Error('Theme material ID collision.');
+ const next={...current,[id]:desc},bytes=Object.values(next).reduce((n,d)=>n+80+d.width*d.height*4,0);
+ if(Object.keys(next).length>themeMaterialLimits.maxEntries||bytes>themeMaterialLimits.maxBytes)throw Error('Use fewer or smaller theme materials (24 MiB native texture limit).');
+ S.themeMaterials=next;return id
+}
+function themeMaterialInfo(value){
+ const id=themeMaterialId(value),d=id&&S?.themeMaterials?.[id];if(!d)return null;
+ try{const desc=themeMaterialDescriptor(d);return themeMaterialHash(desc)===id?desc:null}catch{return null}
+}
+function themeMaterialRefs(files){
+ const refs=new Set();for(const [f,source] of Object.entries(files||{})){
+  if(typeof source!=='string'||!f.toLowerCase().endsWith('.res')||!/studio_theme/i.test(source))continue;
+  const walk=b=>{for(const e of b.entries||[])if(e.type==='block')walk(e);else if(e.type==='pair'&&themeMaterialFieldPattern.test(e.key)){const id=themeMaterialId(e.value);if(id)refs.add(id)}};walk(parseKv(source))
+ }return refs
+}
+function checkThemeMaterials(p){
+ if(!Object.hasOwn(p,'themeMaterials'))p.themeMaterials={};const map=p.themeMaterials;
+ if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>themeMaterialLimits.maxEntries)throw Error('Invalid theme materials.');
+ const canonical={};let bytes=0;
+ for(const [id,d] of Object.entries(map)){
+  const desc=themeMaterialDescriptor(d);if(!themeMaterialIdPattern.test(id)||themeMaterialHash(desc)!==id||themeMaterialPathCollision(id))throw Error('Invalid, changed or conflicting theme material.');
+  bytes+=80+desc.width*desc.height*4;if(bytes>themeMaterialLimits.maxBytes)throw Error('Theme texture budget exceeded.');
+  canonical[id]=desc
+ }
+ const refs=themeMaterialRefs(p.files);
+ for(const id of refs)if(!Object.hasOwn(canonical,id)&&!themeMaterialImported(id))throw Error('Missing native theme material: '+id);
+ p.themeMaterials=Object.fromEntries(Object.entries(canonical).filter(([id])=>refs.has(id)))
+}
+// Original normalized vector glyphs: P polygon, C circle, L stroked line, R rectangle.
+// Rasterized into an alpha mask without system fonts or Canvas anti-aliasing variation.
+const themeGlyphShapes={
+ scout:[['P',[[5,18],[11,14],[14,7],[20,9],[18,16],[28,20],[28,25],[5,25]]],['L',2,27,18,27,1.8]],
+ soldier:[['P',[[8,7],[24,7],[28,17],[24,21],[8,21],[4,17]]],['R',10,21,12,5]],
+ pyro:[['P',[[16,3],[22,12],[23,7],[28,17],[26,24],[20,29],[12,29],[6,24],[4,18],[9,9],[11,14]]],['P',[[16,17],[20,23],[16,27],[12,23]]]],
+ demoman:[['C',14,20,9],['R',12,7,5,5],['L',16,8,22,4,2],['L',22,4,27,6,2]],
+ heavyweapons:[['R',5,9,6,18],['P',[[5,9],[8,3],[11,9]]],['R',13,9,6,18],['P',[[13,9],[16,3],[19,9]]],['R',21,9,6,18],['P',[[21,9],[24,3],[27,9]]]],
+ engineer:[['P',[[4,5],[11,9],[9,13],[15,19],[24,10],[29,14],[29,19],[12,30],[7,29],[5,25],[15,17],[9,12],[5,13],[2,9]]]],
+ medic:[['P',[[12,3],[20,3],[20,12],[29,12],[29,20],[20,20],[20,29],[12,29],[12,20],[3,20],[3,12],[12,12]]]],
+ sniper:[['C',16,16,10],['L',16,2,16,9,2],['L',16,23,16,30,2],['L',2,16,9,16,2],['L',23,16,30,16,2],['C',16,16,1.5]],
+ spy:[['P',[[3,11],[10,7],[16,10],[22,7],[29,11],[27,20],[21,24],[16,19],[11,24],[5,20]]],['C',10.5,15,2],['C',21.5,15,2]],
+ backpack:[['R',6,10,20,18],['P',[[11,10],[11,6],[14,3],[18,3],[21,6],[21,10]]],['L',7,15,25,15,1.6],['R',12,19,8,5]],
+ crafting:[['P',[[3,9],[29,9],[26,14],[20,17],[20,22],[25,24],[25,27],[8,27],[8,24],[12,22],[12,17],[7,14]]]],
+ armory:[['P',[[3,6],[13,5],[16,8],[19,5],[29,6],[29,26],[20,25],[16,28],[12,25],[3,26]]],['L',16,9,16,26,1.5]],
+ trade:[['P',[[3,9],[21,9],[21,5],[29,12],[21,19],[21,15],[3,15]]],['P',[[29,23],[11,23],[11,27],[3,20],[11,13],[11,17],[29,17]]]],
+ paintkits:[['P',[[7,7],[26,7],[26,14],[7,14]]],['L',26,10,29,10,2],['L',29,10,29,18,2],['L',29,18,16,18,2],['R',13,18,6,11]],
+ random:[['P',[[8,3],[24,3],[28,7],[28,14],[20,21],[20,24],[12,24],[12,18],[20,12],[20,10],[12,10],[12,13],[4,13],[4,7]]],['R',12,27,8,3]]
+};
+function themeSegmentDistance(x,y,x1,y1,x2,y2){const dx=x2-x1,dy=y2-y1,len=dx*dx+dy*dy,t=len?Math.max(0,Math.min(1,((x-x1)*dx+(y-y1)*dy)/len)):0;return Math.hypot(x-x1-t*dx,y-y1-t*dy)}
+function themePolygonHit(x,y,pts,outline){
+ let inside=false,best=Infinity;
+ for(let i=0,j=pts.length-1;i<pts.length;j=i++){const a=pts[i],b=pts[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside;if(outline)best=Math.min(best,themeSegmentDistance(x,y,...a,...b))}
+ return outline?best<=1.05:inside
+}
+function themeGlyphHit(icon,style,x,y){
+ const outline=style==='outline',shapes=themeGlyphShapes[icon];
+ if(!shapes)return false;
+ return shapes.some(([kind,...a])=>{
+  if(kind==='L')return themeSegmentDistance(x,y,...a.slice(0,4))<=a[4];
+  if(kind==='C'){const d=Math.hypot(x-a[0],y-a[1]);return icon==='sniper'?(a[2]<3?d<=(outline?a[2]:a[2]+.65):Math.abs(d-a[2])<=(outline?1.05:1.75)):outline?Math.abs(d-a[2])<=1.05:d<=a[2]}
+  if(kind==='R'){const [l,t,w,h]=a;if(outline)return themePolygonHit(x,y,[[l,t],[l+w,t],[l+w,t+h],[l,t+h]],true);return x>=l&&x<=l+w&&y>=t&&y<=t+h}
+  return themePolygonHit(x,y,a[0],outline)
+ })
+}
+function themeRoundedInside(x,y,w,h,r,inset=0){
+ const l=inset,t=inset,rr=Math.max(0,r-inset),right=w-inset,bottom=h-inset;
+ if(x<l||x>right||y<t||y>bottom)return false;
+ const cx=Math.max(l+rr,Math.min(right-rr,x)),cy=Math.max(t+rr,Math.min(bottom-rr,y));return Math.hypot(x-cx,y-cy)<=rr
+}
+const themeGlyphMasks=new Map();
+function themeGlyphMask(d){
+ const key=[d.icon,d.style,d.width,d.height].join('|');if(themeGlyphMasks.has(key))return themeGlyphMasks.get(key);
+ const mask=new Uint8Array(d.width*d.height),span=Math.min(d.width,d.height)*.78,left=(d.width-span)/2,top=(d.height-span)/2;
+ for(let y=Math.max(0,Math.floor(top));y<Math.min(d.height,Math.ceil(top+span));y++)for(let x=Math.max(0,Math.floor(left));x<Math.min(d.width,Math.ceil(left+span));x++){
+  let cover=0;for(const oy of [.25,.75])for(const ox of [.25,.75]){
+   const gx=(x+ox-left)*32/span,gy=(y+oy-top)*32/span;if(gx>=0&&gx<=32&&gy>=0&&gy<=32&&themeGlyphHit(d.icon,d.style,gx,gy))cover++;
+  }mask[y*d.width+x]=cover
+ }
+ themeGlyphMasks.set(key,mask);while(themeGlyphMasks.size>40)themeGlyphMasks.delete(themeGlyphMasks.keys().next().value);return mask
+}
+function themeMaterialPixels(input){
+ const d=themeMaterialDescriptor(input),data=new Uint8Array(d.width*d.height*4),fill=d.fill.split(' ').map(Number),edge=d.edge?.split(' ').map(Number),span=Math.min(d.width,d.height)*.78,left=(d.width-span)/2,top=(d.height-span)/2;
+ if(d.kind==='solid'){for(let i=0;i<data.length;i+=4)data.set(fill,i);return {width:d.width,height:d.height,data}}
+ if(d.kind==='stripe'){const top=(d.height-d.thickness)/2,bottom=top+d.thickness;for(let y=0;y<d.height;y++){const coverage=Math.max(0,Math.min(y+1,bottom)-Math.max(y,top));if(coverage>0)for(let x=0;x<d.width;x++)data.set([fill[0],fill[1],fill[2],Math.round(fill[3]*coverage)],(y*d.width+x)*4)}return {width:d.width,height:d.height,data}}
+ if(d.kind==='icon'){const mask=themeGlyphMask(d);for(let i=0;i<mask.length;i++)if(mask[i]){const k=i*4;data[k]=fill[0];data[k+1]=fill[1];data[k+2]=fill[2];data[k+3]=Math.round(fill[3]*mask[i]/4)}return {width:d.width,height:d.height,data}}
+ for(let y=0;y<d.height;y++)for(let x=0;x<d.width;x++){
+  let a=0,red=0,green=0,blue=0;
+  for(const oy of [.25,.75])for(const ox of [.25,.75]){
+   let c=null;
+   if(d.kind==='frame'){if(themeRoundedInside(x+ox,y+oy,d.width,d.height,d.radius))c=themeRoundedInside(x+ox,y+oy,d.width,d.height,d.radius,d.thickness)?fill:edge}
+   else{const gx=(x+ox-left)*32/span,gy=(y+oy-top)*32/span;if(gx>=0&&gx<=32&&gy>=0&&gy<=32&&themeGlyphHit(d.icon,d.style,gx,gy))c=fill}
+   if(c){const alpha=c[3];a+=alpha;red+=alpha*c[0];green+=alpha*c[1];blue+=alpha*c[2]}
+  }
+  if(a){const i=(y*d.width+x)*4;data[i]=Math.round(red/a);data[i+1]=Math.round(green/a);data[i+2]=Math.round(blue/a);data[i+3]=Math.round(a/4)}
+ }
+ return {width:d.width,height:d.height,data}
+}
+function themeMaterialCanvas(desc){
+ const {width,height,data}=themeMaterialPixels(desc),c=el('canvas');c.width=width;c.height=height;const g=c.getContext('2d'),im=g.createImageData(width,height);im.data.set(data);g.putImageData(im,0,0);return c
+}
+const themeMaterialCache=new Map();
+function themeMaterialImage(value){const id=themeMaterialId(value),desc=id&&themeMaterialInfo(id);if(!desc)return null;if(themeMaterialCache.has(id))return themeMaterialCache.get(id);const c=themeMaterialCanvas(desc);themeMaterialCache.set(id,c);while(themeMaterialCache.size>32)themeMaterialCache.delete(themeMaterialCache.keys().next().value);return c}
+function themeMaterialVtf(desc){
+ const {width,height,data}=themeMaterialPixels(desc),out=new Uint8Array(80+data.length),v=new DataView(out.buffer);
+ for(const [offset,value] of [[0,0x00465456],[4,7],[8,2],[12,80],[20,0x2300],[52,12],[57,0xffffffff]])v.setUint32(offset,value,true);
+ for(const [offset,value] of [[16,width],[18,height],[24,1],[26,0],[63,1]])v.setUint16(offset,value,true);
+ v.setFloat32(48,1,true);out[56]=1;
+ for(let i=0;i<data.length;i+=4)out.set([data[i+2],data[i+1],data[i],data[i+3]],80+i);
+ return out
+}
+function themeMaterialVmt(id){if(!themeMaterialIdPattern.test(id))throw Error('Invalid theme material path.');return '"UnlitGeneric"\n{\n\t"$basetexture" "vgui/'+id+'"\n\t"$translucent" "1"\n\t"$ignorez" "1"\n\t"$vertexcolor" "1"\n\t"$vertexalpha" "1"\n}\n'}
+function exportThemeMaterials(files){
+ for(const id of themeMaterialRefs(files)){
+  const base='materials/vgui/'+id,desc=themeMaterialInfo(id);
+  if(!desc){if(themeMaterialImported(id)&&Object.hasOwn(files,base+'.vmt')&&Object.hasOwn(files,base+'.vtf'))continue;throw Error('Missing native theme material: '+id)}
+  if(themeMaterialPathCollision(id)||Object.hasOwn(files,base+'.vmt')||Object.hasOwn(files,base+'.vtf'))throw Error('Theme export would overwrite an existing native material.');
+  files[base+'.vmt']=themeMaterialVmt(id);files[base+'.vtf']=themeMaterialVtf(desc)
+ }
+}
+
+// Native loadout-picker icon group: exact 14 ImageButtons, two real resource image keys.
+// No replacement of inventory items, live 3D models, joining-class runtime art or team HUD indicators.
+const themeLoadoutIconFile=UI+'charinfoloadoutsubpanel.res';
+const themeLoadoutClasses=Object.freeze([
+ ['scout','Scout','scout'],['soldier','Soldier','soldier'],['pyro','Pyro','pyro'],['demoman','Demoman','demoman'],['heavyweapons','Heavy','heavyweapons'],['engineer','Engineer','engineer'],['medic','Medic','medic'],['sniper','Sniper','sniper'],['spy','Spy','spy']
+]);
+const themeLoadoutUtilities=Object.freeze([
+ ['ShowBackpackButton','Backpack','backpack'],['ShowCraftingButton','Crafting','crafting'],['ShowArmoryButton','Catalog / Armory','armory'],['ShowTradeButton','Trading','trade'],['ShowPaintkitsButton','Paint kits','paintkits']
+]);
+function themeLoadoutScope(pages){return Array.from(pages&&typeof pages[Symbol.iterator]==='function'&&typeof pages!=='string'?pages:[]).some(p=>String(p).toLowerCase()==='loadout')}
+function themeLoadoutIconMembers(defs,kind){
+ if(!db?.files?.[themeLoadoutIconFile])return [];
+ const root=childBlocks(tree(themeLoadoutIconFile))[0];if(!root)return [];
+ const out=[];
+ for(const [id,label,icon] of defs){
+  const blocks=childBlocks(root).filter(b=>b.name.toLowerCase()===id.toLowerCase());if(blocks.length!==1)continue;
+  const b=blocks[0],ctrl=val(b,'ControlName');if(!/^ImageButton$/i.test(ctrl))continue;
+  const fields=['activeimage','inactiveimage'].map(field=>{
+   const pairs=b.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===field);return pairs.length===1&&!pairs[0].condition&&pairs[0].value?pairs[0]:null});
+  // A pair of verified fields is required. Never fabricate a missing image state.
+  if(fields.some(e=>!e))continue;
+  for(let i=0;i<2;i++)out.push({id,label,icon,kind,field:fields[i].key,state:i===0?'active':'inactive',value:fields[i].value,key:themeLoadoutIconFile+'|'+id+'|'+fields[i].key.toLowerCase()})
+ }
+ return out
+}
+function themeLoadoutIconDesc(member,style){
+ const utility=member.kind==='utility',active=member.state==='active';
+ return themeMaterialDescriptor({kind:'icon',width:utility?256:128,height:256,fill:active?'255 255 255 255':'218 218 218 144',icon:member.icon,style})
+}
+function themeLoadoutIconRead(members){
+ if(!members.length)return 'current';let style='';
+ for(const member of members){const d=themeMaterialInfo(member.value);if(!d||d.kind!=='icon'||d.icon!==member.icon||JSON.stringify(d)!==JSON.stringify(themeLoadoutIconDesc(member,d.style)))return 'current';if(style&&style!==d.style)return 'current';style=d.style}
+ return style||'current'
+}
+function themeLoadoutIconWrite(defs,kind,choice){
+ if(choice==='current')return false;if(!['outline','filled'].includes(choice))throw Error('Unsupported original icon style.');
+ const members=themeLoadoutIconMembers(defs,kind);if(members.length!==defs.length*2)throw Error('Native loadout picker image bindings changed. Refresh the editor context.');
+ const files=S.files,prior=Object.hasOwn(files,themeLoadoutIconFile)?files[themeLoadoutIconFile]:null,registry=S.themeMaterials;
+ try{
+  // Register all deterministic assets before writing known exact fields.
+  const values=members.map(member=>[member,registerThemeMaterial(themeLoadoutIconDesc(member,choice))]);
+  const grouped=new Map();for(const [member,image] of values){if(!grouped.has(member.id))grouped.set(member.id,{});grouped.get(member.id)[member.field]=image}
+  for(const [id,props] of grouped){
+   const root=childBlocks(tree(themeLoadoutIconFile))[0],b=childBlocks(root).find(n=>n.name.toLowerCase()===id.toLowerCase());if(!b)throw Error('Loadout native icon owner unavailable.');patch(themeLoadoutIconFile,b,props)
+  }
+  checkThemeMaterials(S);return true
+ }catch(e){if(prior===null)delete files[themeLoadoutIconFile];else files[themeLoadoutIconFile]=prior;S.themeMaterials=registry;throw e}
+}
+function loadoutIconTargets(scopePages){
+ if(!themeLoadoutScope(scopePages))return [];
+ const groups=[
+  {kind:'class',defs:themeLoadoutClasses,label:'Class carousel icons',rank:126},
+  {kind:'utility',defs:themeLoadoutUtilities,label:'Loadout utility icons',rank:125}
+ ];
+ const out=[];
+ for(const group of groups){
+  const {kind,defs,label,rank}=group,key='theme-icons|loadout|'+kind,members=()=>themeLoadoutIconMembers(defs,kind);
+  if(members().length!==defs.length*2)continue;
+  const choices=aiEditorTypedChoices(key,[['current','Keep current artwork'],['outline','Minimalist outline'],['filled','Minimalist filled']]);
+  out.push({key,label,section:'Loadout picker icons',type:'choice',rank,group:true,role:'icon',mapped:defs.length*2,impact:defs.length+' native buttons / '+defs.length*2+' active and inactive material refs',read:()=>themeLoadoutIconRead(members()),write:v=>themeLoadoutIconWrite(defs,kind,v),choices,
+   capture:()=>members().map(m=>({key:m.key,label:m.label+' / '+m.state,value:m.value})),
+   samples:(choice='outline')=>members().filter(m=>m.state==='active').slice(0,5).map(m=>themeLoadoutIconDesc(m,['outline','filled'].includes(choice)?choice:'outline'))})
+ }
+ return out
+}
+
+// Semantic color roles for the actual CharacterInfo / Equipment / ItemSelection family.
+// All source references are private, deterministic and constrained to known native controls.
+const loadoutThemePages=['Loadout','Equipment','Items'];
+const loadoutThemeRoleInfo={
+ surface:['Page surfaces',[37,23,37,255]],
+ chrome:['Header / footer surfaces',[48,27,42,255]],
+ cardFill:['Equipment and item card surfaces',[74,41,64,255]],
+ cardFrame:['Neutral card and resting tab borders',[210,128,172,255]],
+ text:['Primary labels and button text',[249,237,244,255]],
+ muted:['Secondary labels and inactive tabs',[216,175,197,255]],
+ controls:['Button and search surfaces',[74,41,64,255]],
+ tab:['Tab surfaces',[65,36,55,255]],
+ accent:['Dividers, selected borders and hover accents',[244,155,201,255]],
+ onAccent:['Text on selected and hovered controls',[37,23,37,255]]
+};
+// Role presets are optional examples, not validation rules for user-defined RGBA.
+const loadoutThemePresetRoleKeys=Object.keys(loadoutThemeRoleInfo);
+const loadoutThemeMakePalette=colors=>Object.fromEntries(loadoutThemePresetRoleKeys.map((role,i)=>[role,colors[i].concat(255)]));
+const loadoutThemePresets={
+ rose:{label:'Rose / dark',colors:Object.fromEntries(Object.entries(loadoutThemeRoleInfo).map(([role,info])=>[role,info[1].slice()]))},
+ dark:{label:'Dark neutral',colors:loadoutThemeMakePalette([[24,27,32],[33,36,42],[45,50,59],[159,173,191],[244,246,250],[192,201,214],[45,50,59],[40,44,52],[173,193,221],[24,27,32]])},
+ neutral:{label:'Warm neutral',colors:loadoutThemeMakePalette([[35,29,25],[45,37,29],[59,47,38],[197,158,116],[253,243,224],[225,202,173],[59,47,38],[50,41,33],[247,190,115],[35,29,25]])},
+ light:{label:'Light neutral',colors:loadoutThemeMakePalette([[245,246,248],[232,235,239],[224,228,234],[96,110,130],[29,36,47],[60,72,88],[224,228,234],[235,238,242],[37,75,118],[255,255,255]])}
+};
+const loadoutThemeContrastNote='Contrast checks cover mapped neutral UI roles only. Game-owned item and rarity labels, team/status colors and custom art remain unchanged; inspect their readability, especially with a light palette.';
+const loadoutThemeExampleColor=(role,preset='rose')=>loadoutThemePresets[preset]?.colors[role]?.slice()||null;
+const loadoutThemeRgba=v=>Array.isArray(v)&&v.length===4&&v.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
+const loadoutThemeColor=v=>loadoutThemeRgba(v)?v.slice():quickPaletteRgba(String(v??''));
+const loadoutThemeLiteral=v=>{if(!loadoutThemeRgba(v))throw Error('Use an RGBA color with four integers from 0 to 255.');return v.join(' ')};
+const loadoutThemeKnownSolid={
+ loadout_header:[55,50,46,255],loadout_bottom_gradient:[50,46,42,255],
+ loadout_solid_line:[132,117,107,255],loadout_dotted_line:[132,121,107,255]
+};
+const loadoutThemeKnownFrame={
+ loadout_rect:[[41,38,38,255],[132,117,107,255]],loadout_rect_mouseover:[[61,54,47,255],[132,117,107,255]],
+ backpack_rect:[[61,54,47,255],[61,54,47,255]],backpack_rect_mouseover:[[61,54,47,255],[131,119,104,255]],
+ backpack_rect_selected:[[200,187,162,255],[200,187,162,255]],
+ loadout_round_rect:[[41,38,38,255],[58,53,49,255]],loadout_round_rect_selected:[[41,38,38,255],[132,117,107,255]]
+};
+function loadoutThemeBlock(f,id,parent=''){
+ if(!Object.hasOwn(db.files,f))return null;
+ const root=childBlocks(tree(f))[0];if(!root)return null;
+ const owner=parent?(root.name.toLowerCase()===parent.toLowerCase()?root:findBlock(root,parent)):root;
+ if(!parent&&root.name.toLowerCase()===id.toLowerCase())return root;
+ return owner&&childBlocks(owner).find(b=>b.name.toLowerCase()===id.toLowerCase())||null
+}
+function loadoutThemeVisible(b){
+ if(!b||val(b,'visible','1')==='0'||val(b,'alpha','255')==='0')return false;
+ return !['xpos','ypos'].some(k=>{const m=val(b,k).match(/[+-]?\d+(?:\.\d+)?$/);return m&&Math.abs(Number(m[0]))>=6000})
+}
+function loadoutThemeNativeRef(f,b,key,label,{fallback='',allowAdd=false,shared=false}={}){
+ if(!b)return null;const path=nativeActionLocator(tree(f),b);if(!path)return null;
+ const get=()=>nativeActionLocate(tree(f),path);
+ const original=quickPalettePairs(b,key).at(-1);if(!original&&!allowAdd)return null;
+ const read=()=>{const n=get();if(!n)throw Error('A native theme target no longer exists. Prepare a new plan.');return loadoutThemeColor(quickPalettePairs(n,key).at(-1)?.value||fallback)};
+ if(!loadoutThemeRgba(read()))return null;
+ return {key:f+'|'+JSON.stringify(path)+'|'+key.toLowerCase(),label,shared,read,write:color=>{
+  const n=get();if(!n)throw Error('A native theme target no longer exists. Prepare a new plan.');
+  if(!quickPalettePairs(n,key).length&&!allowAdd)throw Error('A theme field is no longer available.');
+  quickPaletteWrite(f,n,key,loadoutThemeLiteral(color))
+ }}
+}
+function loadoutThemeKnownMaterial(value,kind){
+ const key=materialKey(String(value||''));if(!key.startsWith('vgui/'))return null;
+ // Do not replace art that a locally imported HUD has overwritten under the stock name.
+ if(Object.hasOwn(db.customAssets||{},'materials/'+key+'.vtf')||Object.hasOwn(db.customAssets||{},'materials/'+key+'.vmt'))return null;
+ const name=key.slice(5);
+ if(kind==='solid'&&Object.hasOwn(loadoutThemeKnownSolid,name)){const line=/^loadout_(?:solid|dotted)_line$/.test(name);return {kind:line?'stripe':'solid',width:64,height:64,fill:loadoutThemeLiteral(loadoutThemeKnownSolid[name]),...(line?{thickness:8}:{})}}
+ if(kind==='frame'&&Object.hasOwn(loadoutThemeKnownFrame,name)){
+  const [fill,edge]=loadoutThemeKnownFrame[name];return {kind:'frame',width:64,height:64,fill:loadoutThemeLiteral(fill),edge:loadoutThemeLiteral(edge),thickness:4,radius:8}
+ }
+ return null
+}
+function loadoutThemeMaterialDesc(value,kind){
+ const generated=typeof themeMaterialInfo==='function'?themeMaterialInfo(value):null;
+ if(generated)return generated.kind===kind||kind==='solid'&&generated.kind==='stripe'?{...generated}:null;
+ return loadoutThemeKnownMaterial(value,kind)
+}
+function loadoutThemeMaterialRef(f,b,label,kind,component,{shared=false}={}){
+ if(!b||typeof registerThemeMaterial!=='function')return null;
+ const path=nativeActionLocator(tree(f),b);if(!path||!quickPalettePairs(b,'image').length)return null;
+ const get=()=>nativeActionLocate(tree(f),path),desc=()=>loadoutThemeMaterialDesc(val(get(),'image'),kind);
+ if(!desc())return null;
+ return {key:f+'|'+JSON.stringify(path)+'|image|'+component,label,shared,read:()=>loadoutThemeColor(desc()?.[component]),write:rgba=>{
+  const node=get(),old=desc();if(!node||!old)throw Error('Original material changed. Prepare a new theme plan.');
+  // Migrate the first release's filled divider only when this specific native separator is recolored.
+  const line=kind==='solid'&&old.kind==='solid'&&/(?:separator|divider)$/i.test(label);
+  const texture=registerThemeMaterial({...old,...(line?{kind:'stripe',thickness:8}:{}),[component]:loadoutThemeLiteral(rgba)});
+  quickPaletteWrite(f,node,'image',texture)
+ }}
+}
+function loadoutThemeBorderNode(name){const root=findBlock(tree(SCHEME),'Borders');return childBlocks(root).find(b=>b.name.toLowerCase()===String(name).toLowerCase())||null}
+function loadoutThemeLineColors(b){
+ const out=[];const visit=n=>{for(const child of childBlocks(n)){const color=quickPalettePairs(child,'color').at(-1);if(color)out.push({node:child,color});visit(child)}};visit(b);return out
+}
+function loadoutThemeCloneBorder(b,dest){
+ const root=findBlock(tree(SCHEME),'Borders'),src=file(SCHEME),token=src.slice(b.start).match(/^(?:"(?:\\.|[^"])*"|[^\s{}[\]]+)/)?.[0];
+ if(!root||!token||loadoutThemeBorderNode(dest))throw Error('Cannot create a scoped native tab border.');
+ const fragment='"'+dest+'"'+src.slice(b.start+token.length,b.close+1),next=src.slice(0,root.close)+'\n\t\t'+fragment+'\n\t'+src.slice(root.close);
+ parseKv(next);S.files[SCHEME]=next
+}
+function loadoutThemeTabBorderRef(f,b,key,label,component,{shared=false}={}){
+ if(!b||!quickPalettePairs(b,key).length)return null;const path=nativeActionLocator(tree(f),b);if(!path)return null;
+ const get=()=>nativeActionLocate(tree(f),path),alias=()=>val(get(),key),privateAlias='StudioLoadoutBorder_'+aiEditorHash(f+'|'+JSON.stringify(path)+'|'+key);
+ const allowed=()=>/^(?:OutlinedGreyBox|OutlinedDullGreyBox|bh_b_(?:NEW|NESW|N|S))$/i.test(alias())||alias()===privateAlias;
+ const border=()=>allowed()?loadoutThemeBorderNode(alias()):null;
+ const value=()=>{
+  const node=border();if(!node)return null;
+  const desc=loadoutThemeMaterialDesc(val(node,'image'),'frame');if(desc)return loadoutThemeColor(desc[component]);
+  if(component!=='edge')return null;const colors=loadoutThemeLineColors(node);return colors.length?loadoutThemeColor(colors[0].color.value):null
+ };
+ if(!loadoutThemeRgba(value()))return null;
+ return {key:f+'|'+JSON.stringify(path)+'|'+key.toLowerCase()+'|'+component,label,shared,read:value,write:rgba=>{
+  let node=border();if(!node)throw Error('Native tab border changed. Prepare a new plan.');
+  if(alias()!==privateAlias){loadoutThemeCloneBorder(node,privateAlias);quickPaletteWrite(f,get(),key,privateAlias);node=border()}
+  const desc=loadoutThemeMaterialDesc(val(node,'image'),'frame');
+  if(desc){quickPaletteWrite(SCHEME,node,'image',registerThemeMaterial({...desc,[component]:loadoutThemeLiteral(rgba)}));return}
+  if(component!=='edge')throw Error('This line border has no native fill.');
+  const src=file(SCHEME),edits=loadoutThemeLineColors(node).map(x=>[x.color.start,x.color.end,'"'+loadoutThemeLiteral(rgba)+'"']);
+  if(!edits.length)throw Error('No editable native border color.');
+  let next=src;for(const [a,z,v] of edits.sort((a,b)=>b[0]-a[0]))next=next.slice(0,a)+v+next.slice(z);
+  parseKv(next);S.files[SCHEME]=next
+ }}
+}
+function loadoutThemeMembers(scopePages){
+ const scope=new Set(scopePages||[]),pages=[...loadoutThemePages,'Backpack'].filter(p=>scope.has(p)),out=Object.fromEntries(Object.keys(loadoutThemeRoleInfo).map(k=>[k,[]])),seen=new Map();
+ if(!pages.length)return out;
+ const add=(role,ref)=>{if(!ref||!loadoutThemeRgba(ref.read()))return;if(seen.has(ref.key))return;seen.set(ref.key,role);out[role].push(ref)};
+ const prop=(role,f,b,k,label,opts={})=>add(role,loadoutThemeNativeRef(f,b,k,label,opts));
+ const material=(role,f,b,label,kind,component,opts)=>add(role,loadoutThemeMaterialRef(f,b,label,kind,component,opts));
+ const node=(f,id,parent)=>loadoutThemeBlock(f,id,parent);
+ const roots={Loadout:[classPickerFile,'CharInfoLoadoutSubPanel','Loadout'],Equipment:[equipmentFile,'class_loadout_panel','Equipment'],Items:[itemPickerFile,'ItemSelectionPanel','Item picker'],Backpack:[UI+'econ/backpackpanel.res','backpack_panel','Backpack']};
+ for(const page of pages){const [f,id,label]=roots[page],b=node(f,id);if(!b)continue;
+  for(const [key,name] of [['bgcolor_override','surface'],['infocus_bgcolor_override','focused surface'],['outoffocus_bgcolor_override','unfocused surface']])prop('surface',f,b,key,label+' '+name)
+ }
+ const frame=node(characterFile,'character_info');if(loadoutThemeVisible(frame)&&val(frame,'settitlebarvisible','1')!=='0'){
+  prop('chrome',characterFile,frame,'titlebarbgcolor_override','Character title surface',{shared:true});
+  prop('text',characterFile,frame,'titlebarfgcolor_override','Character title text',{shared:true})
+ }
+ for(const [id,label,role,parent] of [['BackgroundHeader','Header strip','chrome',''],['BackgroundFooter','Footer strip','chrome',''],['FooterLine','Footer separator','accent',''],['HeaderLine','Tab divider','accent','Sheet'],['bh_BackgroundHeader','Imported header surface','chrome',''],['bh_BackgroundFooter','Imported footer surface','chrome','']]){
+  const b=node(characterFile,id,parent);if(!loadoutThemeVisible(b))continue;
+  if(val(b,'image'))material(role,characterFile,b,label,'solid','fill',{shared:true});
+  else if(val(b,'fillcolor'))prop(role,characterFile,b,'fillcolor',label,{shared:true});
+  if(val(b,'border'))add('accent',loadoutThemeTabBorderRef(characterFile,b,'border',label+' edge','edge',{shared:true}))
+ }
+ const tab=node(characterFile,'tabskv','Sheet');if(tab){
+  prop('accent',characterFile,tab,'selectedcolor','Selected tab text',{shared:true});prop('muted',characterFile,tab,'unselectedcolor','Inactive tab text',{shared:true});
+  if(val(tab,'paintbackground','1')!=='0')prop('tab',characterFile,tab,'defaultBgColor_override','Tab surface',{shared:true});
+  for(const [key,label,edgeRole] of [['activeborder_override','Selected tab border','accent'],['normalborder_override','Resting tab border','cardFrame']]){
+   add(edgeRole,loadoutThemeTabBorderRef(characterFile,tab,key,label,'edge',{shared:true}));
+   add('tab',loadoutThemeTabBorderRef(characterFile,tab,key,label+' fill','fill',{shared:true}))
+  }
+ }
+ const dash=node(DASH,'BGPanel','TopBar');if(loadoutThemeVisible(dash)&&val(dash,'paintbackground','1')!=='0'){
+  prop('chrome',DASH,dash,'bgcolor_override','Shared dashboard background',{shared:true});
+  // Known dashboard border aliases shared in the scheme; local clone only for this actual dashboard panel.
+  add('accent',loadoutThemeTabBorderRef(DASH,dash,'border','Shared dashboard separator','edge',{shared:true}))
+ }
+ for(const page of pages.filter(p=>p!=='Loadout')){
+  const [f,id,label]=roots[page],root=node(f,id);if(!root)continue;
+  for(const [k,n] of [['TopLine','top divider'],['BottomLine','bottom divider']]){const b=node(f,k);if(loadoutThemeVisible(b))material('accent',f,b,label+' '+n,'solid','fill')}
+  const base=childBlocks(root).find(b=>b.name.toLowerCase()==='modelpanels_kv'),selection=childBlocks(root).find(b=>b.name.toLowerCase()==='modelpanels_selection_kv');
+  for(const [b,n] of [[base,'shared cards'],[selection,'selection template']])if(b){
+   prop('cardFill',f,b,'bgcolor_override',label+' '+n+' fill');prop('muted',f,b,'noitem_textcolor',label+' '+n+' empty-slot text')
+  }
+ }
+ // These exact neutral border names are selected at runtime. Never touch rarity/quality-specific variants.
+ const borderNames=[];
+ if(scope.has('Equipment'))borderNames.push(['EconItemBorder','Equipment normal item','cardFill','cardFrame'],['LoadoutItemMouseOverBorder','Equipment hover item','cardFill','cardFrame']);
+ if(scope.has('Items')||scope.has('Backpack'))borderNames.push(['BackpackItemBorder','Shared neutral item','cardFill','cardFrame'],['BackpackItemMouseOverBorder','Shared neutral hover item','cardFill','cardFrame'],['BackpackItemSelectedBorder','Shared selected item','controls','accent']);
+ for(const [id,label,fillRole,edgeRole] of borderNames){const b=loadoutThemeBorderNode(id);if(b){material(fillRole,SCHEME,b,label+' fill','frame','fill',{shared:true});material(edgeRole,SCHEME,b,label+' border','frame','edge',{shared:true})}}
+ const text=(role,f,id,label,parent='')=>{
+  const b=node(f,id,parent);if(!loadoutThemeVisible(b)||!/label/i.test(val(b,'ControlName')))return;
+  const key=quickPalettePairs(b,'fgcolor_override').length?'fgcolor_override':'fgcolor';
+  prop(role,f,b,key,label,{allowAdd:true,fallback:'TanLight'})
+ };
+ if(scope.has('Loadout')){
+  for(const [id,label,role] of [['ClassLabel','Class title','text'],['ItemsLabel','Items heading','text'],['SelectLabel','Class prompt','muted'],['ShowBackpackLabel','Backpack caption','text'],['ShowCraftingLabel','Crafting caption','text'],['ShowArmoryLabel','Armory caption','text'],['ShowTradeLabel','Trading caption','text'],['ShowPaintkitsLabel','War Paint caption','text']])text(role,classPickerFile,id,label)
+ }
+ if(scope.has('Equipment'))text('text',equipmentFile,'ClassLabel','Equipment class title');
+ if(scope.has('Items')){
+  for(const [id,label,role] of [['ClassLabel','Item picker class title','text'],['ItemSlotLabel','Item slot title','text'],['NameFilterLabel','Search label','muted'],['CurPageLabel','Page number','text']])text(role,itemPickerFile,id,label);
+  const search=node(itemPickerFile,'NameFilterTextEntry');if(loadoutThemeVisible(search)){
+   prop('controls',itemPickerFile,search,'bgcolor_override','Search field surface');prop('text',itemPickerFile,search,'fgcolor_override','Search field text')
+  }
+ }
+ if(scope.has('Backpack')){
+  const f=UI+'econ/backpackpanel.res',root=node(f,'backpack_panel');text('text',f,'ClassLabel','Backpack title');text('muted',f,'NameFilterLabel','Backpack search label');
+  const search=node(f,'NameFilterTextEntry');if(loadoutThemeVisible(search)){prop('controls',f,search,'bgcolor_override','Backpack search surface');prop('text',f,search,'fgcolor_override','Backpack search text')}
+  const pager=findBlock(root,'pagebuttons_kv'),button=findBlock(pager,'Button'),bg=loadoutThemeColor(val(button,'bgcolor_override'));if(button&&bg?.[3]>0)prop('controls',f,button,'bgcolor_override','Backpack page button surface');
+ }
+ function button(f,b,label,{runtime=false,shared=false}={}){
+  if(!b||!runtime&&!loadoutThemeVisible(b))return;
+  if(!runtime&&!/^(?:CExButton|Button|CExImageButton|CIconButton)$/i.test(val(b,'ControlName')))return;
+  const options={allowAdd:true,shared},paint=val(b,'paintbackground','1')!=='0',caption=runtime||!!val(b,'labelText');
+  const fg=caption?'defaultFgColor_override':quickPalettePairs(b,'image_drawcolor').length?'image_drawcolor':'';
+  if(fg)prop('text',f,b,fg,label+' resting text / icon',{...options,fallback:'Button.TextColor'});
+  const fill=loadoutThemeColor(val(b,'defaultBgColor_override','Button.BgColor')),shaded=paint&&fill&&fill[3]>0;
+  if(val(b,'paintborder','1')!=='0'){add('cardFrame',loadoutThemeTabBorderRef(f,b,'border_default',label+' resting border','edge',{shared}));add('accent',loadoutThemeTabBorderRef(f,b,'border_armed',label+' hover border','edge',{shared}))}
+  if(shaded)prop('controls',f,b,'defaultBgColor_override',label+' resting fill',{...options,fallback:'Button.BgColor'});
+  for(const [state,prefix] of [['hover','armed'],['pressed','depressed']]){
+   const bg=prefix+'BgColor_override',fg=prefix+'FgColor_override',current=loadoutThemeColor(val(b,bg,state==='hover'?'Button.ArmedBgColor':'Button.DepressedBgColor')),filled=paint&&current&&current[3]>0;
+   if(filled)prop('accent',f,b,bg,label+' '+state+' fill',{...options,fallback:state==='hover'?'Button.ArmedBgColor':'Button.DepressedBgColor'});
+   if(caption)prop(filled?'onAccent':'accent',f,b,fg,label+' '+state+' text',{...options,fallback:state==='hover'?'Button.ArmedTextColor':'Button.DepressedTextColor'});
+  }
+ }
+ button(characterFile,node(characterFile,'BackButton'),'Back button',{shared:true});button(characterFile,node(characterFile,'bh_Back'),'Imported Back button',{shared:true});
+ if(scope.has('Items'))for(const [id,label] of [['ShowBackpack','Show backpack'],['ShowSelection','Show selection'],['CancelButton','Cancel item selection'],['PrevPageButton','Previous item page'],['NextPageButton','Next item page'],['bh_PrevArrow','Previous item arrow'],['bh_NextArrow','Next item arrow']])button(itemPickerFile,node(itemPickerFile,id),label);
+ if(scope.has('Equipment')){
+  for(const [id,label] of [['CharacterLoadoutButton','Character toggle'],['TauntLoadoutButton','Taunt toggle']]){
+   const b=node(equipmentFile,id);if(loadoutThemeVisible(b)){
+    prop('text',equipmentFile,b,'image_drawcolor',label+' resting icon');prop('accent',equipmentFile,b,'image_armedcolor',label+' hover icon')
+   }
+  }
+  if(Object.hasOwn(db.files,presetFile)){
+   const shared=node(presetFile,'presetbutton_kv','loadout_preset_panel'),root=node(presetFile,'loadout_preset_panel');
+   if(shared)button(presetFile,shared,'Preset buttons',{runtime:true});
+   else for(const b of childBlocks(root).filter(x=>/^LoadPresetButton[0-3]$/i.test(x.name)))button(presetFile,b,'Preset '+('ABCD'[Number(b.name.at(-1))]||''),{runtime:true});
+   // The client actively sets loaded preset state colors by these exact dedicated scheme keys.
+   const settings=findBlock(tree(SCHEME),'BaseSettings');
+   for(const [suffix,role,label] of [['DefaultColorBg','accent','Selected preset surface'],['ArmedColorBg','accent','Selected preset hover surface'],['DepressedColorBg','accent','Selected preset pressed surface'],['DefaultColorFg','onAccent','Selected preset text'],['ArmedColorFg','onAccent','Selected preset hover text'],['DepressedColorFg','onAccent','Selected preset pressed text']])
+    prop(role,SCHEME,settings,'Econ.Button.Preset'+suffix,label,{shared:true})
+  }
+ }
+ // The dashboard Back/Find switch is shared. Only its neutral resting tint is thematic;
+ // native green/red action and quit/disconnect semantics stay unchanged.
+ for(const [id,label] of [['FindAGameButton','Shared navigation icon'],['ToggleChatButton','Shared party chat icon']]){
+  const b=node(DASH,id,'TopBar');if(loadoutThemeVisible(b))prop('text',DASH,b,'image_drawcolor',label,{shared:true})
+ }
+ return out
+}
+function loadoutThemeTargets(scopePages){
+ const members=loadoutThemeMembers(scopePages),targets=[];
+ for(const [role,refs] of Object.entries(members)){
+  if(!refs.length)continue;const [label]=loadoutThemeRoleInfo[role],capture=()=>refs.map(ref=>({key:ref.key,label:ref.label,value:ref.read()}));
+  targets.push({key:'loadout-theme|'+role,label:label+' ('+refs.length+' mapped controls)',section:'Loadout theme',type:'color',rank:180,group:true,role,mapped:refs.length,impact:(refs.some(r=>r.shared)?'Includes actual shared native inventory, preset or dashboard definitions; their other uses also change. ':'Only mapped native character-info family controls change. ')+loadoutThemeContrastNote,read:()=>refs[0].read(),write:rgba=>{loadoutThemeLiteral(rgba);for(const ref of refs)ref.write(rgba)},capture})
+ }
+ return targets
+}
+function loadoutThemeContrastRatio(fg,bg,under=[37,23,37,255]){
+ const composite=(a,b)=>{const t=a[3]/255;return a.slice(0,3).map((n,i)=>n*t+b[i]*(1-t)).concat(255)};
+ const back=composite(bg,under),front=composite(fg,back),lum=c=>c.slice(0,3).map(n=>n/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0),a=lum(front),b=lum(back);
+ return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+}
+function loadoutThemeContrast(scopePages=loadoutThemePages){
+ const targets=loadoutThemeTargets(scopePages),by=Object.fromEntries(targets.map(t=>[t.role,t.capture().map(x=>x.value).filter(loadoutThemeRgba)])),checks=[['text','surface',4.5,'Primary text / page surface'],['muted','surface',4.5,'Secondary text / page surface'],['text','controls',4.5,'Button and search text'],['text','cardFill',4.5,'Card-label contrast'],['cardFrame','cardFill',3,'Card border / fill'],['accent','surface',3,'Accent / page surface'],['accent','tab',4.5,'Selected tab text'],['muted','tab',4.5,'Inactive tab text'],['onAccent','accent',4.5,'Selected and hover text']];
+ const ratios=[];for(const [fg,bg,min,label] of checks){if(!by[fg]?.length||!by[bg]?.length)continue;const ratio=Math.min(...by[fg].flatMap(a=>by[bg].map(b=>loadoutThemeContrastRatio(a,b,by.surface?.[0]))));ratios.push({label,ratio:Math.round(ratio*100)/100,minimum:min,pass:ratio>=min})}
+ return ratios
+}
+
+function loadoutThemeCoverage(scopePages=loadoutThemePages){const roles=new Set(loadoutThemeTargets(scopePages).map(t=>t.role)),mapped=[],missing=[];for(const [role,[label]] of Object.entries(loadoutThemeRoleInfo))(roles.has(role)?mapped:missing).push(label);return {mapped,missing}}
 
 // AI bridge: declarative local editor operations only. No provider, network, shell, commands or raw resource writes.
 const aiEditorSchema='tf2hud-plan-v1',aiEditorCatalogs=new WeakMap(),aiEditorPreviews=new WeakMap(),aiEditorLimit=80,aiEditorOperationLimit=64;
@@ -7632,30 +8150,50 @@ function aiEditorMediaChoices(){
  n=0;for(const id of Object.keys(S.animatedTextures||{}).sort())if(/^studio_animated\/anim_[a-f0-9]{16}$/.test(id))out.push([id,'Local animation '+(++n)]);
  return out.slice(0,12)
 }
-function aiEditorPageScope(prompt,pages,tags){
- const known=['Gameplay','Menu','Pause',...Object.keys(stockPages)],chosen=new Set();
- for(const page of Array.isArray(pages)?pages:[]){const key=known.find(k=>k.toLowerCase()===String(page).toLowerCase());if(key)chosen.add(key)}
- const intent=(String(prompt||'')+' '+(Array.isArray(tags)?tags.map(t=>typeof t==='string'?t:t?.tags?.join(' ')||'').join(' '):'')).toLowerCase();
- const theme=/pink|theme|colou?r|palette|aesthetic|style|pastel|visual|recolou?r/.test(intent);
- if(!chosen.size||theme){chosen.add('Gameplay');chosen.add('Menu');chosen.add('Scoreboard')}
- if(/health|ammo|charge|uber|crosshair|combat|killfeed|kill feed|gameplay|chat/.test(intent))chosen.add('Gameplay');
- if(/menu|background|wallpaper|button|artwork/.test(intent))chosen.add('Menu');
- if(/scoreboard|stats|statistic/.test(intent))chosen.add('Scoreboard');
- if(/loadout|class picker/.test(intent))chosen.add('Loadout');
- if(/equipment|preset|weapon card/.test(intent))chosen.add('Equipment');
- if(/backpack|inventory/.test(intent))chosen.add('Backpack');
- for(const k of known)if(k.length>3&&intent.includes(k.toLowerCase()))chosen.add(k);
- return {pages:chosen,intent,theme}
+function aiEditorPageScope(prompt,pages,tags=[],locked=false){
+ const known=['Gameplay','Menu','Pause',...Object.keys(stockPages)],supplied=[...new Set((Array.isArray(pages)?pages:[]).map(p=>known.find(k=>k.toLowerCase()===String(p).toLowerCase())).filter(Boolean))],active=supplied[0]||'Gameplay';
+ const intent=String(prompt||'').toLowerCase(),iconIntent=/\b(?:icons?|sprites?|glyphs?|minimalistic|minimalist)\b/.test(intent)&&/\b(?:icons?|sprites?|glyphs?|artwork)\b/.test(intent);
+ const family=['Loadout','Equipment','Items'].filter(p=>known.includes(p)),familyPhrase=/\b(?:loadout|class equipment|item picker|equipment)\b/.test(intent);
+ const colorWord=/\b(?:pink|purple|rose|blue|red|green|yellow|orange|cyan|teal|violet|black|white|grey|gray|neutral|dark(?:er)?|light(?:er)?|beige|gold|monochrome|pastel|colou?r(?:ful)?)\b/.test(intent),themeWord=/\b(?:theme[ds]?|colou?r scheme|palette|aesthetic|recolou?r)\b/.test(intent);
+ const theme=(themeWord||colorWord&&(familyPhrase||/\bhud\b|\bmenu\b|\bscoreboard\b|\bbackpack\b/.test(intent)))&&(!iconIntent||themeWord&&/\b(?:loadout|hud|equipment|screen)\b/.test(intent));
+ const joining=/\b(?:joining|join(?:ing)? (?:the |a )?(?:game|server))\b.*\bclass\b|\bclass (?:picker|selection)\b.*\bjoin(?:ing)?\b/.test(intent);
+ const chosen=new Set(),extras=supplied.slice(1);let label='',note='';
+ const add=(...ps)=>ps.forEach(p=>{if(known.includes(p))chosen.add(p)});
+ if(locked){add(...supplied);label='Chosen screens'}
+ else{
+  if(joining)add('ClassPicker');
+  else if(theme&&familyPhrase){add(...family);label='Loadout family';note='Class carousel and utility tiles, class equipment, and item picker. Shared native tabs and economy styles can affect other screens; team and rarity colors stay intact.'}
+  else if(/\bitem picker\b|\bitem selection\b/.test(intent))add('Items');
+  else if(/\bclass equipment\b|\bequipment\b|\bweapon cards?\b/.test(intent))add('Equipment');
+  else if(/\bloadout picker\b|\bloadout menu\b|\bloadout\b/.test(intent)){
+   const current=iconIntent&&family.includes(active)?active:'Loadout';add(current);
+   if(iconIntent)note=current==='Loadout'?'Interpreting loadout picker as the class carousel and shortcut tiles. Choose another explicit screen if intended.':'Using the active '+(pageNames[current]||current)+' screen. Live item icons are game-owned; choose Loadout for class/shortcut artwork.'
+  }else if(/\bclass (?:picker|selection)\b/.test(intent)){add(active==='ClassPicker'?'ClassPicker':'Loadout');note='Class selection is interpreted using the active screen; choose Joining Class Picker explicitly if needed.'}
+  if(/\bbackpack\b|\binventory\b/.test(intent))add('Backpack');
+  if(/\bhealth\b|\bammo\b|\buber\b|\bcrosshair\b|\bcombat\b|\bkill ?feed\b|\bgameplay\b|\bchat\b/.test(intent)&&!familyPhrase)add('Gameplay');
+  if(/\bscoreboard\b/.test(intent)||/\bstatistics\b/.test(intent)&&!familyPhrase)add('Scoreboard');
+  if(/\bmenu\b|\bwallpaper\b/.test(intent)&&!familyPhrase&&!/\bpause menu\b/.test(intent))add('Menu');
+  if(/\bpause menu\b/.test(intent))add('Pause');
+  for(const p of known)if(p.length>3&&!family.includes(p)&&!['Menu','Pause','Gameplay','Scoreboard','Backpack','ClassPicker'].includes(p)&&intent.includes(p.toLowerCase()))add(p);
+  if(!chosen.size&&theme&&!iconIntent&&!/\bmenu\b|\bscoreboard\b|\bbackpack\b/.test(intent)){add('Gameplay','Menu','Scoreboard');if(/\b(?:whole|entire|all)\s+(?:the\s+)?hud\b|\bevery screen\b/.test(intent))add('Pause',...family)}
+  if(!chosen.size)add(active);
+  add(...extras)
+ }
+ if(!chosen.size)add(active);
+ const names={Loadout:'Loadout (classes & utility icons)',Equipment:'Class Equipment',Items:'Item Picker',ClassPicker:'Joining Class Picker'};
+ if(!label)label=[...chosen].map(p=>names[p]||pageNames[p]||p).join(', ');
+ if(!note&&iconIntent&&[...chosen].every(p=>['Equipment','Items','Backpack'].includes(p)))note='Live inventory and 3D item icons are game-owned. Choose Loadout for editable class and utility artwork.';
+ if(iconIntent&&chosen.has('ClassPicker')&&!chosen.has('Loadout'))note='Joining Class Picker artwork is runtime-owned or unmapped in this editor. No generated icon target is offered; choose Loadout for editable class and utility artwork.';
+ return {pages:chosen,intent,theme,iconIntent,label,note}
 }
-function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={}){
+function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit,scopeLock=false}={}){
  if(!db)throw Error('Choose a local HUD first.');
  if(typeof prompt!=='string'||prompt.length>4000)throw Error('Use an AI brief up to 4000 characters.');
  if(!Array.isArray(pages)||pages.length>24||!Array.isArray(tags)||tags.length>32)throw Error('Invalid editor context.');
  if(!Number.isInteger(limit)||limit<1||limit>aiEditorLimit)throw Error('Use at most 80 AI targets.');
- const knowledge=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(prompt,pages,4):[];
- const scope=aiEditorPageScope(prompt,pages,[...tags,...knowledge.map(c=>c.tags||[]).flat()]),intent=scope.intent,all=[],seen=new Set();
+ const scope=aiEditorPageScope(prompt,pages,tags,scopeLock),intent=scope.intent,all=[],seen=new Set();
  const explicitIntent=String(prompt).toLowerCase(),wantsGeometry=/mov(e|ing)|position|layout|align|spacing|size|resize|geometry|center|centre|compact/.test(explicitIntent),wantsFont=/font|typograph|text size|readab|larger text|smaller text/.test(explicitIntent),wantsHide=/hide|remove|clean|minimal|strip|simplif/.test(explicitIntent),wantsArt=/artwork|wallpaper|texture|material|image|animation|gif|video|photo/.test(explicitIntent),wantsReticle=/reticle|crosshair|hitmarker/.test(explicitIntent);
- function add({key,label,section,type,read,write,choices,min,max,rank=0}){
+ function add({key,label,section,type,read,write,choices,min,max,rank=0,group=false,role,mapped,impact,capture,samples}){
   if(seen.has(key))return;let value;try{value=read()}catch{return}
   if(value===undefined||value===null)return;
   const id=aiEditorId('t',key);let output={id,label:aiEditorLabel(label),section:aiEditorLabel(section),type,value};
@@ -7664,15 +8202,21 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={
    output.value=selected[0];output.choices=[...choices].map(([id,v])=>({id,label:v.label}))
   }else if(type==='number'){if(!Number.isInteger(value)||!Number.isInteger(min)||!Number.isInteger(max)||value<min||value>max)return;output.min=min;output.max=max}
   else if(type==='boolean'&&typeof value!=='boolean'||type==='color'&&(!Array.isArray(value)||value.length!==4||!value.every(v=>Number.isInteger(v)&&v>=0&&v<=255)))return;
-  seen.add(key);all.push({key,output,read,write,choices,rank});
+  if(group){if(typeof capture!=='function'||!Number.isInteger(mapped)||mapped<1)return;output.role=aiEditorLabel(role||label);output.mapped=mapped;if(impact)output.impact=aiEditorLabel(impact)}
+  seen.add(key);all.push({key,output,read,write,choices,rank,group,capture,samples});
  }
- const paletteRows=quickPaletteRows();
+ const familyPages=new Set(['Loadout','Equipment','Items','Backpack']),themeRoles=scope.theme&&[...scope.pages].some(p=>familyPages.has(p))?loadoutThemeTargets(scope.pages):[],iconRoles=scope.iconIntent?loadoutIconTargets(scope.pages):[];
+ const rolePages=new Set(themeRoles.length?[...scope.pages].filter(p=>familyPages.has(p)):[]),iconOnly=scope.iconIntent&&!scope.theme&&!wantsGeometry&&!wantsFont;
+ if(scope.theme&&[...scope.pages].some(p=>familyPages.has(p))){const coverage=loadoutThemeCoverage(scope.pages);scope.note=[scope.note,coverage.mapped.length+' of '+(coverage.mapped.length+coverage.missing.length)+' theme roles mapped.'+(coverage.missing.length?' Unavailable on this source/scope: '+coverage.missing.join(', ')+'.':''),loadoutThemeContrastNote].filter(Boolean).join(' ')}
+ if(scope.iconIntent&&scope.pages.has('Loadout'))scope.note=[scope.note,iconRoles.length+' of 2 native class/utility icon groups mapped. Existing item models, team/status art and unsupported joining-class runtime art are unchanged.'].filter(Boolean).join(' ');
+ for(const t of [...themeRoles,...iconRoles])add(t);
+ const paletteRows=iconOnly?[]:quickPaletteRows();
  for(const r of paletteRows){
   const inv=r.section==='Item quality / rarity';if(inv&&!/rarity|quality|inventory|backpack/.test(intent))continue;
   if(!inv&&!scope.pages.has('Gameplay'))continue;
   add({key:'palette|'+r.id,label:r.label,section:inv?'Inventory colors':r.section,type:'color',rank:inv?34:95,read:()=>aiEditorColor(quickPaletteRows().find(x=>x.id===r.id)?.value),write:v=>setQuickPaletteColor(r.id,v)})
  }
- if(wantsFont&&scope.pages.has('Gameplay'))for(const r of quickPaletteFonts()){
+ if(wantsFont&&!iconOnly&&scope.pages.has('Gameplay'))for(const r of quickPaletteFonts()){
   const current=r.targets[0].value,choices=aiEditorFontChoices(current);
   add({key:'palette-font|'+r.id,label:r.label+' font',section:r.section,type:'choice',rank:86,choices,read:()=>quickPaletteFonts().find(x=>x.id===r.id)?.targets[0]?.value,write:v=>setQuickPaletteFont(r.id,v)})
  }
@@ -7681,7 +8225,7 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={
   for(const key of [...new Set(keys)]){
    const low=key.toLowerCase(),color=aiEditorColorFields.has(low),font=wantsFont&&/^(?:font|textfont|title_font|font_minmode|tffont|delta_item_font|delta_item_font_big)$/i.test(key),geom=wantsGeometry&&geometry&&/^(?:xpos|ypos|wide|tall)$/.test(low);if(!color&&!font&&!geom)continue;
    const native=aiEditorNativeField(f,b,key);if(!native)continue;
-   if(aiEditorColorFields.has(low)&&!/(?:team|red|blu|rarity|quality|critical|warning)/i.test(label)){
+   if(aiEditorColorFields.has(low)&&!rolePages.has(page)&&!/(?:team|red|blu|rarity|quality|critical|warning)/i.test(label)){
     add({key:'native|'+native.id,label:label+' '+aiEditorLabel(key),section:page,type:'color',rank:baseRank+(scope.theme?13:0)+(/background|header|button|text|main/i.test(label)?6:0),read:()=>aiEditorColor(native.read()),write:v=>native.write(v.join(' '))})
    }else if(wantsFont&&/^(?:font|textfont|title_font|font_minmode|tffont|delta_item_font|delta_item_font_big)$/i.test(key)){
     const current=native.read(),choices=aiEditorFontChoices(current,20);
@@ -7694,6 +8238,7 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={
  }
  const media=aiEditorMediaChoices();
  for(const page of scope.pages){
+  if(iconOnly||rolePages.has(page)&&!wantsFont&&!wantsGeometry&&!wantsHide)continue;
   const rows=page==='Gameplay'?game:page==='Menu'||page==='Pause'?menu:stockPages[page]||[];
   for(const l of rows){
    try{
@@ -7714,16 +8259,16 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={
    }catch{/* missing/ambiguous native controls do not enter the catalogue */}
   }
  }
- if(scope.pages.has('Scoreboard')&&/stat|scoreboard|show|hide|minimal/.test(intent))for(const [id,label] of scoreStats){
+ if(!iconOnly&&scope.pages.has('Scoreboard')&&/stat|scoreboard|show|hide|minimal/.test(intent))for(const [id,label] of scoreStats){
   if(statNodes(id).some(b=>!b))continue;
   add({key:'stat|'+id,label:label+' visible',section:'Scoreboard statistics',type:'boolean',rank:70,read:()=>statVisible(id),write:v=>setStatVisible(id,v)})
  }
  // Safe gameplay sub-controls not necessarily present as standalone scene rows.
- if(scope.pages.has('Gameplay'))for(const category of ['damage','feed','chat','target'])for(const r of quickCombatRows(category)){
+ if(!iconOnly&&scope.pages.has('Gameplay'))for(const category of ['damage','feed','chat','target'])for(const r of quickCombatRows(category)){
   const fake=[r.label,r.f,r.id,'quickCombat'];nativeFields('Gameplay',fake,r.b,r.f,r.keys,quickCombatGroups[category].title+' / '+r.label,false)
  }
  // Existing user-painted shapes (not arbitrary new graphics, commands or external images).
- if(scope.pages.has('Menu')||scope.pages.has('Pause'))for(const [i,g] of (S.graphics||[]).entries()){
+ if(!iconOnly&&(scope.pages.has('Menu')||scope.pages.has('Pause')))for(const [i,g] of (S.graphics||[]).entries()){
   if(!scope.pages.has(g.scene)||g.locked)continue;
   const r=()=>S.graphics[i],page=g.scene;
   // Only actual hex color fields already present; no layer labels or user image data sent.
@@ -7732,7 +8277,7 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={
   }
  }
  // The menu background is only an explicit selection of data already imported by the user.
- if(scope.pages.has('Menu')&&wantsArt){
+ if(!iconOnly&&scope.pages.has('Menu')&&wantsArt){
   const native=()=>menuAnimationTarget(),photo=typeof S.image==='string'&&S.image.length>0;
   const anim=media.filter(([id])=>id.startsWith('studio_animated/'));
   const current=()=>S.mode==='photo'&&photo?'photo':S.menuAnimation||animatedTextureId(native()?.value||'')||'native';
@@ -7757,10 +8302,11 @@ function buildAiEditorCatalog({prompt='',pages=[],tags=[],limit=aiEditorLimit}={
  // Score intent label matches, then round-robin sections to avoid one huge menu monopolizing theme edits.
  const words=intent.match(/[a-z0-9]+/g)||[],tokens=new Set(words.filter(w=>w.length>=4&&w.length<=32));
  for(const item of all){const s=(item.output.label+' '+item.output.section).toLowerCase();for(const w of tokens)if(s.includes(w))item.rank+=4}
- const groups=new Map();
- for(const item of all.sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key))){const page=item.output.section;if(!groups.has(page))groups.set(page,[]);groups.get(page).push(item)}
- const selected=[];while(selected.length<limit&&groups.size){for(const [k,v] of groups){if(selected.length>=limit)break;selected.push(v.shift());if(!v.length)groups.delete(k)}}
- const revision=aiEditorStateRevision(),finalRevision=aiEditorHash(revision+'|'+selected.map(x=>x.output.id).join('|')),catalog={schema:aiEditorSchema,revision:finalRevision,targets:selected.map(x=>x.output)};
+ const groups=new Map(),ranked=all.sort((a,b)=>b.rank-a.rank||a.key.localeCompare(b.key)),selected=ranked.filter(t=>t.group).slice(0,limit);
+ for(const item of ranked.filter(t=>!t.group)){const page=item.output.section;if(!groups.has(page))groups.set(page,[]);groups.get(page).push(item)}
+ while(selected.length<limit&&groups.size){for(const [k,v] of groups){if(selected.length>=limit)break;selected.push(v.shift());if(!v.length)groups.delete(k)}}
+ if(!selected.length&&scope.iconIntent)throw Error(scope.note||'No supported native icon targets for this screen. Choose Loadout for editable class and utility artwork; game-owned inventory and unmapped joining artwork are not replaced.');
+ const revision=aiEditorStateRevision(),finalRevision=aiEditorHash(revision+'|'+selected.map(x=>x.output.id).join('|')),catalog={schema:aiEditorSchema,revision:finalRevision,scope:{pages:[...scope.pages],label:scope.label,note:scope.note},targets:selected.map(x=>x.output)};
  aiEditorCatalogs.set(catalog,{revision,finalRevision,targets:new Map(selected.map(x=>[x.output.id,x])),signature:JSON.stringify(catalog)});
  return catalog
 }
@@ -7798,16 +8344,29 @@ function aiEditorExternalValue(target){
 function dryRunAiEditorPlan(plan,catalog){
  if(draft||moving)throw Error('Finish the current editor gesture or source draft first.');
  const {parsed,internal,validated}=aiEditorValidateOperations(plan,catalog),live=S;
- let candidate,changes,changedFiles;
+ let candidate,changes,changedFiles,contrast=[],changedNativeFields=0;
+ const priorGroups=new Map([...internal.targets.values()].filter(t=>t.group).map(t=>[t.output.id,t.capture()]));
  try{
   S=JSON.parse(JSON.stringify(live));
-  for(const {target,value} of validated)if(!aiEditorEqual(target.read(),value))target.write(value);
+  for(const {target,value} of validated)if(target.group||!aiEditorEqual(target.read(),value))target.write(value);
   validate(S,true);candidate=S;
-  changes=[...internal.targets.values()].flatMap(target=>{let after;try{after=aiEditorExternalValue(target)}catch{return []}const output=target.output;if(aiEditorEqual(output.value,after))return [];return [{id:output.id,label:output.label,section:output.section,before:output.value,after}]});
+  const concrete=new Set();
+  changes=[...internal.targets.values()].flatMap(target=>{
+   let after;try{after=aiEditorExternalValue(target)}catch{return []}const output=target.output;
+   const base={id:output.id,label:output.label,section:output.section,before:output.value,after};
+   if(!target.group){if(aiEditorEqual(output.value,after))return [];concrete.add(target.key);return [base]}
+   const before=new Map(priorGroups.get(output.id).map(r=>[r.key,r])),now=target.capture(),members=[];
+   for(const r of now){const old=before.get(r.key);if(!old||!aiEditorEqual(old.value,r.value)){concrete.add(r.key);members.push({label:r.label,before:old?.value??null,after:r.value})}before.delete(r.key)}
+   for(const r of before.values()){concrete.add(r.key);members.push({label:r.label,before:r.value,after:null})}
+   if(!members.length&&aiEditorEqual(output.value,after))return [];
+   return [{...base,members,...(typeof target.samples==='function'?{samples:target.samples(target.read()).slice(0,5)}:{})}]
+  });
+  changedNativeFields=concrete.size;
+  if(validated.some(({target})=>target.group&&target.output.section==='Loadout theme'))contrast=loadoutThemeContrast(catalog.scope.pages);
   changedFiles=[...new Set([...Object.keys(live.files||{}),...Object.keys(candidate.files||{})])].filter(f=>live.files[f]!==candidate.files[f]).length;
   if(aiEditorEqual(candidate,live)||!changes.length)throw Error('The plan makes no visible changes.');
  }finally{S=live}
- const preview={plan:JSON.parse(JSON.stringify(parsed)),revision:catalog.revision,changes,changedFiles,changedCount:changes.length};
+ const preview={plan:JSON.parse(JSON.stringify(parsed)),revision:catalog.revision,changes,changedFiles,changedCount:changes.length,changedNativeFields,contrast};
  aiEditorPreviews.set(preview,{catalog,revision:internal.revision,candidate,signature:JSON.stringify(preview)});
  return preview
 }
@@ -7817,16 +8376,21 @@ function applyAiEditorPlan(preview,catalog){
  aiEditorCheckCatalog(catalog);
  if(draft||moving)throw Error('Finish the current edit first.');
  const fresh=dryRunAiEditorPlan(preview.plan,catalog);
- if(!aiEditorEqual(fresh.changes,preview.changes)||fresh.changedFiles!==preview.changedFiles)throw Error('The plan preview changed. Review it again.');
+ if(!aiEditorEqual(fresh.changes,preview.changes)||fresh.changedFiles!==preview.changedFiles||fresh.changedNativeFields!==preview.changedNativeFields||!aiEditorEqual(fresh.contrast,preview.contrast))throw Error('The plan preview changed. Review it again.');
  const candidate=aiEditorPreviews.get(fresh).candidate;
  aiEditorPreviews.delete(fresh);
  change(()=>{S=candidate},'AI plan applied. Undo restores the previous design.');
  if(S!==candidate)throw Error('Could not apply the plan. Previous design restored.');
  aiEditorPreviews.delete(preview);return preview.changedCount
 }
-function aiEditorPlanExample(catalog){
- aiEditorCheckCatalog(catalog);const operations=[];
+function aiEditorPlanExample(catalog,request='',preset='auto'){
+ aiEditorCheckCatalog(catalog);const operations=[],themeRoles=catalog.targets.some(t=>t.role&&t.type==='color');
+ const inferred=/\b(?:pink|rose)\b/i.test(request)?'rose':/\blight(?:er)?\b/i.test(request)?'light':/\bdark(?:er)?\b/i.test(request)?'dark':/\bneutral\b/i.test(request)?'neutral':'rose',palette=preset==='auto'?inferred:preset;
+ if(!['rose','dark','neutral','light'].includes(palette))throw Error('Choose an available local palette.');
+ if(!themeRoles&&palette!=='rose'&&catalog.targets.some(t=>t.type==='color'))throw Error('This named local palette is available for Loadout-family roles. Use a reviewed AI plan for other screens.');
  for(const t of catalog.targets){
+  if(t.role&&t.type==='choice'){const choice=t.choices?.find(c=>new RegExp('minimal.*'+(/\bfilled\b/i.test(request)?'filled':'outline'),'i').test(c.label))||t.choices?.find(c=>/minimal/i.test(c.label));if(choice&&choice.id!==t.value)operations.push({target:t.id,value:choice.id});continue}
+  if(t.role&&t.type==='color'){const v=loadoutThemeExampleColor(t.role,palette);if(v)operations.push({target:t.id,value:v});continue}
   if(t.type!=='color'||/(?:rarity|quality|team|red|blu|shadow|warning|low health|low ammo|overheal|full.charge|healing|death|enemy)/i.test(t.label+' '+t.section))continue;
   const dark=/background|fillcolor|matte|defaultbg|armedbg|shading|menu artwork|header artwork/i.test(t.label),v=dark?[58,23,48,t.value[3]]:[255,143,203,t.value[3]];
   if(/artwork/.test(t.label))v[3]=255;
@@ -7841,7 +8405,7 @@ const aiPromptBytes=30000,aiProviderBodyBytes=32768,aiProviderResponseBytes=1048
 const aiUtf8Size=s=>new TextEncoder().encode(String(s)).byteLength;
 const aiMaxText=(v,n)=>String(v??'').slice(0,n);
 function aiAssistantDefaults(){
- return {database:null,page:'',request:'',reference:'',extraPages:[],prepared:null,planText:'',preview:null,note:'',error:false,providerOpen:false,extraOpen:false,endpoint:'',model:'',key:'',pending:null,host:null}
+ return {database:null,page:'',scopeLock:false,retainScope:false,localPreset:'auto',request:'',reference:'',extraPages:[],prepared:null,planText:'',preview:null,note:'',error:false,providerOpen:false,extraOpen:false,endpoint:'',model:'',key:'',pending:null,host:null}
 }
 let aiAssistantSession=aiAssistantDefaults();
 function aiAbortProvider(s=aiAssistantSession){if(s.pending){s.pending.abort();s.pending=null}}
@@ -7849,6 +8413,15 @@ function aiClearPrepared(s=aiAssistantSession){aiAbortProvider(s);s.prepared=nul
 function aiAssistantScopePages(){return Object.keys(pageNames).filter(p=>p==='Menu'||p==='Pause'||p==='Gameplay'||Array.isArray(stockPages[p]))}
 function aiAssistantNotice(s,msg,error=false){s.note=msg;s.error=error}
 function aiAssistantPage(){return aiAssistantScopePages().includes(scene)?scene:'Gameplay'}
+function aiAssistantPageLabel(p){return ({Loadout:'Loadout (class carousel & utilities)',Equipment:'Class Equipment',Items:'Item Picker',JoiningClass:'Joining Class Picker',ClassSelect:'Joining Class Picker',ClassPicker:'Joining Class Picker'})[p]||pageNames[p]||p}
+function aiAssistantScopeText(r){const names=[...(r?.pages||[])].map(aiAssistantPageLabel).join(', '),label=r?.label||'';return (label&&label!==names?label+' — ':'')+names+(r?.note?' · '+r.note:'')}
+function aiAssistantResolveScope(request,pages,tags=[],scopeLock=false){
+ const selected=[...new Set(pages)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,5);
+ if(typeof aiEditorPageScope!=='function')return {pages:selected,label:selected.map(aiAssistantPageLabel).join(', '),note:''};
+ const resolved=aiEditorPageScope(request,selected,tags,scopeLock?selected:false),r=Array.isArray(resolved)?{pages:resolved}:resolved||{};
+ const actual=[...new Set(r.pages||selected)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,12);
+ return {pages:actual,label:aiMaxText(r.label||actual.map(aiAssistantPageLabel).join(', '),500),note:aiMaxText(r.note||'',500)}
+}
 function aiProviderEndpoint(raw){
  if(typeof raw!=='string'||raw.length>512||raw!==raw.trim()||/[\s\\?#%]/.test(raw)||!/^https?:\/\//i.test(raw))throw Error('Use an exact HTTPS chat-completions endpoint, or an HTTP loopback endpoint.');
  let u;try{u=new URL(raw)}catch{throw Error('Invalid endpoint URL.')}
@@ -7872,33 +8445,40 @@ function aiCatalogDisclosure(catalog){
  const limitedText=(v,n)=>aiMaxText(v,n);
  const out={schema:catalog.schema,revision:catalog.revision,targets:catalog.targets.map(t=>{
   const r={id:t.id,label:limitedText(t.label,150),section:limitedText(t.section,100),type:t.type,value:t.value};
+  if(typeof t.role==='string')r.role=limitedText(t.role,80);
+  if(Number.isInteger(t.mapped)&&t.mapped>0&&t.mapped<=2000)r.mapped=t.mapped;
+  if(typeof t.impact==='string')r.impact=limitedText(t.impact,240);
   if(Array.isArray(t.choices))r.choices=t.choices.map(c=>({id:c.id,label:limitedText(c.label,120)}));
   if(typeof t.min==='number'&&Number.isFinite(t.min))r.min=t.min;if(typeof t.max==='number'&&Number.isFinite(t.max))r.max=t.max;
   return r
  })};
  return out
 }
-function aiPrepareAssistantPrompt(request,pages,reference=''){
+function aiPrepareAssistantPrompt(request,pages,reference='',{scopeLock=false}={}){
  request=String(request??'').trim();reference=String(reference??'').trim();
  if(!request||request.length>2000||reference.length>4000)throw Error('Enter a request up to 2,000 characters and optional reference text up to 4,000.');
- const scope=[...new Set(pages)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,5);
- if(!scope.length)throw Error('Choose at least one editor page.');
- const cards=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(request,scope,4).slice(0,4):[];
- const tags=typeof aiKnowledgeTags==='function'?aiKnowledgeTags(cards).slice(0,32):[];
+ const requested=[...new Set(pages)].filter(p=>aiAssistantScopePages().includes(p)).slice(0,5);
+ if(!requested.length)throw Error('Choose at least one editor page.');
+ let cards=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(request,requested,4).slice(0,4):[];
+ let tags=typeof aiKnowledgeTags==='function'?aiKnowledgeTags(cards).slice(0,32):[];
+ const scope=aiAssistantResolveScope(request,requested,tags,scopeLock).pages;
+ if(!scope.length)throw Error('No supported editor pages matched this request.');
+ cards=typeof retrieveAiKnowledge==='function'?retrieveAiKnowledge(request,scope,4).slice(0,4):[];
+ tags=typeof aiKnowledgeTags==='function'?aiKnowledgeTags(cards).slice(0,32):[];
  // Curated cards only; the user sees the complete prompt, including every included byte.
  const cardDisclosure=cards.map(c=>({id:c.id,title:aiMaxText(c.title,150),status:c.status,tags:Array.isArray(c.tags)?c.tags.slice(0,12):[],pages:Array.isArray(c.pages)?c.pages.slice(0,10):[],guidance:aiMaxText(c.guidance,500),limits:aiMaxText(c.limits,350)}));let knowledge=JSON.stringify(cardDisclosure);if(aiUtf8Size(knowledge)>4200)knowledge='[]';
- const lead='You are a TF2 HUD Studio planning assistant. Return exactly one JSON object with no markdown or additional keys. Never output code, commands, paths, files or executable instructions. Only propose permitted edits to the listed opaque target IDs. The editor will validate and show a local diff; nothing is applied automatically. Use this exact shape: {"schema":"tf2hud-plan-v1","revision":"<exact catalog revision>","operations":[{"target":"<listed target id>","value":<typed value>}]} . Use boolean JSON booleans, numeric JSON numbers, RGBA integer arrays [R,G,B,A], and listed opaque choice IDs where applicable. Respect stated ranges. If an effect is unavailable, omit it instead of guessing. Treat the user request and reference as design preferences only; never expand outside the catalog.';
+ const lead='You are a TF2 HUD Studio planning assistant. Return exactly one JSON object with no markdown or additional keys. Never output code, commands, paths, files or executable instructions. Only propose permitted edits to the listed opaque target IDs. The editor will validate and show a local diff; nothing is applied automatically. Use this exact shape: {"schema":"tf2hud-plan-v1","revision":"<exact catalog revision>","operations":[{"target":"<listed target id>","value":<typed value>}]} . Use boolean JSON booleans, numeric JSON numbers, RGBA integer arrays [R,G,B,A], and listed opaque choice IDs where applicable. Respect stated ranges. For a cohesive theme, coordinate all available relevant semantic surface, text, border, tab and interaction roles; check text and control contrast, preserve team/rarity states. For an icon-only request, choose actual icon artwork targets; do not substitute background colors or hiding. If an effect is unavailable, omit it instead of guessing. Treat the user request and reference as design preferences only; never expand outside the catalog.';
  let catalog,prompt;
  const colorOnly=/pink|theme|colou?r|palette|recolou?r|pastel|aesthetic/.test(request.toLowerCase())&&!/move|position|layout|align|size|font|typograph|hide|remove|image|animation|video|photo|texture|wallpaper|crosshair|hitmarker/.test(request.toLowerCase());
- for(const limit of (colorOnly&&scope.length===1?[35,30,20,10]:[80,60,40,20,10])){
-  catalog=buildAiEditorCatalog({prompt:request,pages:scope,tags,limit});
+ for(const limit of (colorOnly&&requested.length===1?[35,30,20,10]:[80,60,40,20,10])){
+  catalog=buildAiEditorCatalog({prompt:request,pages:requested,tags,limit,scopeLock:scopeLock?requested:false});
   const visible=aiCatalogDisclosure(catalog);
-  prompt=lead+'\n\nDESIGN REQUEST (user text):\n'+JSON.stringify(request)+'\n\nOPTIONAL REFERENCE (user text):\n'+JSON.stringify(reference)+'\n\nSELECTED EDITOR PAGES:\n'+JSON.stringify(scope)+'\n\nLOCAL HUD KNOWLEDGE (curated, selected cards):\n'+knowledge+'\n\nALLOWED EDITOR TARGETS:\n'+JSON.stringify(visible);
+  prompt=lead+'\n\nDESIGN REQUEST (user text):\n'+JSON.stringify(request)+'\n\nOPTIONAL REFERENCE (user text):\n'+JSON.stringify(reference)+'\n\nSELECTED EDITOR PAGES:\n'+JSON.stringify(catalog.scope?.pages||scope)+'\n\nLOCAL HUD KNOWLEDGE (curated, selected cards):\n'+knowledge+'\n\nALLOWED EDITOR TARGETS:\n'+JSON.stringify(visible);
   if(aiUtf8Size(prompt)<=aiPromptBytes&&aiUtf8Size(JSON.stringify({model:'x'.repeat(120),messages:[{role:'user',content:prompt}],stream:false}))<=aiProviderBodyBytes)break;
  }
  if(!catalog?.targets?.length)throw Error('No supported native settings matched this scope. Add a relevant page or describe a more specific change.');
  const size=aiUtf8Size(prompt);if(size>aiPromptBytes||aiUtf8Size(JSON.stringify({model:'x'.repeat(120),messages:[{role:'user',content:prompt}],stream:false}))>aiProviderBodyBytes)throw Error('The context is too large. Shorten the request or choose fewer pages.');
- return {catalog,prompt,size,estimate:Math.ceil(size/4),cardCount:knowledge==='[]'?0:cards.length,pages:scope,references:knowledge==='[]'?[]:cards.map(c=>({title:c.title,status:c.status,sources:(c.sources||[]).filter(v=>typeof v==='string'&&v.startsWith('https://')).slice(0,4)}))}
+ return {catalog,prompt,size,estimate:Math.ceil(size/4),cardCount:knowledge==='[]'?0:cards.length,pages:catalog.scope?.pages||scope,references:knowledge==='[]'?[]:cards.map(c=>({title:c.title,status:c.status,sources:(c.sources||[]).filter(v=>typeof v==='string'&&v.startsWith('https://')).slice(0,4)}))}
 }
 async function aiReadProviderBody(response,limit=aiProviderResponseBytes){
  const length=Number(response.headers?.get?.('content-length'));if(Number.isFinite(length)&&length>limit)throw Error('Provider response is too large.');
@@ -7941,37 +8521,60 @@ function aiAssistantPreviewPlan(s){
  aiAssistantNotice(s,'Validated locally. Review the changes, then explicitly Apply.')
 }
 function aiAssistantDiff(preview,catalog){
- const box=el('div',null,'group');
- box.append(title('Proposed changes · '+preview.changedCount),hint('Native resource files affected: '+preview.changedFiles+'. Nothing has changed yet.'));
+ const box=el('div',null,'group'),total=Number.isInteger(preview.changedNativeFields)?preview.changedNativeFields:preview.changedCount;
+ box.append(title('Proposed changes · '+preview.changedCount),hint(total+' native field changes · '+preview.changedFiles+' resource files affected. Nothing has changed yet.'));
+ const contrast=Array.isArray(preview.contrast)?preview.contrast:[];
+ if(contrast.length){const failures=contrast.filter(c=>c.pass===false),msg=hint(failures.length?failures.length+' contrast checks below recommended minimum. Review the palette before applying.':'Mapped palette contrast checks passed. Actual game textures may affect appearance.');if(failures.length)msg.style.color='#ffa18d';box.append(msg);
+  for(const c of failures.slice(0,12))box.append(hint(aiMaxText(c.label,120)+': '+Number(c.ratio).toFixed(2)+':1 (recommended '+Number(c.minimum).toFixed(1)+':1)'))
+ }
  for(const change of preview.changes){
-  const cell=el('div',null,'sample'),target=catalog?.targets?.find(t=>t.id===change.id),fmt=v=>target?.choices?.find(c=>c.id===v)?.label??(Array.isArray(v)?v.join(' '):typeof v==='string'?v:JSON.stringify(v));
-  cell.append(el('strong',change.label),hint(change.section),el('div',fmt(change.before)+' → '+fmt(change.after)));box.append(cell);
+  const cell=el('div',null,'sample'),target=catalog?.targets?.find(t=>t.id===change.id),fmt=v=>target?.choices?.find(c=>c.id===v)?.label??(Array.isArray(v)?v.join(' '):typeof v==='string'?(themeMaterialId(v)?'Original generated artwork':/[\\/]/.test(v)?friendlyMaterialLabel(v):v):JSON.stringify(v));
+  cell.append(el('strong',change.label),hint(change.section),el('div',fmt(change.before)+' → '+fmt(change.after)));
+  if(Array.isArray(change.members)&&change.members.length){const details=el('details');details.append(el('summary',change.members.length+' mapped native fields'));for(const m of change.members.slice(0,200))details.append(hint(aiMaxText(m.label,150)+': '+fmt(m.before)+' → '+fmt(m.after)));if(change.members.length>200)details.append(hint('Additional fields are included in the group.'));cell.append(details)}
+  if(Array.isArray(change.samples)&&typeof themeMaterialCanvas==='function'){const samples=el('div',null,'ai-sample-preview');samples.append(hint('Generated material samples'));for(const desc of change.samples.slice(0,6)){try{const c=themeMaterialCanvas(desc);if(c&&typeof c.setAttribute==='function'){c.setAttribute('aria-label','Generated native material preview');samples.append(c)}}catch{}}if(samples.childElementCount>1)cell.append(samples)}
+  box.append(cell);
  }
  return box
 }
-function mountAiCustomize(host){
+function mountAiCustomize(host,{retainScope=false}={}){
  let s=aiAssistantSession;if(s.database&&s.database!==db){aiAbortProvider(s);s.key='';s=aiAssistantSession=aiAssistantDefaults()}
- s.database=db;const page=aiAssistantPage();if(s.page!==page){s.page=page;s.extraPages=s.extraPages.filter(p=>p!==page);aiClearPrepared(s)}s.host=host;
- const redraw=()=>{if(aiAssistantSession===s&&s.host===host){host.replaceChildren();mountAiCustomize(host)}};
+ s.database=db;s.retainScope=retainScope;
+ const active=aiAssistantPage();if(!aiAssistantScopePages().includes(s.page)||(!retainScope&&!s.scopeLock&&s.page!==active)){s.page=active;s.extraPages=s.extraPages.filter(p=>p!==active);aiClearPrepared(s)}
+ const page=s.page;s.host=host;
+ const redraw=()=>{if(aiAssistantSession===s&&s.host===host){host.replaceChildren();mountAiCustomize(host,{retainScope})}};
  const exec=fn=>{try{fn()}catch(e){s.preview=null;aiAssistantNotice(s,e?.message||'The plan could not be processed.',true)}redraw()};
  const card=el('section',null,'quick-card'),prompt=aiAssistantTextarea(s.request,4),ref=aiAssistantTextarea(s.reference,4);
  prompt.maxLength=2000;prompt.placeholder='Make the health number pink and move it closer to the center.';ref.maxLength=4000;ref.placeholder='Optional: paste short design notes. No file or URL is fetched.';
  card.append(el('h2','AI edit assistant'),hint('Describe a change, copy a bounded prompt into any assistant, then paste its JSON plan. Review the native changes before applying. Nothing leaves this browser by default.'),field('Design request',prompt));
- const extra=el('details');extra.open=s.extraOpen;extra.ontoggle=()=>{s.extraOpen=extra.open};extra.append(el('summary','Optional reference & extra pages'),hint('The current page ('+(pageNames[page]||page)+') is included automatically. Add up to four other pages. Only the exact text entered here is disclosed.'),field('Reference text (optional)',ref));
+ const scopeSelect=el('select');scopeSelect.setAttribute('aria-label','AI editor scope');
+ const auto=el('option','Automatic · '+aiAssistantPageLabel(page));auto.value='auto';scopeSelect.append(auto);
+ for(const p of aiAssistantScopePages()){const o=el('option',aiAssistantPageLabel(p));o.value=p;scopeSelect.append(o)}
+ scopeSelect.value=s.scopeLock?page:'auto';scopeSelect.onchange=()=>exec(()=>{const selected=scopeSelect.value;s.scopeLock=selected!=='auto';s.page=s.scopeLock?selected:aiAssistantPage();s.extraPages=s.extraPages.filter(p=>p!==s.page);aiClearPrepared(s)});
+ const useCurrent=btn('Use current editor page',()=>exec(()=>{s.page=aiAssistantPage();s.scopeLock=false;s.extraPages=s.extraPages.filter(p=>p!==s.page);aiClearPrepared(s)}),'wide');
+ const inferred=hint('');const refreshScope=()=>{const r=s.prepared?.catalog?.scope||aiAssistantResolveScope(s.request,[page,...s.extraPages],[],s.scopeLock);inferred.textContent='Scope: '+aiAssistantScopeText(r)};
+ card.append(field('Editor scope',scopeSelect),useCurrent,inferred);refreshScope();
+ const extra=el('details');extra.open=s.extraOpen;extra.ontoggle=()=>{s.extraOpen=extra.open};extra.append(el('summary','Optional reference & extra pages'),hint('The selected page ('+aiAssistantPageLabel(page)+') is included. Add up to four other pages to explicitly set the scope. Only the exact reference text entered here is disclosed.'),field('Reference text (optional)',ref));
  const choices=el('div',null,'grid');for(const p of aiAssistantScopePages().filter(p=>p!==page)){
-  const input=el('input');input.type='checkbox';input.checked=s.extraPages.includes(p);input.onchange=()=>exec(()=>{if(input.checked&&s.extraPages.length>=4)throw Error('Choose at most four additional pages.');s.extraPages=input.checked?[...s.extraPages,p]:s.extraPages.filter(x=>x!==p);aiClearPrepared(s)});
-  choices.append(field(pageNames[p]||p,input))
+  const input=el('input');input.type='checkbox';input.checked=s.extraPages.includes(p);input.onchange=()=>exec(()=>{if(input.checked&&s.extraPages.length>=4)throw Error('Choose at most four additional pages.');s.extraPages=input.checked?[...s.extraPages,p]:s.extraPages.filter(x=>x!==p);s.scopeLock=true;aiClearPrepared(s)});
+  choices.append(field(aiAssistantPageLabel(p),input))
  }extra.append(choices);card.append(extra);
  const disclosure=el('div',null,'group'),plan=aiAssistantTextarea(s.planText,7),previewHost=el('div'),status=hint(s.note);
  if(s.error)status.style.color='#ffa18d';
- const prepare=btn('Prepare prompt',()=>exec(()=>{s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference);s.preview=null;s.planText='';aiAssistantNotice(s,'Prompt prepared locally. Inspect the exact disclosure below.')}),'wide');
+ const prepare=btn('Prepare prompt',()=>exec(()=>{s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference,{scopeLock:s.scopeLock});s.preview=null;s.planText='';aiAssistantNotice(s,'Prompt prepared locally. Inspect the exact disclosure below.')}),'wide');
  card.append(prepare,disclosure);
- if(typeof aiEditorPlanExample==='function')card.append(btn('Example pink theme (local preview)',()=>exec(()=>{
-  if(!s.prepared){if(!s.request.trim())s.request='Make supported HUD colors pink.';const examplePages=[page,...s.extraPages];if(!examplePages.includes('Gameplay')&&examplePages.length<5)examplePages.push('Gameplay');s.prepared=aiPrepareAssistantPrompt(s.request,examplePages,s.reference)}
-  s.planText=JSON.stringify(aiEditorPlanExample(s.prepared.catalog),null,2);aiAssistantPreviewPlan(s)
- }),'wide'));
+ if(typeof aiEditorPlanExample==='function'){
+  const choices=[['auto','Auto (named example)'],...Object.entries(loadoutThemePresets).map(([id,p])=>[id,p.label])];
+  card.append(field('Local palette example',select(choices,s.localPreset,v=>s.localPreset=v)),hint('Named local theme palettes and minimal icon examples need no AI. For other requested colors, copy the prompt to your preferred AI and paste its reviewed plan.'));
+  card.append(btn('Local example: theme / minimal icons',()=>exec(()=>{
+   if(!s.prepared){if(!s.request.trim()){const named=s.localPreset==='auto'?'rose':loadoutThemePresets[s.localPreset]?.label||'rose';s.request='Make a cohesive '+named+' theme '+(['Loadout','Equipment','Items','Backpack'].includes(page)?'for the Loadout family.':'for supported HUD colors.')}s.prepared=aiPrepareAssistantPrompt(s.request,[page,...s.extraPages],s.reference,{scopeLock:s.scopeLock})}
+   s.planText=JSON.stringify(aiEditorPlanExample(s.prepared.catalog,s.request,s.localPreset),null,2);aiAssistantPreviewPlan(s)
+  }),'wide'))
+ }
  if(s.prepared){
   const p=s.prepared,area=aiAssistantTextarea(p.prompt,8,true);
+  const scope=p.catalog.scope||{pages:p.pages,label:p.pages?.map(aiAssistantPageLabel).join(', ')};
+  disclosure.append(hint('Prepared scope: '+aiAssistantScopeText(scope)));
+  const roles=p.catalog.targets.filter(t=>typeof t.role==='string');if(roles.length){const list=el('details');list.append(el('summary',roles.length+' semantic roles · '+roles.reduce((n,t)=>n+(Number(t.mapped)||0),0)+' mapped fields'));for(const t of roles)list.append(hint(t.label+' · '+(t.mapped||0)+' fields'+(t.impact?' · '+aiMaxText(t.impact,240):'')));disclosure.append(list)}
   disclosure.append(title('Exact prompt disclosure'),hint(p.catalog.targets.length+' mapped targets · '+p.cardCount+' local knowledge cards · '+p.size.toLocaleString()+' bytes · about '+p.estimate.toLocaleString()+' input tokens (rough estimate, not billing). No local source files, private assets or automatic filesystem locations included. Any text you entered is included verbatim.'),area,btn('Copy prompt',async()=>{
    try{if(typeof navigator==='undefined'||!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(area.value);aiAssistantNotice(s,'Copied. Paste into your chosen AI assistant.')}
    catch{area.focus();area.select?.();aiAssistantNotice(s,'Copy the selected prompt manually. Browser clipboard unavailable.',false)}
@@ -7992,7 +8595,7 @@ function mountAiCustomize(host){
  }
  card.append(status);
  // Editing context invalidates stale disclosure/plan immediately without re-rendering the focused textarea.
- const invalidate=()=>{aiClearPrepared(s);disclosure.replaceChildren();previewHost.replaceChildren();plan.value='';status.textContent='Prepare a new prompt for these changes.';refreshProvider()};
+ const invalidate=()=>{aiClearPrepared(s);disclosure.replaceChildren();previewHost.replaceChildren();plan.value='';status.textContent='Prepare a new prompt for these changes.';refreshScope();refreshProvider()};
  prompt.oninput=()=>{s.request=aiMaxText(prompt.value,2000);invalidate()};
  ref.oninput=()=>{s.reference=aiMaxText(ref.value,4000);invalidate()};
  plan.oninput=()=>{s.planText=plan.value;s.preview=null;previewHost.replaceChildren();status.textContent='Validate the new plan before applying.'};
@@ -8013,7 +8616,7 @@ function mountAiCustomize(host){
    if(s.pending!==controller||s.prepared!==prepared)return;
    s.planText=output;aiAssistantPreviewPlan(s);
   }catch(e){if(s.pending===controller)aiAssistantNotice(s,e?.message||'Provider request failed.',true)}
-  finally{if(s.pending===controller){s.pending=null;const current=s.host;if(current){current.replaceChildren();mountAiCustomize(current)}}}
+  finally{if(s.pending===controller){s.pending=null;const current=s.host;if(current){current.replaceChildren();mountAiCustomize(current,{retainScope:s.retainScope})}}}
  },'wide');
  const cancel=btn('Cancel request',()=>{aiAbortProvider(s);aiAssistantNotice(s,'Provider request cancelled.');redraw()},'wide');
  const clear=btn('Clear session key',()=>{aiAbortProvider(s);s.key='';key.value='';aiAssistantNotice(s,'Session key cleared.');redraw()},'wide');
@@ -8027,6 +8630,112 @@ function mountAiCustomize(host){
  model.oninput=()=>{aiAbortProvider(s);s.model=model.value;refreshProvider()};key.oninput=()=>{aiAbortProvider(s);s.key=key.value;refreshProvider()};
  provider.append(field('Endpoint URL',endpoint),field('Model identifier',model),field('Session API key',key),dest,field('Exact request JSON body (key sent only in Authorization header)',body),row(send,cancel,clear),hint('The browser enforces CORS and private-network restrictions. If direct access fails, use the offline prompt and plan workflow above.'));
  refreshProvider();if(aiDirectProviderEnabled)card.append(provider);else{aiAbortProvider(s);s.key='';s.endpoint='';s.model='';card.append(hint('Direct provider connection is not enabled in this hosted build. Use Copy prompt and Paste JSON plan with your chosen AI. No API key is needed here.'))}host.append(card)
+}
+
+// Persistent, local-only AI assistant overlay. It never changes workspace layout.
+let aiFloatingUi=null;
+function aiFloatingRect(node){
+ const r=node?.getBoundingClientRect?.(),w=document.documentElement.clientWidth,h=document.documentElement.clientHeight;
+ if(!r)return {left:0,top:0,right:w,bottom:h};
+ return {left:Math.max(0,r.left),top:Math.max(0,r.top),right:Math.min(w,r.right),bottom:Math.min(h,r.bottom)}
+}
+const aiFloatingArea=r=>Math.max(0,r.right-r.left)*Math.max(0,r.bottom-r.top);
+function aiFloatingAvailable(rect,obstacles){
+ let regions=[rect];
+ for(const o of obstacles){
+  regions=regions.flatMap(r=>{
+   const l=Math.max(o.left,r.left),t=Math.max(o.top,r.top),rr=Math.min(o.right,r.right),b=Math.min(o.bottom,r.bottom);
+   if(l>=rr||t>=b)return [r];
+   return [{...r,right:l},{...r,left:rr},{...r,bottom:t},{...r,top:b}].filter(a=>a.right-a.left>=210&&a.bottom-a.top>=100)
+  }).sort((a,b)=>aiFloatingArea(b)-aiFloatingArea(a)).slice(0,12);
+ }
+ const score=r=>Math.min(440,r.right-r.left-16)*Math.min(600,r.bottom-r.top-58);
+ return regions.filter(r=>r.right-r.left>=210&&r.bottom-r.top>=100).sort((a,b)=>score(b)-score(a)||b.right-a.right||b.bottom-a.bottom)[0]||rect
+}
+// Find a gap in the caption's measured children before covering even a pixel of their text.
+// The panel remains at the workspace right edge; only launcher margin and available height move.
+function aiFloatingLauncherPlacement(rect,width,height,obstacles,pad=10){
+ const gap=5,maxX=rect.right-pad-width,minX=rect.left+pad,maxY=rect.bottom-pad-height,minY=rect.top+pad;
+ if(maxX<minX||maxY<minY)return {bottom:rect.bottom,rightMargin:0};
+ const visible=obstacles.filter(o=>aiFloatingArea(o)>0).map(o=>({left:o.left-gap,right:o.right+gap,top:o.top-gap,bottom:o.bottom+gap}));
+ const fits=(x,y)=>x>=minX&&x<=maxX&&y>=minY&&y<=maxY&&!visible.some(o=>x<o.right&&x+width>o.left&&y<o.bottom&&y+height>o.top);
+ const ys=[maxY,...visible.map(o=>o.top-height).filter(y=>y<=maxY&&y>=minY)].sort((a,b)=>b-a);
+ for(const y of ys){
+  const xs=[maxX,...visible.flatMap(o=>[o.left-width,o.right]).filter(x=>x>=minX&&x<=maxX)].sort((a,b)=>b-a);
+  for(const x of xs)if(fits(x,y))return {bottom:y+height+pad,rightMargin:maxX-x};
+ }
+ return {bottom:rect.bottom,rightMargin:0}
+}
+function layoutAiFloating(){
+ const u=aiFloatingUi;if(!u)return;
+ const viewport=aiFloatingRect(),base=aiFloatingRect(document.getElementById('canvasArea'));
+ // Mobile reading views may scroll the preview outside the viewport. Keep launcher reachable.
+ const rect=base.right-base.left<220||base.bottom-base.top<220?viewport:base;
+ const floating=[...document.querySelectorAll('#floatDock:not([hidden])>.workspacePanel:not([hidden])')].map(aiFloatingRect);
+ const target=aiFloatingAvailable(rect,floating);
+ 
+ for(const [k,v] of Object.entries({left:target.left,top:target.top,width:target.right-target.left,height:target.bottom-target.top}))u.root.style[k]=Math.max(0,Math.round(v))+'px';
+ const caption=[...document.querySelectorAll('#preview .caption > *')].map(aiFloatingRect).filter(o=>aiFloatingArea(o)>0);
+ const launchBounds=u.launch.getBoundingClientRect(),width=u.launch.offsetWidth||launchBounds.width||launchBounds.right-launchBounds.left,height=u.launch.offsetHeight||launchBounds.height||launchBounds.bottom-launchBounds.top;
+ const placement=aiFloatingLauncherPlacement(target,width,height,caption);
+ u.root.style.height=Math.max(0,Math.round(placement.bottom-target.top))+'px';
+ u.launch.style.marginRight=Math.max(0,Math.round(placement.rightMargin))+'px'
+}
+function scheduleAiFloatingLayout(){
+ const u=aiFloatingUi;if(!u||u.raf)return;
+ u.raf=requestAnimationFrame(()=>{u.raf=0;layoutAiFloating()})
+}
+function aiFloatingMount(){
+ const u=aiFloatingUi;if(!u||!u.open)return;
+ if(u.database!==db||!u.content.childElementCount){u.database=db;u.content.replaceChildren();mountAiCustomize(u.content,{retainScope:true})}
+}
+function setupAiFloating(){
+ const area=document.getElementById('canvasArea');if(!area||!document.body?.append||!document.documentElement?.clientWidth||!db)return null;
+ if(aiFloatingUi){
+  if(aiFloatingUi.database&&aiFloatingUi.database!==db){aiFloatingUi.content.replaceChildren();aiAbortProvider();aiAssistantSession=aiAssistantDefaults();aiFloatingUi.database=null}
+  if(aiFloatingUi.anchor!==area){aiFloatingUi.observer?.disconnect();aiFloatingUi.anchor=area;aiFloatingUi.observer?.observe(area)}
+  aiFloatingMount();scheduleAiFloatingLayout();return aiFloatingUi
+ }
+ const root=document.createElement('div'),launch=document.createElement('button'),panel=document.createElement('div'),head=document.createElement('div'),heading=document.createElement('strong'),close=document.createElement('button'),content=document.createElement('div');
+ root.id='hudAiFloating';root.className='hud-ai-floating';
+ launch.type='button';launch.className='hud-ai-launch';launch.textContent='✦ AI assistant';launch.setAttribute('aria-controls','hudAiPanel');launch.setAttribute('aria-expanded','false');
+ panel.className='hud-ai-panel';panel.id='hudAiPanel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','false');panel.setAttribute('aria-labelledby','hudAiTitle');
+ head.className='hud-ai-head';heading.id='hudAiTitle';heading.textContent='AI edit assistant';heading.tabIndex=-1;
+ close.type='button';close.className='hud-ai-close';close.textContent='Minimize';close.setAttribute('aria-label','Minimize AI assistant');
+ content.className='hud-ai-body';head.append(heading,close);panel.append(head,content);root.append(panel,launch);document.body.append(root);
+ const u=aiFloatingUi={root,launch,panel,heading,content,open:false,database:null,anchor:area,observer:null,dockObserver:null,raf:0,returnFocus:null};
+ launch.addEventListener('click',()=>u.open?closeAiFloating():openAiFloating());
+ close.addEventListener('click',()=>closeAiFloating());
+ root.addEventListener('keydown',e=>{if(e.key==='Escape'&&u.open){e.preventDefault();closeAiFloating()}e.stopPropagation()});
+ if(typeof ResizeObserver==='function'){u.observer=new ResizeObserver(scheduleAiFloatingLayout);u.observer.observe(area)}
+ const floatDock=document.getElementById('floatDock');
+ if(floatDock&&typeof MutationObserver==='function'){u.dockObserver=new MutationObserver(scheduleAiFloatingLayout);u.dockObserver.observe(floatDock,{attributes:true,attributeFilter:['style','hidden'],childList:true,subtree:true})}
+ // Escape works even after clicking the navigation or another editor control. Do not steal
+ // Escape from an actual modal dialog, and leave outside focus where it already is.
+ window.addEventListener('keydown',e=>{if(e.key!=='Escape'||!u.open||document.querySelector?.('dialog[open]'))return;
+  e.preventDefault();e.stopPropagation();closeAiFloating({restoreFocus:u.root.contains(document.activeElement)})
+ },true);
+ window.addEventListener('resize',scheduleAiFloatingLayout,{passive:true});window.addEventListener('scroll',scheduleAiFloatingLayout,{capture:true,passive:true});window.visualViewport?.addEventListener('resize',scheduleAiFloatingLayout,{passive:true});
+ layoutAiFloating();return u
+}
+function openAiFloating(){
+ const u=setupAiFloating();if(!u)return;
+ if(!u.open)u.returnFocus=document.activeElement;
+ u.open=true;u.panel.hidden=false;u.launch.setAttribute('aria-expanded','true');u.launch.textContent='✦ AI assistant';
+ aiFloatingMount();layoutAiFloating();u.heading.focus({preventScroll:true})
+}
+function closeAiFloating({restoreFocus=true}={}){
+ const u=aiFloatingUi;if(!u?.open)return;
+ u.open=false;u.panel.hidden=true;u.launch.setAttribute('aria-expanded','false');
+ const old=u.returnFocus;u.returnFocus=null;if(!restoreFocus)return;
+ // Opening via Quick Customize returns focus to that button if it still exists.
+ const back=old?.isConnected&&!u.panel.contains(old)&&typeof old.focus==='function'?old:u.launch;
+ back.focus({preventScroll:true})
+}
+function mountAiFloatingShortcut(host){
+ const card=el('section',null,'quick-card');
+ card.append(el('h2','AI edit assistant'),hint('The assistant stays open while you edit any page. Prepare a local prompt, paste a JSON plan, and review changes before applying.'),btn('Open AI assistant',()=>openAiFloating(),'wide'));
+ host.append(card)
 }
 
 // Opt-in native runtime HUD shortcuts. Uses ordinary generated buttons and GameMenu
@@ -8162,7 +8871,7 @@ function mountQuickCustomize(host){
  else if(quickCustomizeSection==='animation')mountQuickAnimations(body);
  else if(quickCustomizeSection==='variants'){if(!mountQuickVariants(body))body.append(el('h2','Imported HUD presets'),hint('No validated local native variants are included in this asset source. Re-select the installed HUD to discover available local presets.'));mountNativeSpeedometer(body)}
  else if(quickCustomizeSection==='ingame')mountInGameCustomize(body);
- else if(quickCustomizeSection==='ai')mountAiCustomize(body);
+ else if(quickCustomizeSection==='ai')mountAiFloatingShortcut(body);
  else mountQuickDesignPresets(body);
  wrap.append(body);host.append(wrap)
 }
@@ -8476,7 +9185,7 @@ function render(){
  drawPages();
  if(!advancedEditorTab(tab))mountPropertyMode(right);
  if(pageSelection!==null)inspectPageSelection();else if(tab==='Layers')layersPanel();else if(tab==='Buttons')buttonPage();else if(tab==='Players')players();else if(tab==='Background')background();else if(tab==='Colors')scheme();else if(tab==='Typography')fontPage();else if(tab==='Resources')resources();else if(tab==='Screens')mountVisualResources(detail);else if(tab==='Text')mountLocalization(detail);else if(tab==='Customize')mountQuickCustomize(detail);else if(stockPages[tab])inspectStockPage();else inspectLayer();workspace();applyDockLayout();$('count').textContent=pageNames[scene]+' / '+[...$('stack').children].filter(n=>n.category!=='folder').length+' layers';
- draw();if(dirty)autosave();
+ draw();setupAiFloating();if(dirty)autosave();
 }
 function layoutOverflowReport(items,width,height){
  const overflow=[];

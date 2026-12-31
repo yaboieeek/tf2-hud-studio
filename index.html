@@ -242,6 +242,31 @@ section{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidde
 /* Compare actual native RED and BLU material fields side by side, without changing source geometry. */
 #inspect .native-team-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:6px 0;}#inspect .native-team-card{min-width:0;border:1px solid #444;padding:5px;border-radius:4px;overflow:hidden}#inspect .native-team-card:before{content:attr(data-native-team);display:block;font-weight:600;font-size:11px;color:#ff8b7b}#inspect .native-team-card[data-native-team=BLU]:before{color:#8fcbef}#inspect .native-team-card canvas{max-width:100%;height:auto}#inspect .native-team-card .row button{min-width:0;flex:1 1 100%;font-size:11px}#inspect .native-team-card details,#inspect .native-team-card input,#inspect .native-team-card select{min-width:0;max-width:100%;overflow-wrap:anywhere}@container(max-width:235px){#inspect .native-team-pair{grid-template-columns:1fr}}
 
+/* Persistent AI assistant: an independent overlay over the canvas, not another dock. */
+#hudAiFloating{position:fixed;z-index:18;pointer-events:none;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end;gap:8px;box-sizing:border-box;padding:10px;overflow:hidden}
+#hudAiFloating>*{pointer-events:auto}
+#hudAiFloating .hud-ai-launch{min-height:38px;flex:none;padding:8px 14px;background:#302c22;border:1px solid #e8c456;color:#ffe597;font-weight:650;font-size:13px;border-radius:20px;box-shadow:0 3px 14px #000a}
+#hudAiFloating .hud-ai-launch:hover,#hudAiFloating .hud-ai-launch[aria-expanded=true]{background:#493f28}
+#hudAiFloating .hud-ai-panel{width:min(440px,100%);max-height:min(72dvh,calc(100% - 46px));min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid #555;border-radius:8px;background:#202021;box-shadow:0 10px 32px #000b}
+#hudAiFloating .hud-ai-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#292929;border-bottom:1px solid #3c3c3c;flex:none}
+#hudAiFloating .hud-ai-head strong{font-size:14px;color:#ffe597}
+#hudAiFloating .hud-ai-close{font-size:12px;padding:5px 9px;min-height:28px}
+#hudAiFloating .hud-ai-body{padding:10px 12px;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;font-size:13px}
+#hudAiFloating .hud-ai-body .quick-card{display:block;background:transparent;padding:0;min-width:0;overflow:visible}
+#hudAiFloating .hud-ai-body>.quick-card>h2{display:none}
+#hudAiFloating .hud-ai-body .hint{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+#hudAiFloating .hud-ai-body label{margin:7px 0;gap:4px}
+#hudAiFloating .hud-ai-body textarea{height:auto;min-height:66px;max-width:100%;font-size:12px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+#hudAiFloating .hud-ai-body select,#hudAiFloating .hud-ai-body button{min-height:32px;padding:5px 8px;font-size:12px}
+#hudAiFloating .hud-ai-body .grid{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:4px 10px}
+#hudAiFloating .hud-ai-body input[type=checkbox]{width:17px;height:17px}
+#hudAiFloating .hud-ai-body details{border:1px solid #444;border-radius:4px;padding:7px;margin:7px 0}
+#hudAiFloating .hud-ai-body summary{cursor:pointer;color:#f2e7ca;font-weight:600}
+#hudAiFloating .hud-ai-body a{overflow-wrap:anywhere}
+#hudAiFloating :focus-visible{outline:2px solid #f8d36b;outline-offset:2px}
+#hudAiFloating .ai-sample-preview{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#hudAiFloating .ai-sample-preview canvas{width:46px;height:46px;object-fit:contain;cursor:default;border:1px solid #555;border-radius:4px}
+
 .packSetup{max-width:min(620px,94vw);padding:24px;border:1px solid #525252;border-radius:8px;background:#1e1e1e;box-shadow:0 12px 40px #0009}.packSetup p{margin:12px 0}.packSetup a{color:#efcc50}.packSetup input{margin-top:8px}.packSetup h1{font-size:28px}.packSetup ol{padding-left:22px}
 </style>
 <body><div id="loading">Opening HUD Studio…</div>
