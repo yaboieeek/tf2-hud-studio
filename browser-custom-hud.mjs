@@ -42,7 +42,7 @@ export async function enumerateBrowserHuds(source,{signal}={}){
  return result.sort((a,b)=>a.label.localeCompare(b.label));
 }
 function textureRef(value,key){const x=String(value||'').trim().replaceAll('\\','/').replace(/^(?:\.\.\/)+/,'').replace(/^materials\//i,'').replace(/\.(?:vmt|vtf)$/i,'');if(!x||/[\s$%{}"<>:]/.test(x))return [];const p=pathKey(x);if(!p)return [];return [p,'vgui/'+p,'hud/'+p].filter((v,i,a)=>a.indexOf(v)===i)}
-function refs(src){const out=new Set();for(const m of src.matchAll(/"?(?:image|activeimage|inactiveimage|defaultimage|armedimage|selectedimage|imagepath|icon|texture|material|\$basetexture|\$detail|\$bumpmap|\$envmapmask)"?\s+"([^"\r\n]+)"/gi))for(const p of textureRef(m[1]))out.add(p);return [...out]}
+function refs(src){const out=new Set();for(const m of src.matchAll(/"?(?:image|activeimage|inactiveimage|defaultimage|armedimage|selectedimage|image_default|image_armed|image_selected|imagepath|fg_image|bg_image|teambg_[23](?:_lodef)?|icon|texture|material|\$basetexture|\$detail|\$bumpmap|\$normalmap|\$envmapmask)"?\s+"([^"\r\n]+)"/gi))for(const p of textureRef(m[1]))out.add(p);return [...out]}
 // Keep raw native source when no edit occurs; only preview resolves #base.
 function mergeBase(dst,base){
  // Native #base is fallback, not an override. A child plain scalar is valid
@@ -61,7 +61,7 @@ function mergeBase(dst,base){
   }else if(!found)dst.entries.push(structuredClone(e));else if(e.type==='block')mergeBase(found,e)
  }
 }
-export function resolveHudBases(files,customResources,warn=()=>{}){const originals={},cache=new Map();function resolve(path,seen=new Set()){if(cache.has(path))return cache.get(path);if(seen.has(path))throw Error('Cyclic #base '+path);const src=files[path];if(typeof src!=='string')throw Error('Missing #base '+path);const normalized=src.replace(/^\s*#base\s+"([^"\r\n]+)"/gmi,(m,p)=>m.replace(p,p.replaceAll('\\','/'))).replace(/("?(?:image|activeimage|inactiveimage|defaultimage|armedimage|selectedimage|imagepath|icon|texture|material|font)"?\s+")([^"\r\n]+)(")/gi,(m,a,p,c)=>a+p.replaceAll('\\','/')+c);const tree=parseKv(normalized);const bases=tree.entries.filter(e=>e.type==='base');if(!bases.length)return {tree,text:src};const next=new Set([...seen,path]);for(const e of bases){const target=relative(path,e.path),absolute=pathKey(e.path);const basePath=target&&Object.hasOwn(files,target)?target:absolute&&Object.hasOwn(files,absolute)?absolute:null;if(!basePath){warn(path+': unavailable #base '+e.path);continue}let result;try{result=resolve(basePath,next)}catch(err){warn(path+': '+err.message);continue}const a=tree.entries.filter(x=>x.type==='block'),b=result.tree.entries.filter(x=>x.type==='block');if(a.length===1&&b.length===1)mergeBase(a[0],b[0]);else mergeBase(tree,result.tree)}tree.entries=tree.entries.filter(e=>e.type!=='base');if(!tree.entries.length)throw Error('No available native base resource');const r={tree,text:serializeKv(tree)};cache.set(path,r);return r}for(const path of customResources){const src=files[path];if(typeof src!=='string'||!/^\s*#base\s+/mi.test(src))continue;try{const r=resolve(path);if(r.text!==src){originals[path]=src;files[path]=r.text}}catch(e){warn(path+': '+e.message)}}return originals}
+export function resolveHudBases(files,customResources,warn=()=>{}){const originals={},cache=new Map();function resolve(path,seen=new Set()){if(cache.has(path))return cache.get(path);if(seen.has(path))throw Error('Cyclic #base '+path);const src=files[path];if(typeof src!=='string')throw Error('Missing #base '+path);const normalized=src.replace(/^\s*#base\s+"([^"\r\n]+)"/gmi,(m,p)=>m.replace(p,p.replaceAll('\\','/'))).replace(/("?(?:image|activeimage|inactiveimage|defaultimage|armedimage|selectedimage|image_default|image_armed|image_selected|imagepath|fg_image|bg_image|teambg_[23](?:_lodef)?|icon|texture|material|font)"?\s+")([^"\r\n]+)(")/gi,(m,a,p,c)=>a+p.replaceAll('\\','/')+c);const tree=parseKv(normalized);const bases=tree.entries.filter(e=>e.type==='base');if(!bases.length)return {tree,text:src};const next=new Set([...seen,path]);for(const e of bases){const target=relative(path,e.path),absolute=pathKey(e.path);const basePath=target&&Object.hasOwn(files,target)?target:absolute&&Object.hasOwn(files,absolute)?absolute:null;if(!basePath){warn(path+': unavailable #base '+e.path);continue}let result;try{result=resolve(basePath,next)}catch(err){warn(path+': '+err.message);continue}const a=tree.entries.filter(x=>x.type==='block'),b=result.tree.entries.filter(x=>x.type==='block');if(a.length===1&&b.length===1)mergeBase(a[0],b[0]);else mergeBase(tree,result.tree)}tree.entries=tree.entries.filter(e=>e.type!=='base');if(!tree.entries.length)throw Error('No available native base resource');const r={tree,text:serializeKv(tree)};cache.set(path,r);return r}for(const path of customResources){const src=files[path];if(typeof src!=='string'||!/^\s*#base\s+/mi.test(src))continue;try{const r=resolve(path);if(r.text!==src){originals[path]=src;files[path]=r.text}}catch(e){warn(path+': '+e.message)}}return originals}
 export function refreshCustomHudBases(database,{onWarning=()=>{}}={}){
  if(!database?.customOriginalResources||database.customMergeVersion===3)return database;
  const files={...database.files,...database.customOriginalResources},originals=resolveHudBases(files,database.customResources||[],onWarning);
@@ -69,10 +69,50 @@ export function refreshCustomHudBases(database,{onWarning=()=>{}}={}){
 }
 // Compact derived preview pixels only. Original VTF/material exports stay intact.
 export function compactHudPreview(img,max=1024){const {width:w,height:h,data}=img;if(Math.max(w,h)<=max)return img;const ratio=max/Math.max(w,h),width=Math.max(1,Math.round(w*ratio)),height=Math.max(1,Math.round(h*ratio)),out=new Uint8Array(width*height*4);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const sx=Math.min(w-1,Math.floor((x+.5)*w/width)),sy=Math.min(h-1,Math.floor((y+.5)*h/height)),i=(sy*w+sx)*4;out.set(data.subarray(i,i+4),(y*width+x)*4)}return {width,height,data:out}}
+// Prioritize actual authored native aliases over duplicate direct VTF names and old stock fallback art.
+function orderedHudMaterials(paths,images){
+ const names=new Set(paths.filter(p=>material.test(p)).map(p=>p.slice('materials/'.length).replace(/\.(?:vmt|vtf)$/i,''))),available=new Set(paths);
+ const priority=name=>available.has('materials/'+name+'.vmt')?(Object.hasOwn(images,name)?0:name.startsWith('hud/')?1:2):3;
+ return [...names].sort((a,b)=>priority(a)-priority(b)||a.localeCompare(b))
+}
+function materialSource(src,name){
+ if(!src)return {texture:name};
+ const shader=childBlocks(parseKv(src.replaceAll('\\','/')))[0];
+ const lookup=k=>shader?.entries.find(e=>e.type==='pair'&&e.key.toLowerCase()===k)?.value;
+ if(lookup('$no_draw')==='1')return {hidden:true};
+ if(/^refract$/i.test(shader?.name||''))return {unsupported:'Live Refract shader cannot be rendered in a static preview'};
+ const base=lookup('$basetexture');
+ if(!base)return {unsupported:'Material has no static $baseTexture'};
+ const texture=pathKey(base.replace(/^materials\//i,'').replace(/\.vtf$/i,''));
+ if(!texture)return {unsupported:'Unsupported material texture reference'};
+ return {texture}
+}
+const transparentMaterial=()=>encodePng({width:1,height:1,data:new Uint8Array(4)});
+// Existing local profiles contain the raw selected HUD assets. Rebuild only locally available
+// material aliases; a stock base not cached in the profile requires re-import from TF2.
+export async function refreshCustomHudMaterials(database,preview,{signal,onWarning=()=>{}}={}){
+ const warnings=[],warn=m=>{warnings.push(m);onWarning(m)};
+ if(database?.customMaterialVersion===2||!database?.customAssets||!preview?.images)return {changed:false,count:0,warnings};
+ const raw=database.customAssets,paths=Object.keys(raw),images=preview.images;
+ const from64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0)),local={async read(p){const data=raw[pathKey(p)];if(!data)throw Error('Local base texture unavailable; re-import from TF2');return from64(data)}};
+ let count=0,growth=0;const maxGrowth=4*1024*1024;
+ for(const name of orderedHudMaterials(paths,images)){
+  abort(signal);const key='materials/'+name+'.vmt';if(!Object.hasOwn(raw,key))continue;
+  if(count>=limits.preview){warn('Cached material preview limit reached; original materials remain intact.');break}
+  try{const source=materialSource(decodeStockText(from64(raw[key])),name);let encoded;
+   if(source.hidden)encoded=transparentMaterial();else if(source.unsupported){delete images[name];warn('Preview '+name+': '+source.unsupported);continue}
+   else if(!Object.hasOwn(raw,'materials/'+source.texture+'.vtf')){warn('Preview '+name+': local base texture unavailable; re-import from TF2');continue}
+   else encoded=encodePng(compactHudPreview(await readTexture(local,source.texture)));
+   const delta=encoded.length-(images[name]?.length||0);if(growth+Math.max(0,delta)>maxGrowth){warn('Cached material preview growth limit reached; re-import from TF2 for remaining art.');continue}
+   if(encoded!==images[name]){images[name]=encoded;growth+=Math.max(0,delta)}count++
+  }catch(e){abort(signal);warn('Preview '+name+': '+e.message)}
+ }
+ database.customMaterialVersion=2;return {changed:true,count,warnings}
+}
 function family(data){try{const d=new DataView(data.buffer,data.byteOffset,data.byteLength),n=i=>d.getUint16(i),u=i=>d.getUint32(i);for(let i=0;i<n(4);i++){const t=12+16*i;if(u(t)!==0x6e616d65)continue;const s=u(t+8),offset=s+n(s+4);for(let j=0;j<n(s+2);j++){const r=s+6+j*12;if(![0,3].includes(n(r))||n(r+6)!==1)continue;const a=offset+n(r+10),str=new TextDecoder('utf-16be').decode(data.subarray(a,a+n(r+8))).trim();if(str&&str.length<128)return str}}}catch{}return null}
 export async function overlayBrowserHud(folder,db,preview,localization,selection,{signal,onProgress=()=>{}}={}){
  abort(signal);const candidate=typeof selection==='string'?candidates.get(selection):selection;if(!candidate?.access)throw Error('Choose a listed local HUD before importing.');const source=await candidate.access.open(),paths=await source.list(),available=new Set(paths.map(pathKey).filter(Boolean));
- const out={...db,files:{...db.files},fixed:{...db.fixed},bad:[...db.bad],customAssets:Object.create(null),customResources:[],customOriginalResources:Object.create(null),customLocales:[],customVariants:[],customMergeVersion:3},art={...preview,images:{...preview.images},fonts:{...preview.fonts},labels:{...preview.labels}},lang={...localization},selected=new Map(),texts=new Map(),warnings=[],variantPlans=new Map();
+ const out={...db,files:{...db.files},fixed:{...db.fixed},bad:[...db.bad],customAssets:Object.create(null),customResources:[],customOriginalResources:Object.create(null),customLocales:[],customVariants:[],customMergeVersion:3,customMaterialVersion:2},art={...preview,images:{...preview.images},fonts:{...preview.fonts},labels:{...preview.labels}},lang={...localization},selected=new Map(),texts=new Map(),warnings=[],variantPlans=new Map();
  const queued=new Set(paths.filter(p=>resource.test(p)||script.test(p)||font.test(p)||hudMaterial.test(p)||p==='info.vdf').map(pathKey).filter(Boolean));let bytes=0,done=0;
  function queue(p){if(p&&available.has(p)&&(resource.test(p)||script.test(p)||font.test(p)||material.test(p)||allowedDependency(p)))queued.add(p)}
  function noteVariant(target,wrapper,commented=false){if(!target||!target.endsWith('.res')||!wrapper.endsWith('.res')||target.startsWith('#users/')||wrapper.startsWith('#users/'))return;let source=target;if(!available.has(target)&&target.includes('/_enabled/'))source=target.replace('/_enabled/','/');else if(!commented)return;if(!available.has(source)||!(resource.test(source)||allowedDependency(source))||source===wrapper||!/(?:^|\/)(?:[#^]?customizations?)(?:\/|$)/i.test(source))return;
@@ -90,11 +130,17 @@ export async function overlayBrowserHud(folder,db,preview,localization,selection
   }
   for(const [p,data] of selected){abort(signal);if(resource.test(p)||script.test(p)||allowedDependency(p)){const src=texts.get(p);if(p.endsWith('.txt')&&/^resource\//.test(p)&&/"Tokens"\s*\{/i.test(src)){lang[p]=src;out.customLocales.push(p);out.customAssets[p]=bytesBase64(data);try{for(const e of findBlock(parseKv(src),'Tokens')?.entries||[])if(e.type==='pair'&&/_english\.txt$/i.test(p))art.labels['#'+e.key.toLowerCase()]=e.value}catch{}continue}out.files[p]=src;out.customResources.push(p);out.bad=out.bad.filter(k=>k!==p);try{parseKv(src)}catch{out.bad.push(p)}}else{out.customAssets[p]=bytesBase64(data);if(font.test(p)){const name=family(data);if(name)art.fonts[name]=bytesBase64(data)}}}
   out.customVariants=[...variantPlans.values()].map(v=>({...v,targets:v.targets.filter(t=>Object.hasOwn(out.files,t.source)&&Object.hasOwn(out.files,t.wrapper)&&!out.bad.includes(t.source))})).filter(v=>v.targets.length);let optionalBases=0;out.customOriginalResources=resolveHudBases(out.files,out.customResources,m=>{if(/unavailable #base .*?(?:#users|#customization|_stream_?)(?:\/|$)/i.test(m))optionalBases++;else warnings.push(m)});if(optionalBases)warnings.unshift('Skipped '+optionalBases+' absent optional HUD customization #base references; original resource paths retained.');
-  const images=new Set([...selected.keys()].filter(p=>material.test(p)).map(p=>p.slice('materials/'.length).replace(/\.(?:vmt|vtf)$/i,'')));
+  const images=orderedHudMaterials([...selected.keys()],art.images);
   let count=0,stock=null;const local={async read(p){const d=selected.get(pathKey(p));if(d)return d;if(folder?.get){stock??=await openBrowserVpk(folder,'tf/tf2_textures_dir.vpk',{signal});return stock.read(p)}throw Error('Missing selected HUD texture '+p)}};
-  for(const name of images){abort(signal);if(count>=limits.preview){warnings.push('Custom texture preview limit reached; remaining materials preserved in export.');break}try{let actual=name;const src=texts.get('materials/'+name+'.vmt');if(src){const shader=childBlocks(parseKv(src.replaceAll('\\','/')))[0],base=shader?.entries.find(e=>e.type==='pair'&&e.key.toLowerCase()==='$basetexture')?.value;if(base)actual=pathKey(base)||name}if(!selected.has('materials/'+actual+'.vtf')&&!folder?.get)continue;art.images[name]=encodePng(compactHudPreview(await readTexture(local,actual)));count++}catch(e){warnings.push('Preview '+name+': '+e.message)}}
+  for(const name of images){abort(signal);if(count>=limits.preview){warnings.push('Custom texture preview limit reached; remaining materials preserved in export.');break}try{
+   const src=texts.get('materials/'+name+'.vmt'),source=materialSource(src,name);
+   if(source.hidden){art.images[name]=transparentMaterial();count++;continue}
+   if(source.unsupported){if(src)delete art.images[name];warnings.push('Preview '+name+': '+source.unsupported);continue}
+   if(!selected.has('materials/'+source.texture+'.vtf')&&!folder?.get)continue;
+   art.images[name]=encodePng(compactHudPreview(await readTexture(local,source.texture)));count++
+  }catch(e){abort(signal);warnings.push('Preview '+name+': '+e.message)}}
   // Existing stock preview cache is copied per profile; large fallback art can be compacted locally too.
-  for(const name of Object.keys(art.images)){abort(signal);if(art.images[name].length<=1500000||!folder?.get||!name.includes('/'))continue;try{const img=await readTexture(local,name),compact=compactHudPreview(img);if(compact!==img){const encoded=encodePng(compact);if(encoded.length<art.images[name].length)art.images[name]=encoded}}catch(e){abort(signal)}}
+  for(const name of Object.keys(art.images)){abort(signal);if(art.images[name].length<=1500000||!folder?.get||!name.includes('/')||selected.has('materials/'+name+'.vmt')||selected.has('materials/'+name+'.vtf'))continue;try{const img=await readTexture(local,name),compact=compactHudPreview(img);if(compact!==img){const encoded=encodePng(compact);if(encoded.length<art.images[name].length)art.images[name]=encoded}}catch(e){abort(signal)}}
   stock?.close();if(![...selected.keys()].some(p=>marker.test(p)))throw Error('Selected HUD lacks recognized native HUD resources.');
   return {db:out,preview:art,localization:lang,name:candidate.label,customFiles:[...selected.keys()],stats:{files:selected.size,bytes,previews:count,warnings}};
  }finally{source.close?.()}

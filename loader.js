@@ -61,8 +61,16 @@
  function node(tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;return n}
 
  async function upgradeLocalPack(pack){
-  if(pack.profileKey==='stock'||pack.database.customMergeVersion===3||!Object.keys(pack.database.customOriginalResources||{}).length)return pack;
-  try{const {refreshCustomHudBases}=await import('./browser-custom-hud.mjs');return validatePack({...pack,database:refreshCustomHudBases(pack.database)})}catch(e){console.warn('Could not upgrade local HUD inheritance; original cached pack retained.',e);return pack}
+  if(pack.profileKey==='stock')return pack;
+  const merge=pack.database.customMergeVersion!==3&&Object.keys(pack.database.customOriginalResources||{}).length;
+  const materials=pack.database.customMaterialVersion!==2&&Object.keys(pack.database.customAssets||{}).length;
+  if(!merge&&!materials)return pack;
+  try{
+   const {refreshCustomHudBases,refreshCustomHudMaterials}=await import('./browser-custom-hud.mjs');
+   const database=merge?refreshCustomHudBases(pack.database):{...pack.database},preview={...pack.preview,images:{...pack.preview.images}};
+   if(materials)await refreshCustomHudMaterials(database,preview);
+   return validatePack({...pack,database,preview})
+  }catch(e){console.warn('Could not upgrade local HUD inheritance/material previews; original cached pack retained.',e);return pack}
  }
  async function cacheAndLaunch(pack,status){
   pack=await upgradeLocalPack(pack);let saved=true;status.textContent='Saving private local asset pack in this browser...';try{await cache('readwrite',s=>s.put(pack,KEY))}catch{saved=false}

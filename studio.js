@@ -690,7 +690,7 @@ const menu=[
 const list=()=>stockPages[tab]||(tab==='Menu & pause'?menu:game);
 // Older designs may intentionally omit stock blocks using the source editor.
 const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg'].includes(l[3])),...menu.slice(0,9)];
-function layerBlock(l){return l[1]===contextBackpackFile?contextBackpackNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
+function layerBlock(l){return l[1]===contextBackpackFile?contextBackpackNode(l):l[1]===contextCraftingFile?contextCraftingNode(l):contextJoinNames.some(k=>l[1]===contextJoinFiles[k])?contextJoinNode(l):dashboardLayer(l)?characterNavNode(l):l[1]===score?(l[3]==='stat'?statNodes(l[2]).find(Boolean):scoreNode(l[2])):[characterFile,classPickerFile,equipmentFile,itemPickerFile].includes(l[1])?scoreFind(tree(l[1]),l[2]):findBlock(tree(l[1]),l[2])}
 function hasControl(l){return !!layerBlock(l)}
 function info(l){const b=layerBlock(l);if(!b)throw Error('Missing '+l[2]);return b}
 function num(v,total,size=0){
@@ -1085,12 +1085,15 @@ function drawBorder(name,rect){
   }
  }
 }
+function nativeRestMaterial(b){for(const k of ['image_default','defaultimage','default_image','image_normal','normalimage','normal_image','inactiveimage','image_inactive','inactive_image','image']){const v=val(b,k);if(v)return v}return ''}
+function paintNativeControlImage(b,rect,tint=null){const p=nativeRestMaterial(b);if(!p)return;if(p===val(b,'image'))panelImage(b,rect,'',tint);else sprite(materialKey(p),rect,tint||css(val(b,'drawcolor'),null))}
 function drawButton(b,rect,sample=''){
  if(!b)return;
  if(val(b,'paintbackground')!=='0')box(...rect,css(val(b,'defaultBgColor_override','Button.BgColor')));
  if(val(b,'paintborder')!=='0')drawBorder(val(b,'border_default'),rect);
  const image=findBlock(b,'SubImage');
- if(visibleControl(image))panelImage(image,localRect(image,rect),'',css(val(b,'image_drawcolor'),null));
+ if(visibleControl(image))paintNativeControlImage(image,localRect(image,rect),css(val(b,'image_drawcolor'),null));
+ else if(nativeRestMaterial(b))paintNativeControlImage(b,rect,css(val(b,'image_drawcolor'),null));
  const caption=stockText(val(b,'labeltext',sample),sample).replace(/&&|&(?=[A-Za-z0-9])/g,m=>m==='&&'?'&':'');
  if(caption)hudLabel(b,caption,rect,css('Button.TextColor'),'defaultFgColor_override')
 }
@@ -1231,8 +1234,8 @@ function nativeMenuButton(b,rect,sample='',overrideIcon=''){
  const im=findBlock(b,'SubImage');
  if(visibleControl(im)){
   const r=nativeMenuLocalRect(im,rect),tint=css(val(b,'image_drawcolor'),null);
-  if(overrideIcon)sprite(materialKey(overrideIcon),r,tint);else panelImage(im,r,'',tint)
- }
+  if(overrideIcon)sprite(materialKey(overrideIcon),r,tint);else paintNativeControlImage(im,r,tint)
+ }else if(nativeRestMaterial(b))paintNativeControlImage(b,rect,css(val(b,'image_drawcolor'),null));
  const caption=stockText(val(b,'labeltext',sample),sample).replace(/&&|&(?=[A-Za-z0-9])/g,m=>m==='&&'?'&':'');
  if(caption)hudLabel(b,caption,rect,css('Button.TextColor'),'defaultFgColor_override')
 }
@@ -1240,7 +1243,7 @@ function nativeMenuNode(b,rect,sample='',force=false){
  if(!b||(!force&&!visibleControl(b))||rect[2]<=0||rect[3]<=0)return;
  const ctrl=val(b,'ControlName').toLowerCase(),label=val(b,'labelText',sample);
  if(ctrl.includes('button')){nativeMenuButton(b,rect,sample);return}
- if(ctrl.includes('imagepanel')||val(b,'image')){panelImage(b,rect);return}
+ if(ctrl.includes('imagepanel')||nativeRestMaterial(b)){const fill=val(b,'fillcolor',val(b,'bgcolor_override'));if(fill&&val(b,'paintbackground','1')!=='0')box(...rect,css(fill,'rgba(0,0,0,0)'));if(nativeRestMaterial(b))paintNativeControlImage(b,rect);if(val(b,'paintborder','1')!=='0')drawBorder(val(b,'border'),rect);return}
  if(ctrl.includes('label')){if(label)hudLabel(b,stockText(label,sample),rect);return}
  if(val(b,'paintbackground')==='1'||val(b,'bgcolor_override'))box(...rect,css(val(b,'bgcolor_override'),'rgba(0,0,0,0)'));
  if(val(b,'paintborder')==='1'||val(b,'border'))drawBorder(val(b,'border'),rect);
@@ -1283,16 +1286,17 @@ function drawNativeImportedNode(b,layout,rect,rowMap,background=false){
  // Runtime models (including rank/friends/party/account details) are not fabricated.
  const ctrl=nativeMenuValue(b,'ControlName').toLowerCase(),label=nativeMenuValue(b,'labelText');
  if(/modelpanel|steamfriendslist|avatarimagepanel/.test(ctrl))return false;
- const paint=nativeMenuValue(b,'paintbackground'),fill=nativeMenuValue(b,'bgcolor_override',nativeMenuValue(b,'bgcolor'));
+ const paint=nativeMenuValue(b,'paintbackground'),fill=nativeMenuValue(b,'fillcolor',nativeMenuValue(b,'bgcolor_override',nativeMenuValue(b,'bgcolor')));
  if(ctrl.includes('button')){
   if(paint!=='0')box(...rect,css(nativeMenuValue(b,'defaultBgColor_override','Button.BgColor')));
   if(nativeMenuValue(b,'paintborder')!=='0')drawBorder(nativeMenuValue(b,'border_default'),rect);
-  const caption=label?stockText(label,''):'';
+  if(nativeRestMaterial(b)&&!scoreDirect(b,'SubImage'))paintNativeControlImage(b,rect,css(nativeMenuValue(b,'image_drawcolor'),null));
+  const caption=label?stockText(label,'').replace(/&&|&(?=[A-Za-z0-9])/g,m=>m==='&&'?'&':''):'';
   if(caption)hudLabel(b,caption,rect,css('Button.TextColor'),'defaultFgColor_override')
  }else{
   if(paint==='1'||fill&&paint!=='0')box(...rect,css(fill,'rgba(0,0,0,0)'));
   if(nativeMenuValue(b,'paintborder')==='1'||nativeMenuValue(b,'border'))drawBorder(nativeMenuValue(b,'border'),rect);
-  if(ctrl.includes('imagepanel')||nativeMenuValue(b,'image'))panelImage(b,rect);
+  if(ctrl.includes('imagepanel')||nativeRestMaterial(b))paintNativeControlImage(b,rect);
   if(ctrl.includes('label')&&label)hudLabel(b,stockText(label,''),rect)
  }
  // Children use the actual pinned/local layout; if an engine-repositioned parent is translated, inherit its delta.
@@ -1302,7 +1306,7 @@ function drawNativeImportedNode(b,layout,rect,rowMap,background=false){
   const r=layout.rects.get(c);if(!r)continue;
   const row=rowMap.get(c),cr=row&&nativeMenuDashAutoMove(row.l)?nativeMenuRect(row.l):[r[0]+dx,r[1]+dy,r[2],r[3]];
   if(ctrl.includes('button')&&c.name==='SubImage'&&nativeMenuImportedVisible(c,f)&&nativeMenuImportedRectVisible(cr)){
-   panelImage(c,cr,'',css(nativeMenuValue(b,'image_drawcolor'),null));
+   paintNativeControlImage(c,cr,css(nativeMenuValue(b,'image_drawcolor'),null));
   }else drawNativeImportedNode(c,layout,cr,rowMap,background)
  }
  return true
@@ -1372,7 +1376,7 @@ const stockClassStats=[
  [],[125,6,32],[125,0,25],[200,4,20],[175,4,16],[150,40,150],
  [300,0,200],[175,0,200],[125,6,24],[125,6,32]
 ];
-let team='RED',healthState='Full',teamSize=6,gameClassPreview='model';
+let team='RED',healthState='Full',teamSize=6,gameClassPreview='model',gameFlagPreview='home';
 function progressBar(meter,parent,owner,percent=.7){
  if(!visibleControl(meter))return;
  const [x,y,w,h]=localRect(meter,parent);
@@ -1451,13 +1455,34 @@ function gameResourceRect(f,b,parent){
 function gameLayoutRect(b){const screen=[0,0,W,H];return importedGameplay()?nativeGamePinnedRect(b,screen,childBlocks(childBlocks(tree(LAY))[0])):localRect(b,screen)}
 const gameplayPinnedLayer=l=>l?.[1]===LAY&&game.includes(l)&&hasControl(l)&&!!val(info(l),'pin_to_sibling');
 function nativeGameInView(r){return r&&r[2]>0&&r[3]>0&&r[0]<W&&r[1]<H&&r[0]+r[2]>0&&r[1]+r[3]>0}
-function drawNativeGameDecoration(f,b,parent){
- if(!b||!visibleControl(b)||gameSourceValue(b,'alpha','255')==='0')return null;
+function nativeGameAlpha(b){const n=Number(gameSourceValue(b,'alpha','255'));return Number.isFinite(n)?Math.max(0,Math.min(1,n/255)):1}
+function nativeGameDecorative(b){
+ const type=gameSourceValue(b,'ControlName').toLowerCase();
+ return (/^(?:imagepanel|ctfimagepanel|scalableimagepanel|editablepanel|panel)$/.test(type)||['label','cexlabel'].includes(type)&&!gameSourceValue(b,'labelText'))&&['image','teambg_2','teambg_3','fillcolor','bgcolor_override','bgcolor'].some(k=>gameSourceValue(b,k))
+}
+function nativeGameRootChildren(f,id){
+ const wrapper=childBlocks(tree(f))[0],root=childBlocks(wrapper).find(b=>b.name.toLowerCase()===id.toLowerCase());
+ return [...childBlocks(wrapper).filter(b=>b!==root),...childBlocks(root).filter(b=>gameSourceValue(b,'ControlName'))].filter(b=>gameSourceValue(b,'ControlName'))
+}
+function drawNativeGameDecoration(f,b,parent,options={}){
+ const alpha=nativeGameAlpha(b);
+ if(!b||!alpha||!options.runtime&&!visibleControl(b))return null;
  const r=gameResourceRect(f,b,parent);if(!nativeGameInView(r))return null;
- const fill=gameSourceValue(b,'fillcolor',gameSourceValue(b,'bgcolor_override',gameSourceValue(b,'bgcolor')));
- if(fill&&gameSourceValue(b,'paintbackground','1')!=='0')box(...r,css(fill,'rgba(0,0,0,0)'));
- if(gameSourceValue(b,'image'))panelImage(b,r);
- return r
+ const fill=gameSourceValue(b,'fillcolor'),bg=gameSourceValue(b,'bgcolor_override',gameSourceValue(b,'bgcolor'));
+ ctx.save();ctx.globalAlpha*=alpha;
+ // ImagePanel fillcolor is its own native image fill, independent of Panel::PaintBackground.
+ if(fill)box(...r,css(fill,'rgba(0,0,0,0)'));
+ else if(bg&&gameSourceValue(b,'paintbackground','1')!=='0')box(...r,css(bg,'rgba(0,0,0,0)'));
+ const side=options.side||'';
+ if(gameSourceValue(b,'image')||side&&gameSourceValue(b,side==='red'?'teambg_2':'teambg_3'))panelImage(b,r,side);
+ ctx.restore();return r
+}
+function drawNativeGameExtras(f,id,parent,excluded,side=''){
+ if(!importedGameplay())return;
+ // Custom HUDs can add arbitrarily named image/fill siblings, not just "*BG".
+ // Draw static source controls only; do not guess dynamic text, models, or game panels.
+ const known=new Set(excluded.map(v=>v.toLowerCase()));
+ for(const b of nativeGameRootChildren(f,id).filter(v=>!known.has(v.name.toLowerCase())&&nativeGameDecorative(v)).sort((a,b)=>px(gameSourceValue(a,'zpos'))-px(gameSourceValue(b,'zpos'))))drawNativeGameDecoration(f,b,parent,{side})
 }
 function nativeGameTeamPortrait(n,color,own,rect){
  const stem=(db.names[n]||'Scout').toLowerCase(),key=own?'vgui/class_portraits/'+stem+(color==='blue'?'_blue':'')+'_alpha':'vgui/class_portraits/silhouette_alpha';
@@ -1636,6 +1661,7 @@ function applySharedMeterStyle(source,{position=true,size=true,colors=false,alig
  }
 }
 function inspectMeterLayer(l){
+ if(l[3]==='flag'){inspectNativeFlagObjective();return}
  if(!meterKinds.includes(l[3]))return;
  const variants=sharedMeterLayers();
  right.append(title('Shared meter layout'),field('Weapon / item variant',select(variants.map(v=>[game.indexOf(v),gameNames[game.indexOf(v)]]),game.indexOf(l),v=>{chooseLayer(+v);autosave()})));
@@ -1665,6 +1691,95 @@ function renderGenericMeter(l,parent,side){
  if(count&&visibleControl(count.block))hudLabel(count.block,'3',localRect(count.block,parent));
  if(icon&&visibleControl(icon.block))panelImage(icon.block,localRect(icon.block,parent),side);
  if(bar)progressBar(bar.block,parent,l[1].endsWith('_pyro.res')&&!val(info(l),'MeterFG')?info(game[6]):info(l));
+}
+
+
+const flagStatusFile=UI+'flagstatus.res',flagMaterialRoot='hud/objectives_flagpanel_';
+const nativeFlagOptions=[
+ ['home','Both flags home'],['enemyDropped','Enemy flag dropped'],['enemyStolen','Enemy flag stolen'],
+ ['ownDropped','Own flag dropped'],['ownStolen','Own flag stolen'],['carrying','Carrying enemy flag'],
+ ['observing','Spectating teammate carrying flag']
+];
+function nativeFlagSample(){
+ const own=team==='RED'?'red':'blue',enemy=own==='red'?'blue':'red',states={blue:'home',red:'home'};
+ if(gameFlagPreview.startsWith('enemy'))states[enemy]=gameFlagPreview.endsWith('Dropped')?'dropped':'stolen';
+ if(gameFlagPreview.startsWith('own'))states[own]=gameFlagPreview.endsWith('Dropped')?'dropped':'stolen';
+ if(['carrying','observing'].includes(gameFlagPreview))states[enemy]='stolen';
+ return {own,enemy,states,carrying:gameFlagPreview==='carrying',observing:gameFlagPreview==='observing'}
+}
+function nativeFlagCompass(color,noArrow=false){return flagMaterialRoot+'compass_'+color+(noArrow?'_noarrow':'')}
+function nativeFlagStatus(status){return flagMaterialRoot+'ico_flag_'+(status==='stolen'?'moving':status)}
+function nativeFlagCarried(color){return flagMaterialRoot+'carried_'+color}
+function nativeFlagPaint(key,block,rect,runtime=false){
+ const alpha=nativeGameAlpha(block);if(!block||!alpha||!nativeGameInView(rect)||!runtime&&!visibleControl(block))return null;
+ // Hardcoded engine material keys are resolved from the selected local pack, including its VMT aliases.
+ // Missing images stay unrendered rather than silently substituting a different state or stock art.
+ if(!stockImage(key))return null;
+ ctx.save();ctx.globalAlpha*=alpha;sprite(key,rect,gameSourceValue(block,'ControlName').toLowerCase()==='ctfarrowpanel'?null:css(gameSourceValue(block,'drawcolor'),null));ctx.restore();return rect
+}
+function nativeFlagLabel(b,value,rect,runtime=false){
+ const alpha=nativeGameAlpha(b);if(!b||!alpha||!nativeGameInView(rect)||!runtime&&!visibleControl(b))return null;
+ ctx.save();ctx.globalAlpha*=alpha;hudLabel(b,value,rect);ctx.restore();return rect
+}
+function drawNativeFlagObjective(root,parent){
+ const sample=nativeFlagSample(),nodes=nativeGameRootChildren(flagFile,'ObjectiveStatusFlagPanel');
+ const rects=[],remember=r=>{if(nativeGameInView(r))rects.push({x:r[0],y:r[1],w:r[2],h:r[3]})};
+ const sort=(a,b)=>px(gameSourceValue(a,'zpos'))-px(gameSourceValue(b,'zpos'));
+ const scores={BlueScore:'1',BlueScoreShadow:'1',RedScore:'0',RedScoreShadow:'0',PlayingTo:'Playing to 3'};
+ for(const b of nodes.sort(sort)){
+  const id=b.name,r=gameResourceRect(flagFile,b,parent);
+  if(id==='BlueFlag'||id==='RedFlag'){
+   if(sample.carrying||!nativeGameAlpha(b)||!nativeGameInView(r))continue;
+   const color=id==='BlueFlag'?'blue':'red',state=sample.states[color],parts=nativeGameRootChildren(flagStatusFile,'FlagStatus').sort(sort);
+   for(const p of parts){
+    const q=gameResourceRect(flagStatusFile,p,r);
+    if(p.name==='Arrow')remember(nativeFlagPaint(nativeFlagCompass(color,sample.observing&&color===sample.enemy),p,q));
+    else if(p.name==='StatusIcon')remember(nativeFlagPaint(nativeFlagStatus(state),p,q));
+    else if(nativeGameDecorative(p))remember(drawNativeGameDecoration(flagStatusFile,p,r))
+   }
+  }else if(id==='CaptureFlag'){
+   if(sample.carrying)remember(nativeFlagPaint(nativeFlagCompass(sample.own),b,r,true))
+  }else if(id==='CarriedImage'||id==='SpecCarriedImage'){
+   if(id==='CarriedImage'?sample.carrying:sample.observing)remember(nativeFlagPaint(nativeFlagCarried(sample.enemy),b,r,true))
+  }else if(Object.hasOwn(scores,id))remember(nativeFlagLabel(b,scores[id],r,id==='PlayingTo'));
+  else if(['PoisonTimeLabel','PoisonIcon','OutlineImage'].includes(id))continue; // Powerup-only controls and SDK-initialized alpha 0 animated carried outline.
+  else if(nativeGameDecorative(b))remember(drawNativeGameDecoration(flagFile,b,parent,{runtime:id==='PlayingToBG'}));
+  else if(visibleControl(b)&&gameSourceValue(b,'ControlName').toLowerCase().includes('label')){
+   const value=gameSourceValue(b,'labelText');if(value&&!value.startsWith('%'))remember(nativeFlagLabel(b,stockText(value),r))
+  }
+ }
+ if(!rects.length)return parent;
+ const bounds=unionBox(rects);return [bounds.x,bounds.y,bounds.w,bounds.h]
+}
+function inspectNativeGameExtras(l){
+ const spec=l[3]==='health'?[pfile,'HudPlayerHealth',['PlayerStatusHealthImageBG','PlayerStatusHealthImage','PlayerStatusHealthBonusImage','PlayerStatusHealthValue','PlayerStatusHealthValueShadow','PlayerStatusMaxHealthValue']]:l[3]==='ammo'?[afile,'HudWeaponAmmo',['HudWeaponAmmoBG','AmmoInClip','AmmoInClipShadow','AmmoInReserve','AmmoInReserveShadow','AmmoNoClip','AmmoNoClipShadow']]:null;
+ if(!spec||!importedGameplay())return;
+ const [f,id,excluded]=spec,known=new Set(excluded.map(v=>v.toLowerCase()));
+ const nodes=nativeGameRootChildren(f,id).filter(b=>!known.has(b.name.toLowerCase())&&nativeGameDecorative(b));
+ if(!nodes.length)return;
+ const panel=el('details');panel.append(el('summary','Imported native decorations'));
+ for(const b of nodes){
+ const keys=['xpos','ypos','wide','tall','zpos','visible','alpha','image','teambg_2','teambg_3','fillcolor','bgcolor_override','bgcolor','drawcolor'].filter(k=>gameSourceValue(b,k)!=='');
+ panel.append(title(b.name),props(f,b,keys));inspectNativeButtonArt([b.name,f,b.name,'nativeImage'],panel);
+ }
+ right.append(panel)
+}
+function inspectNativeFlagObjective(){
+ right.append(title('Flag preview'),field('Sample flag state',select(nativeFlagOptions,gameFlagPreview,v=>{gameFlagPreview=v;render();autosave()})),hint('Static sample, not live flag positions. The compass uses the game-owned material for each team. A no-arrow compass is only used when spectating a carrier in first person. Status icons and carried pictures are selected by TF2 at runtime. Missing decoded local materials will not be replaced with mock art. The game’s pulsing carried-flag animation is not simulated.'));
+ for(const [f,id] of [[flagFile,'ObjectiveStatusFlagPanel'],[flagStatusFile,'FlagStatus']]){
+  for(const b of nativeGameRootChildren(f,id)){
+   const n=b.name,kind=gameSourceValue(b,'ControlName').toLowerCase();
+   if(!nativeGameDecorative(b)&&!kind.includes('label')&&!['BlueFlag','RedFlag','Arrow','CaptureFlag','CarriedImage','SpecCarriedImage','StatusIcon'].includes(n))continue;
+   const runtimeImage=['Arrow','CaptureFlag','CarriedImage','SpecCarriedImage','StatusIcon'].includes(n);
+   const runtimeVisibility=['BlueFlag','RedFlag','CaptureFlag','CarriedImage','SpecCarriedImage','PlayingTo','PlayingToBG','PoisonIcon','PoisonTimeLabel','OutlineImage'].includes(n);
+   const keys=['xpos','ypos','wide','tall','zpos','alpha',...(!runtimeVisibility?['visible']:[]),...(!runtimeImage?['image','teambg_2','teambg_3']:[]),'fillcolor','bgcolor_override','drawcolor','font','fgcolor','fgcolor_override','textAlignment'].filter(k=>gameSourceValue(b,k)!=='');
+   if(!keys.length)continue;
+   right.append(title(n),props(f,b,keys));
+   if(runtimeImage||runtimeVisibility)right.append(hint(runtimeImage?'TF2 selects this material dynamically. Edit geometry here; do not override the resource image expecting a runtime material change.':'TF2 controls this panel’s visibility. Its source geometry and alpha still apply.'));
+   if(!runtimeImage&&nativeButtonArtRows([n,f,n,'nativeImage']).length)inspectNativeButtonArt([n,f,n,'nativeImage']);
+   right.append(btn('Inspect native control',()=>openRes(f,n),'wide'))
+  }
+ }
 }
 
 function drawGame(cleanView,options={}){
@@ -1724,7 +1839,7 @@ function drawGame(cleanView,options={}){
      panelImage(findBlock(tree(pfile),'PlayerStatusHealthBonusImage'),[a-offset,c-offset,d+2*offset,e+2*offset],'',tint);ctx.restore()
     }
     if(visibleControl(hb))panelImage(hb,[x,y,w,h]);
-    if(importedGameplay()){for(const extra of childBlocks(childBlocks(tree(pfile))[0]).filter(c=>/healthbg/i.test(c.name)&&c!==hb&&!/pin/i.test(c.name)))drawNativeGameDecoration(pfile,extra,parent)}
+    drawNativeGameExtras(pfile,'HudPlayerHealth',parent,['PlayerStatusHealthImageBG','PlayerStatusHealthImage','PlayerStatusHealthBonusImage','PlayerStatusHealthValue','PlayerStatusHealthValueShadow','PlayerStatusMaxHealthValue'],side);
     backdropHit('PlayerStatusHealthImageBG',hb,parent);
     const fill=findBlock(tree(pfile),'PlayerStatusHealthImage');
     if(visibleControl(fill)){
@@ -1743,7 +1858,7 @@ function drawGame(cleanView,options={}){
    case 'ammo': {
     const ab=findBlock(tree(afile),'HudWeaponAmmoBG');
     if(visibleControl(ab))panelImage(ab,gameResourceRect(afile,ab,parent),side);
-    if(importedGameplay()){for(const extra of childBlocks(childBlocks(tree(afile))[0]).filter(c=>/ammobg/i.test(c.name)&&c!==ab&&!/pin/i.test(c.name)))drawNativeGameDecoration(afile,extra,parent)}
+    drawNativeGameExtras(afile,'HudWeaponAmmo',parent,['HudWeaponAmmoBG','AmmoInClip','AmmoInClipShadow','AmmoInReserve','AmmoInReserveShadow','AmmoNoClip','AmmoNoClipShadow'],side);
     backdropHit('HudWeaponAmmoBG',ab,parent);
     // TF2 selects clip/reserve or no-clip labels at runtime, even when the RES starts hidden.
     if(clip){
@@ -1812,23 +1927,7 @@ function drawGame(cleanView,options={}){
     if(rects.length){const r=unionBox(rects);[x,y,w,h]=[r.x,r.y,r.w,r.h]}break
    }
    case 'flag': {
-    const f=tree(flagFile),left=findBlock(f,'LeftSideBG'),right=findBlock(f,'RightSideBG'),bg=findBlock(f,'PlayingToBG');
-    [x,y,w,h]=localRect(left,parent);
-    for(const part of [left,right,findBlock(f,'OutlineBG'),bg])if(visibleControl(part))panelImage(part,gameResourceRect(flagFile,part,parent));
-    if(importedGameplay()){for(const extra of childBlocks(childBlocks(f)[0]).filter(c=>/^(?:bh_)?(?:blue|red)bg$/i.test(c.name)))drawNativeGameDecoration(flagFile,extra,parent)}
-    for(const color of ['Blue','Red']){
-     const flag=findBlock(f,color+'Flag');
-     if(!visibleControl(flag))continue;
-     const flagRect=gameResourceRect(flagFile,flag,parent);
-     for(const id of ['Arrow','Briefcase','StatusIcon']){
-      const part=findBlock(tree(UI+'flagstatus.res'),id);
-      if(!visibleControl(part))continue;
-      if(id==='Arrow')sprite('hud/objectives_flagpanel_compass_'+color.toLowerCase(),localRect(part,flagRect));
-      else panelImage(part,localRect(part,flagRect))
-     }
-    }
-    for(const [id,value] of [['BlueScoreShadow','1'],['RedScoreShadow','0'],['BlueScore','1'],['RedScore','0'],['PlayingTo','Playing to 3']])label(flagFile,id,value,parent);
-    if(importedGameplay()){const rects=['BlueScore','RedScore','PlayingTo'].map(id=>findBlock(f,id)).filter(visibleControl).map(b=>gameResourceRect(flagFile,b,parent)).filter(nativeGameInView).map(r=>({x:r[0],y:r[1],w:r[2],h:r[3]}));if(rects.length){const r=unionBox(rects);[x,y,w,h]=[r.x,r.y,r.w,r.h]}}
+    [x,y,w,h]=drawNativeFlagObjective(b,parent);
     break
    }
    case 'medic': {
@@ -2725,7 +2824,7 @@ function inspectStockPage(){
   btn('Revert this file',()=>resetResource(l[1]),'wide'),hint(editableScreens[scene]));
  if(scorePinnedLayer(l)||characterPinnedLayer(l)&&!dashboardLayer(l))right.append(hint('This native control is pinned to a sibling. Edit its source offsets here; the anchor determines its actual position. Negative pinned offsets move right/down.'));
  if(previewHideable(l))right.append(previewEditingAllowed()?btn(effectivePreviewHidden(l)?'Restore preview layer':'Delete preview layer',()=>change(()=>setPreviewHidden(l,!effectivePreviewHidden(l))),'wide'):btn('Open Experimental preview to hide sample',()=>setExperimentalMode(true),'wide'),hint('Preview visibility only. TF2 native controls, values and layout are unchanged.'));
- inspectCharacterNavigation(l);inspectDecoration(l);
+ inspectCharacterNavigation(l);inspectDecoration(l);inspectNativeLayerOptions(l);
  if(contextPage(scene)){inspectImages(l);inspectContextPage(l);return}
  inspectShortcutGeometry(l);inspectImages(l);inspectPreviewGeometry(l);inspectScoreStats(l);inspectScoreColumns(l);inspectPresets(l);inspectNativeLoadout(l);
  if(l[2]==='BackgroundHeader')right.append(hint('The body covers the lower part of this shared header. Edit its full width and height in the inspector.'));
@@ -2736,7 +2835,7 @@ function inspectStockPage(){
  if(scene!=='Scoreboard'){
   detail.append(field('Preview class',select(db.names.slice(1).map((n,i)=>[i+1,n]),role,v=>{role=+v;render();autosave()})),field('Preview team',select([['RED','RED'],['BLU','BLU']],team,v=>{team=v;render();autosave()})));
   if(runtimePreviewPage())detail.append(field(scene==='Equipment'?'Equipment view':'Loadout view',select([['native','Native (game layout)'],['design','EXPERIMENTAL (not exported)']],equipmentDesignPreview?'design':'native',v=>setExperimentalMode(v==='design'))),hint(equipmentDesignPreview?'EXPERIMENTAL: changes to individual sample positions, visibility and art are not exported to TF2.':'Native game layout. Saved experimental offsets are preserved but not applied.'),btn('Use native layout',()=>setExperimentalMode(false)),btn('Clear preview offsets',clearRuntimePreviewOffsets));
-  if(scene==='Loadout'){detail.append(btn('Open class equipment preview',()=>switchPage('Equipment')));if(contextPage('Backpack'))detail.append(btn('Open Backpack page',()=>switchPage('Backpack')))}
+  if(scene==='Loadout'){detail.append(btn('Open class equipment preview',()=>switchPage('Equipment')));if(contextPage('Backpack'))detail.append(btn('Open Backpack page',()=>switchPage('Backpack')));if(contextPage('Crafting'))detail.append(btn('Open Crafting page',()=>switchPage('Crafting')))}
   if(scene==='Equipment')detail.append(btn('Open item picker preview',()=>switchPage('Items')))
  }
 }
@@ -3124,7 +3223,7 @@ function drawContextBackpackPage(cleanView){
  for(const {l,i} of sorted.filter(({l})=>l[1]===characterFile&&!['sheet','tabStyle'].includes(l[3]))){
   const b=info(l);if(!visibleControl(b))continue;
   let r=contextBackpackPos(l);
-  if(l[2]==='BackgroundHeader'){
+  if(/backgroundheader/i.test(l[2])){
    ctx.save();ctx.beginPath();ctx.rect(frame[0],frame[1],frame[2],Math.max(0,page[1]-frame[1]));ctx.clip();paintCharacterPanel(b,r);ctx.restore();
    const end=Math.min(r[1]+r[3],page[1]);r=[r[0],Math.max(r[1],frame[1]),r[2],Math.max(0,end-Math.max(r[1],frame[1]))]
   }else if(l[3]==='button')nativeMenuButton(b,r,l[4]);else if(l[3]==='label')hudLabel(b,stockText(val(b,'labelText',l[4]),l[4]),r);else paintCharacterPanel(b,r);
@@ -3442,7 +3541,7 @@ function drawContextMedic(){
  for(const b of [...siblings].sort((a,b)=>px(nativeMenuValue(a,'zpos'))-px(nativeMenuValue(b,'zpos')))){
   if(!contextControl(b))continue;
   const segment=b.name.match(/^ChargeMeter([1-4])$/),normal=b.name==='ChargeMeter'||b.name==='ChargeLabel',individual=b.name==='IndividualChargesLabel';
-  if(vacc&&normal||!vacc&&(segment||individual))continue;
+  if(vacc&&normal||!vacc&&(segment||individual||b.name==='ResistIcon'))continue;
   const r=nativeMenuPinnedRect(b,root,siblings),progress=segment?Math.max(0,Math.min(1,(charge-(+segment[1]-1)*25)/25)):b.name==='ChargeMeter'?charge/100:undefined;
   contextPaint(b,r,{charge,progress})
  }
@@ -3502,10 +3601,497 @@ function inspectContextGame(l){
  if(contextGameFixed(l))detail.append(hint('This panel is pinned, shared, or repositioned by the game. Change the native source fields/anchor, not an independent canvas position.'));
 }
 
+// Native pre-spawn selection panels. Game networking/model state is never executed.
+const contextJoinNames=['TeamPicker','ClassPicker'];
+const contextJoinFiles={TeamPicker:'resource/ui/teammenu.res',ClassPicker:'resource/ui/classselection.res'};
+const contextJoinClasses=['scout','soldier','pyro','demoman','heavyweapons','engineer','medic','sniper','spy','random'];
+const contextJoinClassNames=['Scout','Soldier','Pyro','Demoman','Heavy','Engineer','Medic','Sniper','Spy','Random'];
+const contextJoinTeamNames=['BLU','RED','Random','Spectate'];
+let contextJoinState={team:'blue',classId:'soldier',teamState:'normal',mvm:false};
+const contextJoinFields=/^(?:xpos|ypos|wide|tall|zpos|visible|enabled|alpha|pin_to_sibling|pin_corner_to_sibling|pin_to_sibling_corner|font|labeltext|textalignment|textinset[xy]|command|image|image_default|image_armed|image_selected|image_drawcolor|image_armedcolor|image_selectedcolor|scaleimage|fillcolor|drawcolor|draw_corner_width|draw_corner_height|paintbackground|paintbackgroundtype|paintborder|border(?:_[a-z]+)?|[a-z0-9_]*(?:fgcolor|bgcolor)(?:_override)?)$/i;
+const contextJoinKeys=b=>[...new Set((b?.entries||[]).filter(e=>e.type==='pair'&&contextJoinFields.test(e.key)&&!/\$_disabled_|LINUX|OSX|PS3|X360/i.test(e.condition||'')).map(e=>e.key))];
+function contextJoinWrapper(page){const f=contextJoinFiles[page];return f&&db.files[f]?childBlocks(tree(f))[0]:null}
+function contextJoinRows(page){
+ const f=contextJoinFiles[page],wrapper=contextJoinWrapper(page);if(!wrapper)return [];
+ const rows=[],seen=new Set();for(const b of childBlocks(wrapper)){
+  const ctrl=nativeMenuValue(b,'ControlName');if(!ctrl||nativeMenuValue(b,'wide')===''||nativeMenuValue(b,'tall')===''||seen.has(b.name.toLowerCase()))continue;
+  seen.add(b.name.toLowerCase());const model=/modelpanel/i.test(ctrl),classIndex=contextJoinClasses.indexOf(b.name.toLowerCase()),teamIndex=b.name.match(/^teambutton([0-3])$/i),name=page==='ClassPicker'&&classIndex>=0?contextJoinClassNames[classIndex]+' class button':teamIndex?contextJoinTeamNames[+teamIndex[1]]+' team button':b.name;
+  rows.push([name,f,b.name,model?'joinModel':'joinNative','',contextJoinKeys(b),{page}])
+ }return rows
+}
+function contextJoinPages(){return Object.fromEntries(contextJoinNames.map(page=>[page,contextJoinRows(page)]))}
+function contextJoinPage(l){return l?.[6]?.page||contextJoinNames.find(page=>contextJoinFiles[page]===l?.[1])||scene}
+function contextJoinNode(l){return scoreDirect(contextJoinWrapper(contextJoinPage(l)),l[2])}
+function contextJoinViewport(page){const w=contextJoinWrapper(page),frame=scoreDirect(w,page==='ClassPicker'?'class':'team');return frame?nativeMenuLocalRect(frame,[0,0,W,H]):[0,0,W,H]}
+function contextJoinParent(l){return /^(?:class|team)$/i.test(l[2])?[0,0,W,H]:contextJoinViewport(contextJoinPage(l))}
+function contextJoinPos(l){const b=contextJoinNode(l),p=contextJoinParent(l);return b?nativeMenuPinnedRect(b,p,childBlocks(contextJoinWrapper(contextJoinPage(l)))):[0,0,0,0]}
+function contextJoinFixed(l){return !!l&&(/^class$|^team$/i.test(l[2])||!!nativeMenuValue(contextJoinNode(l),'pin_to_sibling'))}
+function contextJoinVisible(b,page){
+ if(!b||nativeMenuValue(b,'visible','1')==='0')return false;
+ const id=b.name;
+ if(b.condition&&!/^\[\$(?:WIN32|WINDOWS)\]$/i.test(b.condition)&&!/^\[!\$(?:POSIX|LINUX|OSX|X360|PS3)\]$/i.test(b.condition))return false;
+ if(/^(?:SysMenu|MapInfo|mapname|StartExplanation|ClassHighlightPanel)$/i.test(id))return false;
+ if(page==='TeamPicker'&&/^(?:TeamsFull|Highlander)/i.test(id))return false;
+ if(page==='ClassPicker'&&/^MvMUpgradeImage/i.test(id)&&!contextJoinState.mvm)return false;
+ return true
+}
+function contextJoinSample(b,page){
+ const id=b.name.toLowerCase(),s=nativeMenuValue(b,'labelText');
+ if(page==='TeamPicker'){if(/^bluecount$|^bh_bluecountshadow$/.test(id))return '6';if(/^redcount$|^bh_redcountshadow$/.test(id))return '5'}
+ if(page==='ClassPicker'&&/^num(?:scout|soldier|pyro|demoman|heavy|engineer|medic|sniper|spy)$/.test(id))return id==='numsoldier'?'2':'1';
+ return stockText(s,'').replace(/&&|&(?=[A-Za-z0-9])/g,m=>m==='&&'?'&':'')
+}
+function contextJoinPaintClass(b,r){
+ const im=scoreDirect(b,'SubImage'),selected=b.name.toLowerCase()===contextJoinState.classId;
+ if(nativeMenuValue(b,'paintbackground')!=='0')box(...r,css(nativeMenuValue(b,'defaultBgColor_override','Button.BgColor')));
+ if(nativeMenuValue(b,'paintborder')!=='0')drawBorder(nativeMenuValue(b,'border_default'),r);
+ if(im&&nativeMenuValue(im,'visible','1')!=='0'){
+  const ir=nativeMenuLocalRect(im,r),src=nativeMenuValue(b,selected?'image_armed':'image_default',nativeMenuValue(im,'image')),base=materialKey(src),standard=/^vgui\/class_sel_sm_(.+)_inactive$/i.exec(base);let key=base;
+  // Only game-standard class icons have a verified team variant; custom material assignments win.
+  if(standard&&selected){const candidate='vgui/class_sel_sm_'+standard[1]+'_'+(contextJoinState.team==='blue'?'blu':'red');if(stockImage(candidate))key=candidate}
+  const tint=css(nativeMenuValue(b,selected?'image_selectedcolor':'image_drawcolor'),null);
+  if(key&&stockImage(key))sprite(key,ir,tint);else panelImage(im,ir,'',tint)
+ }
+ const caption=contextJoinSample(b,'ClassPicker');if(caption)hudLabel(b,caption,r,css('TanLight'),'defaultFgColor_override')
+}
+function contextJoinPaintModel(b,r,page){
+ // Actual 3D meshes, animations, door interaction and equipped cosmetics belong to the game.
+ if(page!=='ClassPicker'||b.name!=='TFPlayerModel')return;
+ const cls=contextJoinState.classId==='random'?'soldier':contextJoinState.classId,alias=({heavyweapons:'heavy',demoman:'demo'})[cls]||cls;
+ const side=contextJoinState.team==='blue'?'blue':'red';
+ const candidates=['vgui/class_portraits/'+(alias==='demo'?'demoman':alias)+(side==='blue'?'_blue_alpha':'_alpha'),'hud/class_'+(alias==='engineer'?'engi':alias)+side];
+ const image=candidates.find(k=>stockImage(k));if(!image)return;
+ const a=stockImage(image),h=r[3]*.76,w=Math.min(r[2]*.8,h*a.width/a.height);sprite(image,[r[0]+(r[2]-w)/2,r[1]+(r[3]-h)/2,w,h]);
+}
+function drawContextJoinPage(cleanView=false){
+ const page=scene,wrapper=contextJoinWrapper(page);if(!wrapper)return;box(0,0,W,H,'#302b27');
+ const rows=stockPages[page]||contextJoinRows(page),ordered=rows.map((l,i)=>({l,i,b:contextJoinNode(l)})).filter(x=>x.b).sort((a,b)=>px(nativeMenuValue(a.b,'zpos'))-px(nativeMenuValue(b.b,'zpos')));
+ const customTeam=page==='TeamPicker'&&!!scoreDirect(wrapper,'bh_TeamBlue');
+ for(const {l,i,b} of ordered){const r=contextJoinPos(l),active=tab===page&&sel===i;if(!contextJoinVisible(b,page)||!nativeMenuImportedRectVisible(r)){if(!cleanView&&active&&nativeMenuImportedRectVisible(r))hit(page,i,...r,true);continue}
+  const id=b.name.toLowerCase(),ctrl=nativeMenuValue(b,'ControlName').toLowerCase();
+  if(l[3]==='joinModel')contextJoinPaintModel(b,r,page);
+  else if(page==='ClassPicker'&&contextJoinClasses.includes(id))contextJoinPaintClass(b,r);
+  else if(page==='TeamPicker'&&/^teambutton[0-3]$/.test(id)){
+   if(!customTeam){const n=+id.at(-1),colors=['#546f86','#994c44','#69615b','#6b6460'];box(...r,colors[n]);line(...r,'#b2a794');const [x,y,w,h]=r;text(contextJoinTeamNames[n],x+w/2,y+h*.6,14,'#ebe2cc',w,'center')}
+   const caption=contextJoinSample(b,page);if(caption)hudLabel(b,caption,r,css('TanLight'),'defaultFgColor_override')
+  }else if(ctrl.includes('label'))hudLabel(b,contextJoinSample(b,page),r);
+  else {const fill=nativeMenuValue(b,'fillcolor');if(fill)box(...r,css(fill,'rgba(0,0,0,0)'));nativeMenuNode(b,r,contextJoinSample(b,page))}
+  if(!cleanView)hit(page,i,...r,active)
+ }
+ // Conditions are game-owned; the stock doors are deliberately represented by simple labeled regions.
+ if(page==='TeamPicker'&&contextJoinState.teamState!=='normal')for(const id of contextJoinState.teamState==='full'?['TeamsFullLabelShadow','TeamsFullLabel','TeamsFullArrow']:['HighlanderLabelShadow','HighlanderLabel']){
+  const b=scoreDirect(wrapper,id);if(!b)continue;const l=rows.find(v=>v[2]===b.name);if(!l)continue;const r=contextJoinPos(l);if(nativeMenuImportedRectVisible(r))nativeMenuNode(b,r,contextJoinSample(b,page),true)
+ }
+}
+function inspectContextJoin(l){
+ const page=contextJoinPage(l),b=contextJoinNode(l),refresh=()=>{render();autosave()};if(!b)return;
+ if(l[3]==='joinModel')right.append(hint('Native model panel bounds are editable. The editor cannot render a live 3D model/door or equipped cosmetics; the class player model uses a stock icon sample only.'));
+ const im=scoreDirect(b,'SubImage');if(im){const keys=contextJoinKeys(im);if(keys.length)right.append(title('Native nested image'),props(l[1],im,keys));right.append(hint('Image fields point to the selected local material, not a copied screenshot. Class selection/hover art may be changed by TF2 at runtime.'))}
+ if(contextJoinFixed(l))right.append(hint('This panel is pinned or full-screen. Edit native source offsets/anchor instead of independent canvas drag.'));
+ if(nativeMenuValue(b,'command'))right.append(hint('Native action: '+nativeMenuValue(b,'command')+'. The editor never executes game commands.'));
+ if(page==='ClassPicker')detail.append(title('Class selection sample'),field('Team',select([['blue','BLU'],['red','RED']],contextJoinState.team,v=>{contextJoinState.team=v;refresh()})),field('Selected class',select(contextJoinClasses.map((id,i)=>[id,contextJoinClassNames[i]]),contextJoinState.classId,v=>{contextJoinState.classId=v;refresh()})),field('Mode',select([['normal','Normal'],['mvm','MvM']],contextJoinState.mvm?'mvm':'normal',v=>{contextJoinState.mvm=v==='mvm';refresh()})),hint('Actual team membership, class counts, upgraded classes, tips and 3D model animations are game-owned. Preview is a synthetic selection.'));
+ else detail.append(title('Team selection sample'),field('Team condition',select([['normal','Normal'],['full','Teams full'],['highlander','Highlander']],contextJoinState.teamState,v=>{contextJoinState.teamState=v;refresh()})),hint('Stock 3D doors and animated characters require the game engine; preview uses labeled team regions. Imported 2D team art is drawn from actual native resources. Counts and availability are sample values.'));
+}
+
+// Semantic native Crafting page. Recipe counts/art are representative stock schema samples, never a live inventory or craft operation.
+const contextCraftingFile='resource/ui/craftingpanel.res';
+const contextCraftingGridKeys=['item_crafting_offcenter_x','item_ypos','output_item_ypos','item_backpack_xdelta','item_backpack_ydelta'];
+const contextCraftingFilterKeys=['filter_xoffset','filter_ypos','filter_xdelta'];
+const contextCraftingCategoryNames=['Crafting Items','Common Items','Rare Items','Special'];
+const contextCraftingFilterArt=['crafticon_crafting_items','crafticon_common_items','crafticon_rare_items','crafticon_special_blueprints'];
+// IDs, names, descriptions and quantities checked against the installed items_game recipe definitions. These are sample-only.
+const contextCraftingRecipeSamples=[
+ [[3,'Smelt class weapons','Requires: 2 weapons used by the same class',2,1,'scrap_metal','Scrap Metal'],[4,'Combine Scrap Metal','Requires: 3 Scrap Metal',3,1,'reclaimed_metal','Reclaimed Metal'],[5,'Combine Reclaimed Metal','Requires: 3 Reclaimed Metal',3,1,'refined_metal','Refined Metal'],[7,'Fabricate Class Token','Requires: 3 weapons used by the same class',3,1,'','Class Token'],[8,'Fabricate Slot Token','Requires: 3 weapons equipped in the same loadout slot',3,1,'','Slot Token'],[13,'Rebuild Class Token','Requires: 1 weapon, 1 Class Token',2,1,'','Class Token'],[14,'Rebuild Slot Token','Requires: 1 weapon, 1 Slot Token',2,1,'','Slot Token'],[15,'Smelt Tokens','Requires: 3 Tokens',3,1,'reclaimed_metal','Reclaimed Metal'],[22,'Smelt Reclaimed Metal','Requires: 1 Reclaimed Metal',1,3,'scrap_metal','Scrap Metal'],[23,'Smelt Refined Metal','Requires: 1 Refined Metal',1,3,'reclaimed_metal','Reclaimed Metal']],
+ [[29,'Fabricate Shortstop','Requires: Reclaimed Metal, Force-a-Nature',2,1,'shortstop','Shortstop'],[48,'Fabricate Loch-n-Load','Requires: Reclaimed Metal, Scottish Resistance',2,1,'lochnload','Loch-n-Load'],[66,'Fabricate Soda Popper','Requires: Reclaimed Metal, Bonk! Atomic Punch, Force-a-Nature',3,1,'soda_popper','Soda Popper'],[70,'Fabricate Tomislav','Requires: 2 Reclaimed Metal, Brass Beast',3,1,'tomislav','Tomislav']],
+ [[6,'Fabricate headgear','Requires: 3 Refined Metal',3,1,'','Piece of headwear'],[9,'Rebuild headgear','Requires: 2 pieces of headwear',2,1,'','Piece of headwear'],[10,'Fabricate class headgear','Requires: 4 Refined Metal, 1 Class Token',5,1,'','Class specific headwear'],[16,'Fabricate Bonk Helm',"Requires: 2 Bonk! Atomic Punch, Batter's Helmet",3,1,'','Bonk Helm']],
+ [[42,'Fabricate Saxton Hale Halloween Mask','Requires: 9 costume masks',9,1,'','Saxton Hale Halloween Mask'],[43,"Fabricate Horseless Headless Horsemann's Headtaker","Requires: Scotsman's Skullcutter, Refined Metal, Haunted Metal Scrap",3,1,'',"Horseless Headless Horsemann's Headtaker"],[44,'Fabricate Haunted Headgear','Requires: 4 Refined Metal, Haunted Metal Scrap',5,1,'','Haunted Headgear'],[116,'Fabricate Power Up Canteen','Requires: 4 Scrap Metal',4,1,'','Power Up Canteen'],[-1,'Custom Blueprint','Craft any set of items you like, and the game attempts to match a blueprint.',12,0,'','']]
+];
+let contextCraftingCategory=0,contextCraftingRecipeIndex=0;
+const contextCraftingSample=()=>contextCraftingRecipeSamples[contextCraftingCategory]?.[contextCraftingRecipeIndex]||contextCraftingRecipeSamples[0][0];
+const contextCraftingWrapper=()=>childBlocks(tree(contextCraftingFile))[0];
+const contextCraftingRoot=()=>scoreDirect(contextCraftingWrapper(),'crafting_panel');
+const contextCraftingSelected=()=>scoreDirect(contextCraftingWrapper(),'selectedrecipecontainer');
+const contextCraftingScroller=()=>scoreDirect(contextCraftingWrapper(),'recipecontainerscroller');
+const contextCraftingContainer=()=>scoreDirect(contextCraftingWrapper(),'recipecontainer');
+const contextCraftingCards=()=>scoreDirect(contextCraftingRoot(),'modelpanels_kv');
+const contextCraftingRecipes=()=>scoreDirect(contextCraftingRoot(),'recipebuttons_kv');
+const contextCraftingFilters=()=>scoreDirect(contextCraftingRoot(),'recipefilterbuttons_kv');
+const contextCraftingKeys=(b,keys)=>keys.filter(k=>pcs(b,k).length);
+function contextCraftingRows(){
+ if(!db.files[contextCraftingFile]||!contextCraftingRoot())return [];
+ const rows=[],ids=new Set(),add=(label,b,kind,sample,keys)=>{
+  if(!b)return;rows.push([label,contextCraftingFile,b.name,kind,sample,contextCraftingKeys(b,keys)])
+ };
+ const root=contextCraftingRoot(),selected=contextCraftingSelected(),scroller=contextCraftingScroller(),container=contextCraftingContainer();
+ add('Crafting background',root,'craftingRoot','',[...layoutKeys,'bgcolor_override','infocus_bgcolor_override','outoffocus_bgcolor_override','paintbackground','paintborder','border']);
+ rows.push(...sharedChrome(),...characterTabRows(),loadoutFooter,...characterExtraRows(),...dashboardRows());
+ add('Shared item slot geometry',root,'craftingGrid','',contextCraftingGridKeys);
+ add('Shared item card style',contextCraftingCards(),'craftingCards','',['wide','tall','model_xpos','model_ypos','model_wide','model_tall','model_center_x','text_ypos','text_center','noitem_textcolor','bgcolor_override','paintbackground','paintborder','name_only','model_only']);
+ add('Category filter layout',root,'craftingFilterLayout','',contextCraftingFilterKeys);
+ add('Shared category button template',contextCraftingFilters(),'craftingFilterStyle','',['wide','tall','font','visible','enabled','drawcolor','activeimage','inactiveimage','scaleImage','paintbackground','paintborder','bgcolor_override']);
+ add('Shared blueprint button template',contextCraftingRecipes(),'craftingRecipeStyle','',['xpos','wide','tall','font','visible','textAlignment','textinsetx','defaultFgColor_override','defaultBgColor_override','armedFgColor_override','armedBgColor_override','depressedFgColor_override','depressedBgColor_override','paintbackground','paintborder','border_default','border_armed']);
+ const props=[...new Set([...layoutKeys,'visible','enabled','zpos','pin_to_sibling','pin_corner_to_sibling','pin_to_sibling_corner','font','labelText','textAlignment','textinsetx','textinsety','fgcolor','fgcolor_override','bgcolor_override','defaultFgColor_override','defaultBgColor_override','armedFgColor_override','armedBgColor_override','depressedFgColor_override','depressedBgColor_override','border','border_default','border_armed','paintbackground','paintborder','image','drawcolor','wrap'])];
+ add('Blueprint list viewport',scroller,'craftingNative','',[...props,'autohide_buttons']);
+ // Runtime sets container tall to selected recipe count; position is scroller-local.
+ add('Blueprint list container',container,'craftingListContainer','',['xpos','ypos','wide','bgcolor_override','paintbackground','paintborder','border']);
+ add('Selected blueprint panel',selected,'craftingNative','',props);
+ const names={ClassLabel:'Crafting title',RecipeTitle:'Selected recipe title',RecipeInputStringLabel:'Recipe requirements',InputLabel:'Input heading',OutputLabel:'Output heading',CraftButton:'Craft button (preview)',FreeAccountLabel:'Premium restriction (conditional)',UpgradeButton:'Upgrade button (conditional)',ShowExplanationsButton:'Help button'};
+ const sample={ClassLabel:'Select a blueprint to use',InputLabel:'Will consume:',OutputLabel:'Will Create:',CraftButton:'Craft!',FreeAccountLabel:'Premium account required',UpgradeButton:'Upgrade',ShowExplanationsButton:'?'};
+ for(const b of [...scoreChildren(contextCraftingWrapper()),...scoreChildren(selected)]){
+  if([root,selected,scroller,container].includes(b)||!val(b,'ControlName')||!val(b,'wide')||!val(b,'tall')||/itemmodelpanel/i.test(val(b,'ControlName'))||b.name==='TooltipPanel'||ids.has(b.name.toLowerCase()))continue;
+  ids.add(b.name.toLowerCase());add(names[b.name]||b.name,b,'craftingNative',sample[b.name]||'',props)
+ }
+ return rows.filter(l=>hasControl(l)).filter((l,i,a)=>a.findIndex(v=>v[1]===l[1]&&v[2]===l[2]&&v[3]===l[3])===i)
+}
+function contextCraftingNode(l){
+ if(l[1]!==contextCraftingFile)return info(l);
+ if(['craftingRoot','craftingGrid','craftingFilterLayout'].includes(l[3]))return contextCraftingRoot();
+ if(l[3]==='craftingCards')return contextCraftingCards();
+ if(l[3]==='craftingRecipeStyle')return contextCraftingRecipes();
+ if(l[3]==='craftingFilterStyle')return contextCraftingFilters();
+ return scoreDirect(contextCraftingWrapper(),l[2])||scoreDirect(contextCraftingSelected(),l[2])||scoreFind(contextCraftingWrapper(),l[2])
+}
+function contextCraftingViewport(){
+ const page=equipmentPageRect(characterFrame()),root=contextCraftingRoot();
+ if(!root)return page;
+ const p=nativeMenuLocalRect(root,page);if(!val(root,'wide'))p[2]=page[2];if(!val(root,'tall'))p[3]=page[3];return p
+}
+function contextCraftingSelectedRect(){
+ const root=contextCraftingSelected(),p=contextCraftingViewport();
+ return root?nativeMenuPinnedRect(root,p,scoreChildren(contextCraftingWrapper())):p
+}
+function contextCraftingScrollerRect(){
+ const root=contextCraftingScroller(),p=contextCraftingViewport();
+ return root?nativeMenuPinnedRect(root,p,scoreChildren(contextCraftingWrapper())):p
+}
+function contextCraftingParent(l){
+ const frame=characterFrame();
+ if(dashboardLayer(l))return characterNavParent(l);
+ if(l[1]===characterFile)return l[2]==='HeaderLine'?characterSheetRect(frame):frame;
+ if(l[3]==='craftingRoot')return equipmentPageRect(frame);
+ if(l[3]==='craftingRecipeStyle'||l[3]==='craftingListContainer')return contextCraftingScrollerRect();
+ if(['craftingCards','craftingGrid'].includes(l[3])||scoreChildren(contextCraftingSelected()).includes(contextCraftingNode(l)))return contextCraftingSelectedRect();
+ return contextCraftingViewport()
+}
+function contextCraftingItemRects(inputCount=contextCraftingSample()[3],outputCount=contextCraftingSample()[4]){
+ const root=contextCraftingRoot(),style=contextCraftingCards(),[x,y,pw,ph]=contextCraftingSelectedRect();
+ if(!root||!style)return {inputs:[],outputs:[]};
+ const w=Math.max(0,nativeMenuNum(val(style,'wide'),pw)),h=Math.max(0,nativeMenuNum(val(style,'tall'),ph));
+ if(!(w>0&&h>0))return {inputs:[],outputs:[]};
+ const x0=x+px(val(root,'item_crafting_offcenter_x')),sx=w+px(val(root,'item_backpack_xdelta')),sy=h+px(val(root,'item_backpack_ydelta'));
+ const make=(count,y0,max)=>Array.from({length:Math.max(0,Math.min(max,count))},(_,i)=>[x0+i%4*sx,y+y0+Math.floor(i/4)*sy,w,h]);
+ return {inputs:make(inputCount,px(val(root,'item_ypos')),12),outputs:make(outputCount,px(val(root,'output_item_ypos')),4)}
+}
+function contextCraftingRecipeRects(){
+ const template=contextCraftingRecipes(),scroller=contextCraftingScrollerRect(),block=contextCraftingContainer();
+ if(!template||!block)return [];
+ // C++ positions generated blueprint buttons at template X, row*(height+2), in the scroller's child container.
+ const parent=nativeMenuLocalRect(block,scroller),[x,y,pw,ph]=parent,w=nativeMenuNum(val(template,'wide'),pw),h=nativeMenuNum(val(template,'tall'),ph);
+ if(!(w>0&&h>0))return [];
+ const x0=x+nativeMenuNum(val(template,'xpos'),pw,w),count=contextCraftingRecipeSamples[contextCraftingCategory].length;
+ return Array.from({length:count},(_,i)=>[x0,y+i*(h+2),w,h])
+}
+function contextCraftingFilterRects(){
+ const root=contextCraftingRoot(),style=contextCraftingFilters(),[x,y,pw,ph]=contextCraftingViewport();
+ if(!root||!style)return [];
+ const w=nativeMenuNum(val(style,'wide'),pw),h=nativeMenuNum(val(style,'tall'),ph);if(!(w>0&&h>0))return [];
+ const x0=x+pw/2+px(val(root,'filter_xoffset')),y0=y+px(val(root,'filter_ypos')),step=w+px(val(root,'filter_xdelta'));
+ return Array.from({length:4},(_,i)=>[x0+i*step,y0,w,h])
+}
+function contextCraftingUnion(rects){return contextBackpackUnion(rects)}
+function contextCraftingPos(l){
+ if(dashboardLayer(l)||l[1]===characterFile)return characterLayerRect(l,contextCraftingParent(l));
+ if(l[3]==='craftingRoot')return contextCraftingViewport();
+ if(['craftingGrid','craftingCards'].includes(l[3])){const {inputs,outputs}=contextCraftingItemRects();return contextCraftingUnion([...inputs,...outputs])}
+ if(['craftingFilterLayout','craftingFilterStyle'].includes(l[3]))return contextCraftingUnion(contextCraftingFilterRects());
+ if(l[3]==='craftingRecipeStyle')return contextCraftingUnion(contextCraftingRecipeRects());
+ const b=contextCraftingNode(l),p=contextCraftingParent(l);
+ const siblings=scoreChildren(contextCraftingSelected()).includes(b)?scoreChildren(contextCraftingSelected()):scoreChildren(contextCraftingWrapper());
+ return b?nativeMenuPinnedRect(b,p,siblings):[0,0,0,0]
+}
+function contextCraftingFixed(l){
+ if(!l)return false;if(dashboardLayer(l)||l[1]===characterFile)return characterPinnedLayer(l)||['sheet','tabStyle'].includes(l[3]);
+ if(l[1]!==contextCraftingFile)return false;
+ return l[3]!=='craftingNative'||!!nativeMenuValue(contextCraftingNode(l),'pin_to_sibling')
+}
+function contextCraftingHit(l,i,r,cleanView){
+ if(cleanView||!r||!nativeMenuImportedRectVisible(r))return;
+ const [x,y,w,h]=r,top=Math.max(0,y),left=Math.max(0,x);
+ if(Math.min(W,x+w)>left&&Math.min(H,y+h)>top)hit('Crafting',i,left,top,Math.min(W,x+w)-left,Math.min(H,y+h)-top,tab==='Crafting'&&sel===i)
+}
+function paintContextCraftingFilters(){
+ const style=contextCraftingFilters();if(!style)return;
+ for(const [i,r] of contextCraftingFilterRects().entries()){
+  const [x,y,w,h]=r,active=i===contextCraftingCategory,base='vgui/'+contextCraftingFilterArt[i],key=active&&art[base+'_over']?base+'_over':base;
+  if(art[key])sprite(key,r);
+  else{
+   // Native stock image missing from this pack, so state is explicitly schematic rather than invented art.
+   const bg=val(style,'bgcolor_override');if(bg)box(...r,css(bg));line(...r,css(active?'TFOrange':'TanLight'));
+   const labels=['Crafting','Common','Rare','Special'];text(labels[i],x+w/2,y+h/2,7,css(active?'TFOrange':'TanLight'),w-2,'center','MenuKeys')
+  }
+ }
+}
+function paintContextCraftingRecipes(){
+ const style=contextCraftingRecipes();if(!style)return;const clip=contextCraftingScrollerRect();
+ ctx.save();ctx.beginPath();ctx.rect(...clip);ctx.clip();
+ for(const [i,r] of contextCraftingRecipeRects().entries()){
+  const [x,y,w,h]=r,active=i===contextCraftingRecipeIndex;
+  const bg=val(style,active?'depressedBgColor_override':'defaultBgColor_override'),fg=val(style,active?'depressedFgColor_override':'defaultFgColor_override','TanLight');
+  if(bg&&val(style,'paintbackground','1')!=='0')box(...r,css(bg));
+  if(val(style,'paintborder','1')!=='0')drawBorder(val(style,'border_default'),r);
+  const font=val(style,'font'),size=fontHeight(font,10),align=val(style,'textAlignment').toLowerCase().includes('west')?'left':'center',inset=px(val(style,'textinsetx'));
+  text(contextCraftingRecipeSamples[contextCraftingCategory][i][1],align==='left'?x+inset:x+w/2,y+h/2,size,css(fg),w-2*inset,align,font)
+ }
+ ctx.restore()
+}
+function paintContextCraftingItems(){
+ const style=contextCraftingCards(),sample=contextCraftingSample(),{inputs,outputs}=contextCraftingItemRects();if(!style)return;
+ function draw(r,key,label){
+  const [x,y,w,h]=r,bg=val(style,'bgcolor_override');
+  if(bg&&val(style,'paintbackground','1')!=='0')box(...r,css(bg));
+  if(val(style,'paintborder','1')!=='0')drawBorder('EconItemBorder',r);
+  if(key&&art[key]){
+   // Crafting often omits model_wide; fit the actual stock inventory image into the authored model area.
+   const modelW=px(val(style,'model_wide'))||Math.max(0,w-4),modelH=px(val(style,'model_tall'))||Math.max(0,h-4);
+   const oy=px(val(style,'model_ypos')),ox=val(style,'model_xpos')!==''?px(val(style,'model_xpos')):(w-modelW)/2;
+   sprite(key,[x+ox,y+oy,modelW,modelH])
+  }else if(label){const font=inventoryCaptionFont(style),size=fontHeight(font,9);text(label,x+w/2,y+h/2,size,css(val(style,'noitem_textcolor','TanLight')),w-4,'center',font)}
+ }
+ // Empty input slots: they are editable style samples, not selected actual items.
+ for(const r of inputs)draw(r,'','Select item');
+ for(const r of outputs)draw(r,sample[5],sample[6])
+}
+function paintContextCraftingNative(l,b,r){
+ const sample=contextCraftingSample(),id=l[2];
+ if(!visibleControl(b)||!nativeMenuImportedRectVisible(r)||['FreeAccountLabel','UpgradeButton'].includes(id)||id==='OutputLabel'&&!sample[4])return false;
+ if(id==='RecipeTitle')hudLabel(b,sample[1],r);
+ else if(id==='RecipeInputStringLabel')hudLabel(b,sample[2],r);
+ else if(id==='InputLabel'||id==='OutputLabel'||id==='ClassLabel')hudLabel(b,stockText(val(b,'labelText',l[4]),l[4]),r);
+ else if(id==='CraftButton')nativeMenuButton(b,r,l[4]); // button is rendered only; no command is ever issued.
+ else nativeMenuNode(b,r,l[4]);
+ return true
+}
+function drawContextCraftingPage(cleanView){
+ const rows=stockPages.Crafting||contextCraftingRows(),root=contextCraftingRoot(),frame=characterFrame(),page=equipmentPageRect(frame);if(!root)return;
+ const frameBlock=scoreFind(tree(characterFile),'character_info');if(val(frameBlock,'bgcolor_override'))box(...frame,css(val(frameBlock,'bgcolor_override')));
+ const rootRect=contextCraftingViewport();if(val(root,'bgcolor_override')&&val(root,'paintbackground','1')!=='0')box(...rootRect,css(val(root,'bgcolor_override')));
+ const sorted=rows.map((l,i)=>({l,i})),base=sorted.find(({l})=>l[3]==='craftingRoot');if(base)contextCraftingHit(base.l,base.i,rootRect,cleanView);
+ for(const {l,i} of sorted.filter(({l})=>l[1]===characterFile&&!['sheet','tabStyle'].includes(l[3]))){
+  const b=info(l);if(!visibleControl(b))continue;let r=contextCraftingPos(l);
+  if(/backgroundheader/i.test(l[2])){
+   ctx.save();ctx.beginPath();ctx.rect(frame[0],frame[1],frame[2],Math.max(0,page[1]-frame[1]));ctx.clip();paintCharacterPanel(b,r);ctx.restore();
+   const end=Math.min(r[1]+r[3],page[1]);r=[r[0],Math.max(r[1],frame[1]),r[2],Math.max(0,end-Math.max(r[1],frame[1]))]
+  }else if(l[3]==='button')nativeMenuButton(b,r,l[4]);else if(l[3]==='label')hudLabel(b,stockText(val(b,'labelText',l[4]),l[4]),r);else paintCharacterPanel(b,r);
+  contextCraftingHit(l,i,r,cleanView)
+ }
+ const tabs=paintCharacterTabs(frame),sheet=sorted.find(({l})=>l[3]==='sheet');if(sheet)contextCraftingHit(sheet.l,sheet.i,contextCraftingUnion(tabs.map(t=>t.rect)),cleanView);
+ // Native panel containers must be painted below the generated recipe buttons/cards and their editable labels.
+ const containers=['recipecontainerscroller','recipecontainer','selectedrecipecontainer'];
+ for(const {l,i} of sorted.filter(({l})=>l[1]===contextCraftingFile&&containers.includes(l[2]))){
+  const b=contextCraftingNode(l),r=contextCraftingPos(l);if(!visibleControl(b))continue;paintCharacterPanel(b,r);contextCraftingHit(l,i,r,cleanView)
+ }
+ paintContextCraftingFilters();paintContextCraftingRecipes();paintContextCraftingItems();
+ for(const {l,i} of sorted.filter(({l})=>['craftingFilterLayout','craftingFilterStyle','craftingRecipeStyle','craftingGrid','craftingCards'].includes(l[3])))contextCraftingHit(l,i,contextCraftingPos(l),cleanView);
+ for(const {l,i} of sorted.filter(({l})=>l[3]==='craftingNative'&&!containers.includes(l[2])).sort((a,b)=>px(val(contextCraftingNode(a.l),'zpos'))-px(val(contextCraftingNode(b.l),'zpos')))){
+  const b=contextCraftingNode(l),r=contextCraftingPos(l);if(paintContextCraftingNative(l,b,r))contextCraftingHit(l,i,r,cleanView)
+ }
+ drawCharacterNavigation(cleanView)
+}
+function inspectContextCrafting(l){
+ const b=contextCraftingNode(l),kind=l[3];
+ if(l[1]===contextCraftingFile){
+  right.append(hint('Native Crafting layout; selected blueprint, required ingredients, outputs and premium/craft state are runtime-owned. Preview is a representative stock recipe sample only.'));
+  if(['craftingGrid','craftingCards'].includes(kind))right.append(hint('The client creates 12 inputs (4 columns × 3 rows) and 4 output slots (4 × 1), then shows only those required by the chosen blueprint. Edit shared spacing/card properties, not invented independent cells.'));
+  if(kind==='craftingCards'){
+   const model=scoreFind(b,'itemmodelpanel'),keys=contextCraftingKeys(model,['inventory_image_type','allow_rot','use_item_rendertarget']);
+   if(model&&keys.length)right.append(title('Native item image settings'),props(contextCraftingFile,model,keys))
+  }
+  if(['craftingFilterLayout','craftingFilterStyle','craftingRecipeStyle','craftingListContainer'].includes(kind))right.append(hint('The runtime positions four category buttons from the authored template/gap, generates recipe rows at template height + 2, and sizes the scroll container to its recipe count.'));
+  if(kind==='craftingNative'&&contextCraftingFixed(l))right.append(hint('Pinned native control; use signed source offsets.'));
+ }
+ detail.append(field('Recipe category (sample only)',select(contextCraftingCategoryNames.map((name,i)=>[i,name]),contextCraftingCategory,v=>{contextCraftingCategory=+v;contextCraftingRecipeIndex=0;render();autosave()})),
+  field('Blueprint (sample only)',select(contextCraftingRecipeSamples[contextCraftingCategory].map((r,i)=>[i,r[1]]),contextCraftingRecipeIndex,v=>{contextCraftingRecipeIndex=+v;render();autosave()})),
+  hint('Selecting a sample updates only this preview. It never uses inventory or calls the actual craft button.'));
+}
+
+// Native action/art inspectors edit existing VGUI value tokens only, never execute a command.
+const nativeActionGameMenu='resource/gamemenu.res';
+function nativeActionCondition(e){
+ const s=String(e?.condition||'').trim();if(!s)return true;
+ const m=s.match(/^\[(!?)\$(WIN32|WINDOWS|X360|PS3|LINUX|OSX|POSIX)\]$/i);
+ if(!m)return false;const win=['WIN32','WINDOWS'].includes(m[2].toUpperCase());return m[1]?!win:win
+}
+const nativeActionPairs=(b,k)=>b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&nativeActionCondition(e))||[];
+function nativeActionLocator(root,target){
+ const walk=(b,path=[])=>{const counts=new Map();for(const c of childBlocks(b)){
+  const key=c.name.toLowerCase(),ordinal=counts.get(key)||0;counts.set(key,ordinal+1);
+  const p=[...path,{name:c.name,ordinal}];if(c===target)return p;const deeper=walk(c,p);if(deeper)return deeper
+ }};return walk(root)||null
+}
+function nativeActionLocate(root,path){
+ let b=root;
+ for(const p of path||[]){b=childBlocks(b).filter(c=>c.name.toLowerCase()===p.name.toLowerCase())[p.ordinal];if(!b)return null}
+ return b
+}
+function nativeActionAncestors(root,path){
+ const out=[];for(let i=1;i<=path.length;i++){const b=nativeActionLocate(root,path.slice(0,i));if(b)out.push(b)}return out
+}
+function nativeActionBasePath(from,to){
+ const key=String(to).replaceAll('\\','/').toLowerCase();if(/^(?:[a-z]:|\/)/i.test(key))return null;
+ const parts=from.split('/').slice(0,-1);
+ for(const bit of key.split('/')){if(!bit||bit==='.')continue;if(bit==='..'){if(!parts.length)return null;parts.pop()}else parts.push(bit)}
+ const p=parts.join('/');return Object.hasOwn(db.files,p)?p:Object.hasOwn(db.files,key)&&!key.includes('..')?key:null
+}
+function nativeActionOriginalOwner(f,path,key){
+ const visit=(file,seen=new Set())=>{
+  if(seen.has(file)||typeof db.files[file]!=='string')return null;
+  const source=db.customOriginalResources?.[file]??db.files[file],next=new Set([...seen,file]);let t;
+  try{t=parseKv(source)}catch{return null}
+  let b=nativeActionLocate(t,path);
+  if(!b&&path.length>1&&childBlocks(t).length===1)b=nativeActionLocate(childBlocks(t)[0],path.slice(1));
+  if(nativeActionPairs(b,key).length)return {file,node:b.name};
+  for(const entry of t.entries.filter(x=>x.type==='base')){const p=nativeActionBasePath(file,entry.path),owner=p&&visit(p,next);if(owner)return owner}
+  return null
+ };
+ return visit(f)||{file:f,node:path.at(-1)?.name||''}
+}
+function nativeActionRow(f,b,key,kind,label){
+ const e=nativeActionPairs(b,key).at(-1);if(!e)return null;
+ const path=nativeActionLocator(tree(f),b);if(!path)return null;
+ const owner=nativeActionOriginalOwner(f,path,e.key);
+ return {file:f,path,key:e.key,condition:e.condition??null,value:e.value,source:file(f),kind,label,owner}
+}
+function nativeActionControl(b){
+ const ctrl=val(b,'ControlName').toLowerCase();return ctrl.includes('button')||childBlocks(b).some(c=>c.name.toLowerCase()==='subbutton'&&val(c,'ControlName').toLowerCase().includes('button'))
+}
+function nativeActionRows(l){
+ if(!l||!hasControl(l))return [];
+ const f=l[1],b=info(l),path=nativeActionLocator(tree(f),b);if(!path)return [];
+ const out=[],seen=new Set(),add=row=>{if(!row)return;const id=row.file+'|'+JSON.stringify(row.path)+'|'+row.key.toLowerCase();if(!seen.has(id)){seen.add(id);out.push(row)}};
+ // Main menu runtime binds GameMenu entries to the named parent's SubButton.
+ if(f===MAIN&&Object.hasOwn(db.files,nativeActionGameMenu)){
+  const candidates=nativeActionAncestors(tree(f),path).reverse();
+  for(const c of candidates){if(!childBlocks(c).some(n=>n.name.toLowerCase()==='subbutton'&&val(n,'ControlName').toLowerCase().includes('button')))continue;
+   const entry=findBlock(tree(nativeActionGameMenu),c.name);
+   if(nativeActionPairs(entry,'command').length){add(nativeActionRow(nativeActionGameMenu,entry,'command','gamemenu','Effective GameMenu action'));break}
+  }
+ }
+ add(nativeActionRow(f,b,'command','direct',out.length?'Authored direct command (GameMenu may override)':'Direct command'));
+ for(const c of childBlocks(b))if(c.name.toLowerCase()==='subbutton'&&val(c,'ControlName').toLowerCase().includes('button'))add(nativeActionRow(f,c,'command','direct',out.length?'Authored nested command (GameMenu may override)':'Nested SubButton action'));
+ if(!out.length){
+  const outer=nativeActionAncestors(tree(f),path).slice(0,-1).reverse().find(nativeActionControl);
+  if(outer){add(nativeActionRow(f,outer,'command','direct','Parent button action'));for(const c of childBlocks(outer))if(c.name.toLowerCase()==='subbutton')add(nativeActionRow(f,c,'command','direct','Parent SubButton action'))}
+ }
+ return out
+}
+function nativeActionCurrent(row){
+ if(file(row.file)!==row.source)throw Error('This native resource changed. Reopen the control before editing.');
+ const b=nativeActionLocate(tree(row.file),row.path),e=nativeActionPairs(b,row.key).at(-1);
+ if(!e||(e.condition??null)!==row.condition||e.value!==row.value||!Number.isInteger(e.start)||!Number.isInteger(e.end))throw Error('The native field no longer matches.');
+ return e
+}
+function nativeActionValidValue(value){
+ return typeof value==='string'&&value.length<=512&&!/["\\\x00-\x1f\x7f]/.test(value)
+}
+function nativeActionSplice(row,token){
+ const e=nativeActionCurrent(row),next=row.source.slice(0,e.start)+token+row.source.slice(e.end);
+ parseKv(next);if(next===db.files[row.file])delete S.files[row.file];else S.files[row.file]=next;
+}
+function setNativeActionValue(row,value){
+ if(!nativeActionValidValue(value))throw Error('Use a single-line native value up to 512 characters, without quotes or backslashes.');
+ nativeActionSplice(row,'"'+value+'"')
+}
+function nativeActionBaseline(row){
+ const source=db.files[row.file];if(typeof source!=='string')return null;
+ const b=nativeActionLocate(parseKv(source),row.path),e=b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===row.key.toLowerCase()&&(e.condition??null)===row.condition).at(-1);
+ return e&&Number.isInteger(e.start)&&Number.isInteger(e.end)?{value:e.value,token:source.slice(e.start,e.end)}:null
+}
+function restoreNativeAction(row){
+ const old=nativeActionBaseline(row);if(!old)throw Error('No matching native baseline field.');
+ nativeActionSplice(row,old.token)
+}
+function openNativeActionSource(row){
+ openRes(row.file);
+ if(tab==='Resources'&&res===row.file){const b=nativeActionLocate(tree(row.file),row.path),i=blocks(tree(row.file)).findIndex(v=>v.b===b);if(i>=0){blockId=i;render()}}
+}
+function nativeActionFieldInfo(row,host){
+ host.append(fileLabel(row.file+' / '+row.path.map(p=>p.name).join(' / ')+' / '+row.key+(row.condition?' '+row.condition:'')));
+ if(row.owner.file!==row.file)host.append(hint('Imported definition: '+row.owner.file+' / '+row.owner.node+'. This edits the effective native resource; the original imported definition remains available for restore.'));
+ const original=nativeActionBaseline(row),buttons=rowOfNativeActionButtons(row,original);host.append(buttons)
+}
+function rowOfNativeActionButtons(target,original){
+ const buttons=row(btn('Inspect source',()=>openNativeActionSource(target)));
+ if(original&&original.value!==target.value)buttons.append(btn('Restore original',()=>change(()=>{restoreNativeAction(target);if(target.kind==='image'&&typeof checkVisualUploads==='function')checkVisualUploads(S)},'Native value restored.')));
+ return buttons
+}
+function inspectNativeActions(l,host=right){
+ const actions=nativeActionRows(l);if(!actions.length){if(l&&hasControl(l)&&nativeActionControl(info(l)))host.append(hint('No existing native action field found for this button.'));return false}
+ const panel=el('details');panel.open=true;panel.append(el('summary','Native action'),hint('Native command values are exported only; Studio does not run them. GameMenu bindings take precedence for registered main-menu SubButtons. Semicolon chains are shown exactly as defined.'));
+ for(const target of actions){
+  const control=input(target.value,v=>change(()=>setNativeActionValue(target,v),'Native action updated.'));control.setAttribute('aria-label',target.label);panel.append(field(target.label,control));nativeActionFieldInfo(target,panel)
+ }
+ host.append(panel);return true
+}
+
+const nativeButtonImagePattern=/^(?:image|(?:active|inactive|normal|armed|depressed|default|selected|hover)_?image|image_(?:default|armed|selected|normal|depressed|active|inactive|hover))$/i;
+function nativeButtonArtRows(l){
+ if(!l||!hasControl(l))return [];
+ const f=l[1],b=info(l),out=[],seen=new Set();
+ const add=(node,key,kind,label)=>{const r=nativeActionRow(f,node,key,kind,label);if(!r)return;const id=JSON.stringify(r.path)+'|'+r.key.toLowerCase();if(!seen.has(id)){seen.add(id);out.push(r)}};
+ const imageFields=node=>{for(const key of new Set(node.entries.filter(e=>e.type==='pair'&&nativeButtonImagePattern.test(e.key)).map(e=>e.key.toLowerCase())))add(node,key,'image',node.name+' / '+key)};
+ const glyphFields=node=>{
+  const ctrl=val(node,'ControlName').toLowerCase();if(!ctrl.includes('label')||!/subimage|glyph|icon/i.test(node.name))return;
+  for(const key of ['labeltext','text','font'])if(nativeActionPairs(node,key).length)add(node,key,'glyph',node.name+' / '+key)
+ };
+ imageFields(b);glyphFields(b);
+ if(nativeActionControl(b)||val(b,'ControlName').toLowerCase().includes('button')){
+  for(const c of childBlocks(b)){
+   if(c.name.toLowerCase()==='subbutton'){imageFields(c);for(const image of childBlocks(c))if(/subimage|glyph|icon/i.test(image.name)||val(image,'ControlName').toLowerCase().includes('imagepanel')){imageFields(image);glyphFields(image)}}
+   else if(/subimage|glyph|icon/i.test(c.name)||val(c,'ControlName').toLowerCase().includes('imagepanel')){imageFields(c);glyphFields(c)}
+  }
+ }
+ return out
+}
+function nativeButtonMaterialPath(key){return key.startsWith('vgui/')?key.slice(5):'../'+key}
+function nativeButtonMaterialChoices(value){
+ const keys=new Set(Object.keys(preview.images||{}).filter(k=>k.includes('/')&&!k.includes('..')));
+ for(const p of Object.keys(db.customAssets||{}))if(/^materials\/.+\.vmt$/i.test(p))keys.add(p.slice(10,-4).toLowerCase());
+ const values=[...keys].sort().map(key=>[nativeButtonMaterialPath(key),key]);return values.some(([v])=>v===value)?values:[[value,value||'(empty)'],...values]
+}
+function nativeButtonUpload(target,png){
+ if(target.kind!=='image'||!validSrc(png))throw Error('Choose a supported native button image.');
+ nativeActionCurrent(target);
+ const id=vrImageId(png),existing=S.visualUploads?.[id];if(existing&&existing!==png)throw Error('Image identifier collision.');
+ S.visualUploads={...S.visualUploads,[id]:png};setNativeActionValue(target,id);checkVisualUploads(S)
+}
+let nativeButtonArtState='';
+function inspectNativeButtonArt(l,host=right){
+ const records=nativeButtonArtRows(l);if(!records.length)return false;
+ const panel=el('details');panel.open=true;panel.append(el('summary','Native button artwork'),hint('Image states use their existing native material fields. Glyph icons are text/font fields, not fabricated textures.'));
+ const imageRows=records.filter(r=>r.kind==='image');
+ if(imageRows.length){
+  const id=r=>JSON.stringify(r.path)+'|'+r.key,selected=imageRows.find(r=>id(r)===nativeButtonArtState)||imageRows[0];
+  panel.append(field('Existing image state',select(imageRows.map(r=>[id(r),r.label]),id(selected),v=>{nativeButtonArtState=v;render()})));
+  const imgSrc=S.visualUploads?.[visualTextureId(selected.value)]||stockImage(materialKey(selected.value))?.src;
+  if(imgSrc){const img=el('img');img.src=imgSrc;img.alt=selected.label;Object.assign(img.style,{display:'block',width:'64px',height:'64px',objectFit:'contain'});panel.append(img)}
+  panel.append(field('Local material',select(nativeButtonMaterialChoices(selected.value),selected.value,v=>change(()=>{setNativeActionValue(selected,v);checkVisualUploads(S)},'Native material changed.'))));
+  panel.append(btn('Upload PNG / image',()=>chooseControlPng(png=>{if(file(selected.file)!==selected.source||draft){noticeStudio('Native image changed. Choose the file again.',true);return}change(()=>nativeButtonUpload(selected,png),'Native button image replaced.')}),'wide'));
+  nativeActionFieldInfo(selected,panel)
+ }
+ for(const target of records.filter(r=>r.kind==='glyph')){
+  const control=target.key.toLowerCase()==='font'?select([...new Set([target.value,...fonts()])],target.value,v=>change(()=>setNativeActionValue(target,v),'Native glyph font changed.')):input(target.value,v=>change(()=>setNativeActionValue(target,v),'Native glyph text changed.'));
+  panel.append(field(target.label,control));nativeActionFieldInfo(target,panel)
+ }
+ host.append(panel);return true
+}
+
 // Contextual scene navigation stays compact. Native source edits use the same editor/undo/export pipeline.
-const contextPageNames={Backpack:'Backpack',EngineerBuild:'Engineer build menu',EngineerDestroy:'Engineer destroy menu',Medic:'Medic / ÜberCharge',Payload:'Payload',ControlPoints:'Control points'};
+const contextPageNames={Backpack:'Backpack',Crafting:'Crafting',TeamPicker:'Team picker (join game)',ClassPicker:'Class picker (join game)',EngineerBuild:'Engineer build menu',EngineerDestroy:'Engineer destroy menu',Medic:'Medic / ÜberCharge',Payload:'Payload',ControlPoints:'Control points'};
 const contextPageDescriptions={
  Backpack:'Native backpack panel: shared 10 × 5 grid, filter controls, page-button templates and stock sample items. No live inventory.',
+ Crafting:'Native Crafting recipe list, filter and input/output card templates. Representative stock recipe; no items consumed or game command run.',
+ TeamPicker:'Native joining-team menu, real controls and synthetic availability/counts. Live 3D doors are not rendered.',
+ ClassPicker:'Native joining-class menu, separate from equipment loadout. Real class icons, count/state and stock model samples; no actual player join.' ,
  EngineerBuild:'Native Engineer build menu. Choose representative building states; edit actual panel, slot and shared template resources.',
  EngineerDestroy:'Native Engineer destroy menu. Choose built/not-built state samples; native layout and template edits are shared.',
  Medic:'Native Medic charge and target panels over a representative match. TF2 supplies actual charge, target and animations.',
@@ -3514,15 +4100,16 @@ const contextPageDescriptions={
 };
 const contextPage=page=>Object.hasOwn(contextPageNames,page)&&!!stockPages[page];
 function setupContextPages(){
- const pages=contextGamePages();
+ const pages={...contextGamePages(),...contextJoinPages()};
  const backpack=contextBackpackRows();if(backpack.length)pages.Backpack=backpack;
+ const crafting=contextCraftingRows();if(crafting.length)pages.Crafting=crafting;
  for(const [page,rows] of Object.entries(pages))if(rows.length){stockPages[page]=rows;pageNames[page]=contextPageNames[page];editableScreens[page]=contextPageDescriptions[page]}
 }
 function contextLayerInPage(l,page=scene){return contextPage(page)&&stockPages[page].includes(l)}
-function contextPageParent(l){return scene==='Backpack'?contextBackpackParent(l):contextGameParent(l)}
-function contextPagePos(l){return scene==='Backpack'?contextBackpackPos(l):contextGamePos(l)}
+function contextPageParent(l){return scene==='Backpack'?contextBackpackParent(l):scene==='Crafting'?contextCraftingParent(l):contextJoinNames.includes(scene)?contextJoinParent(l):contextGameParent(l)}
+function contextPagePos(l){return scene==='Backpack'?contextBackpackPos(l):scene==='Crafting'?contextCraftingPos(l):contextJoinNames.includes(scene)?contextJoinPos(l):contextGamePos(l)}
 function contextPageFixed(l,page=scene){
- return contextLayerInPage(l,page)&&hasControl(l)&&(page==='Backpack'?contextBackpackFixed(l):contextGameFixed(l))
+ return contextLayerInPage(l,page)&&hasControl(l)&&(page==='Backpack'?contextBackpackFixed(l):page==='Crafting'?contextCraftingFixed(l):contextJoinNames.includes(page)?contextJoinFixed(l):contextGameFixed(l))
 }
 function contextPageGroupOwner(ref,l){
  if(!contextLayerInPage(l,ref.t))return null;
@@ -3537,8 +4124,8 @@ function contextPageGroupOwner(ref,l){
  }
  return null
 }
-function drawContextPage(cleanView){if(scene==='Backpack')drawContextBackpackPage(cleanView);else drawContextGamePage(cleanView)}
-function inspectContextPage(l){if(scene==='Backpack')inspectContextBackpack(l);else inspectContextGame(l)}
+function drawContextPage(cleanView){if(scene==='Backpack')drawContextBackpackPage(cleanView);else if(scene==='Crafting')drawContextCraftingPage(cleanView);else if(contextJoinNames.includes(scene))drawContextJoinPage(cleanView);else drawContextGamePage(cleanView)}
+function inspectContextPage(l){if(scene==='Backpack')inspectContextBackpack(l);else if(scene==='Crafting')inspectContextCrafting(l);else if(contextJoinNames.includes(scene))inspectContextJoin(l);else inspectContextGame(l)}
 function drawContextGameBackdrop(page){
  const prior={scene,tab,role,mode};
  try{
@@ -3555,6 +4142,15 @@ function contextPageFolder(t,l){
   if(['backpackPages','backpackPageButton'].includes(l[3])||/page|arrow/i.test(l[2]))return 'Paging';
   return 'Filters & controls'
  }
+ if(t==='Crafting'){
+  if(dashboardLayer(l))return 'Shared dashboard navigation';if(l[1]===characterFile)return 'Shared frame & tabs';
+  if(/filter/i.test(l[3]))return 'Recipe filters';if(/grid|card/i.test(l[3]))return 'Input/output card template';
+  if(/recipe|scroller|list/i.test(l[2]+' '+l[3]))return 'Native recipe list & selection';return 'Crafting controls'
+ }
+ if(contextJoinNames.includes(t)){
+  if(l[3]==='joinModel')return 'Native 3D model (sample)';if(/team|join|red|blue|spectate|auto/i.test(l[2])&&t==='TeamPicker')return 'Team selection controls';
+  if(contextJoinClasses.includes(l[2].toLowerCase())||/^num/i.test(l[2]))return 'Class selection controls';return 'Native frame & controls'
+ }
  if(['EngineerBuild','EngineerDestroy'].includes(t)){
   if(l[3]==='contextItem')return (contextBuildingNames[l[6]?.slot]||'Building')+' specific overrides';
   if(l[3]==='contextTemplate')return 'Shared '+(contextStateLabels[l[6]?.state]||l[6]?.state||'state')+' template';
@@ -3567,6 +4163,12 @@ function contextPageFolder(t,l){
 function restoreContextPreview(p){
  backpackPreviewCount=[1,5,10,20,30,50].includes(p.backpackPreviewCount)?p.backpackPreviewCount:20;
  backpackPreviewPage=Number.isInteger(p.backpackPreviewPage)?clamp(p.backpackPreviewPage,1,backpackPreviewCount):1;
+ contextCraftingCategory=Number.isInteger(p.contextCraftingCategory)?clamp(p.contextCraftingCategory,0,contextCraftingCategoryNames.length-1):0;
+ contextCraftingRecipeIndex=Number.isInteger(p.contextCraftingRecipeIndex)?clamp(p.contextCraftingRecipeIndex,0,contextCraftingRecipeSamples[contextCraftingCategory].length-1):0;
+ const j=p.contextJoinState;if(j&&typeof j==='object'){
+  if(['blue','red'].includes(j.team))contextJoinState.team=j.team;if(contextJoinClasses.includes(j.classId))contextJoinState.classId=j.classId;
+  if(['normal','full','highlander'].includes(j.teamState))contextJoinState.teamState=j.teamState;contextJoinState.mvm=j.mvm===true
+ }
  const s=p.contextState;
  if(!s||typeof s!=='object')return;
  for(const page of ['EngineerBuild','EngineerDestroy'])if(Array.isArray(s[page])&&s[page].length===4&&s[page].every(v=>contextStates[page].includes(v)))contextState[page]=[...s[page]];
@@ -3792,7 +4394,7 @@ function visualResourceCatalog(files){
 }
 const visualGeomKeys=/^(xpos|ypos|zpos|wide|tall)$/i,visualBoolean=/^(visible|enabled|paintbackground|paintborder|scaleimage|tileimage|wrap|centerwrap|proportional)$/i;
 const visualFieldBase=k=>k.replace(/_(minmode|lodef)$/i,'');
-const visualEditable=k=>(k=visualFieldBase(k),visualGeomKeys.test(k)||visualBoolean.test(k)||vrSoundField(k)||/^(labeltext|label|text|font|delta_item_font(?:_big)?|(?:positive|negative)color|text_[xy]|delta_item_(?:x|start_y|end_y)|textalignment|textinset[xy]|image|icon|teambg_[23]|border|border_(default|armed|depressed)|[a-z0-9_]*(?:fgcolor|bgcolor|drawcolor|textcolor)(?:_override)?|alpha)$/i.test(k));
+const visualEditable=k=>(k=visualFieldBase(k),visualGeomKeys.test(k)||visualBoolean.test(k)||vrSoundField(k)||nativeButtonImagePattern.test(k)||k.toLowerCase()==='command'||/^(labeltext|label|text|font|delta_item_font(?:_big)?|(?:positive|negative)color|text_[xy]|delta_item_(?:x|start_y|end_y)|textalignment|textinset[xy]|image|icon|teambg_[23]|border|border_(default|armed|depressed)|[a-z0-9_]*(?:fgcolor|bgcolor|drawcolor|textcolor)(?:_override)?|alpha)$/i.test(k));
 function visualResourceModel(text){
  const controls=[];
  function visit(node,prefix='',names=[],parent=null,inherited=[]){
@@ -3813,6 +4415,7 @@ function visualResourcePatch(text,blockId,fieldIndex,value){
  const block=visualResourceModel(text).find(b=>b.id===blockId),f=block?.fields.find(p=>p.index===fieldIndex);
  if(!f)throw Error('Pick an editable native field.');
  if(typeof value!=='string'||value.length>512||/[\x00-\x1f\x7f]/.test(value))throw Error('Use a single-line native value (up to 512 characters).');
+ if(f.key.toLowerCase()==='command'&&!nativeActionValidValue(value))throw Error('Use a single-line native command without quotes or backslashes.');
  if(visualBoolean.test(visualFieldBase(f.key))&&!/^[01]$/.test(value))throw Error('Use 0 or 1 for this switch.');
  if(vrSoundField(f.key)&&value&&!/^[a-zA-Z0-9_/-]+\.(?:wav|mp3)$/i.test(value))throw Error('Use a relative sound file path or leave blank.');
  if(/^alpha$/i.test(f.key)&&(!/^\d{1,3}$/.test(value)||+value>255))throw Error('Alpha must be 0–255.');
@@ -3824,7 +4427,7 @@ function visualResourcePatch(text,blockId,fieldIndex,value){
 }
 
 const vrTextureId=/^studio_visual\/img_[0-9a-f]{16}$/;
-const vrMaterialField=k=>/^(?:image|teambg_[23])$/i.test(visualFieldBase(k)); // "icon" may be an engine registry identifier, not a texture path.
+const vrMaterialField=k=>(k=visualFieldBase(k),nativeButtonImagePattern.test(k)||/^teambg_[23]$/i.test(k)); // "icon" may be an engine registry identifier, not a texture path.
 function visualTextureId(value){
  const normalized=String(value).toLowerCase().replaceAll('\\','/').replace(/^\.\.\/vgui\//,'').replace(/\.vmt$/,'');
  return vrTextureId.test(normalized)?normalized:null
@@ -4027,7 +4630,7 @@ function mountVisualResources(host){
   const active=b.id===s.id,box=el('button');box.type='button';box.title=b.path.join(' / ');box.setAttribute('aria-label',box.title);box.tabIndex=-1;
   const hidden=vrValue(b,'visible')==='0'||b.guards.length>0,fg=vrColor(vrValue(b,'fgcolor_override')||vrValue(b,'fgcolor'),'#f7f3e5');
   Object.assign(box.style,{position:'absolute',display:'flex',alignItems:'center',justifyContent:'center',left:100*x/vw+'%',top:100*y/vh+'%',width:100*w/vw+'%',height:100*h/vh+'%',minWidth:'0',minHeight:'0',padding:'0',margin:'0',borderRadius:'0',overflow:'hidden',color:fg,background:vrColor(vrValue(b,'bgcolor_override')||vrValue(b,'bgcolor'),'transparent'),border:(active?'2px':'1px')+' '+(hidden?'dashed ':'solid ')+(active?'#ffcd48':'#8798aa80'),fontSize:'clamp(7px, 0.8vw, 11px)',touchAction:'none'});
-  const src=vrValue(b,'image'),pic=src&&stockImage(materialKey(src)),ownSrc=src&&S.visualUploads?.[visualTextureId(src)];if(ownSrc||pic?.src){const img=el('img');img.src=ownSrc||pic.src;img.alt='';Object.assign(img.style,{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'});box.append(img)}
+  const src=['image_default','image_normal','inactiveimage','image','activeimage','image_armed'].map(k=>vrValue(b,k)).find(Boolean),pic=src&&stockImage(materialKey(src)),ownSrc=src&&S.visualUploads?.[visualTextureId(src)];if(ownSrc||pic?.src){const img=el('img');img.src=ownSrc||pic.src;img.alt='';Object.assign(img.style,{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'});box.append(img)}
   const caption=vrValue(b,'labeltext')||vrValue(b,'text');if(caption)box.append(document.createTextNode(stockText(caption,caption)));
   let dragged=false;
   // Only translate explicit, unconditional coordinates with a reversible native anchor.
@@ -4982,6 +5585,11 @@ function props(f,b,keys){
  }
  return fields
 }
+function inspectNativeLayerOptions(l){
+ if(!hasControl(l))return;inspectNativeActions(l);
+ const artRows=nativeButtonArtRows(l),direct=nativeActionLocator(tree(l[1]),info(l));
+ if(artRows.some(r=>r.kind==='glyph'||JSON.stringify(r.path)!==JSON.stringify(direct)||!stockImageFields(l).some(k=>k.toLowerCase()===r.key.toLowerCase())))inspectNativeButtonArt(l)
+}
 function inspectLayer(){
  const gameTab=tab==='Gameplay',data=list(),l=data[sel],f=l[1];
  if(!hasControl(l))return missingControl(l);
@@ -4994,12 +5602,13 @@ function inspectLayer(){
  if(runtimeMenuVisibility)right.append(hint('Visibility is controlled by TF2: this button appears in the applicable Main or Pause state.')); 
  if(!gameTab&&globalThis.__studioAssetPack&&nativeMenuRuntimeMove(l))right.append(hint(nativeMenuPinnedLayer(l)?'This control is pinned to another native element. Change its source offsets or move the anchor to reposition it.':'TF2 repositions this control at runtime relative to the exit/queue buttons; independent drag is disabled. Change size or edit the native resource.')); 
  if(!gameTab&&globalThis.__studioAssetPack&&l[3]==='nativeImage'){inspectImages(l);inspectDecoration(l)}
+ if(!gameTab)inspectNativeLayerOptions(l);
  if(!gameTab&&l[3]!=='nativeImage'&&![0,3,5,8].includes(sel))right.append(props(f,b,['labeltext','font']),field('Fill',input(asHex(val(b,'defaultBgColor_override','#000000')),v=>change(()=>patch(f,b,{defaultBgColor_override:rgb(v)})),'color')));
  right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,l[2]),'wide'));
  if(gameTab){
   if(gameBackgroundLayer(l))inspectGameBackground(l);else inspectParentBackground(l);
   if(l[3]==='meterBg')inspectDecoration(l);
-  inspectMeterLayer(l);
+  inspectMeterLayer(l);inspectNativeGameExtras(l);
   if(l[3]==='class'&&importedGameplay())right.append(field('Class display sample',select([['model','3D game model (not rendered)'],['portrait','2D native class icon']],gameClassPreview,v=>{gameClassPreview=v;render();autosave()})),hint('TF2 controls this choice with cl_hud_playerclass_use_playermodel. The editor cannot render your equipped 3D model; switching this preview does not alter game settings.'));
   const preview=(fn)=>v=>{fn(v);render();autosave()};
   const controls=row(field('Class',select(db.names.slice(1).map((s,i)=>[i+1,s]),role,preview(n=>{role=+n;sel=0}))),
@@ -6190,7 +6799,7 @@ async function autosave(){
  if(!readyForSave||moving||draft)return;
  const id=++revision;
  try{
-  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,gameClassPreview,equipmentDesignPreview,contextState,backpackPreviewPage,backpackPreviewCount,pause,tab,sel,res,blockId});
+  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,gameClassPreview,gameFlagPreview,equipmentDesignPreview,contextState,backpackPreviewPage,backpackPreviewCount,contextCraftingCategory,contextCraftingRecipeIndex,contextJoinState,pause,tab,sel,res,blockId});
   try{localStorage.setItem(storageKey,data)}
   catch(e){
    if(id!==revision)return;
@@ -6224,7 +6833,7 @@ async function restoreLocal(){
   if(['Full','Low','Overheal'].includes(p.healthState))healthState=p.healthState;
   pipePreview=p.pipePreview==='shield'?'shield':'count';medicPreview=p.medicPreview==='vaccinator'?'vaccinator':'normal';
   presetPreview=Number.isInteger(p.presetPreview)&&p.presetPreview>=0&&p.presetPreview<=3?p.presetPreview:0;
-  classPreviewState=['active','near','far'].includes(p.classPreviewState)?p.classPreviewState:'active';gameClassPreview=p.gameClassPreview==='portrait'?'portrait':'model';equipmentDesignPreview=false;restoreContextPreview(p);
+  classPreviewState=['active','near','far'].includes(p.classPreviewState)?p.classPreviewState:'active';gameClassPreview=p.gameClassPreview==='portrait'?'portrait':'model';gameFlagPreview=nativeFlagOptions.some(([v])=>v===p.gameFlagPreview)?p.gameFlagPreview:'home';equipmentDesignPreview=false;restoreContextPreview(p);
   pause=!!p.pause;
   if(tabs.includes(p.tab)||Object.hasOwn(stockPages,p.tab))tab=p.tab;
   if(p.mode==='Scoreboard'&&scene==='Gameplay'&&tab==='Gameplay')scene=tab='Scoreboard';
