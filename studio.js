@@ -2741,13 +2741,15 @@ function drawStockPage(cleanView){
     const [medal,avatar,space,streak,streakIcon,dom,nem,points,cls,ping]=widths;
     const nameWidth=Math.max(0,w-widths.reduce((a,b)=>a+b,0)-space-10);
     const cols=[['medal',medal],['avatar',avatar],['spacer',space],['name',nameWidth],['killstreak',streak],['killstreak_icon',streakIcon],['domination',dom],['nemesis',nem],['score',points],['class',cls],['ping',ping]];
-    const font=g('font','ScoreboardSmall'),size=fontHeight(font,10),fg=css(g('fgcolor'),css(blue?'TeamBlue':'TeamRed'));
+    // The client applies live player-resource team colors, default font and a translucent row background.
+    const font='Default',size=fontHeight(font,10),fg=blue?'rgba(153,204,255,1)':'rgba(255,64,64,1)';
     if(row<=0)break;
     ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
     for(let j=-1;j<teamSize;j++){
      const cy=y+row/2+(j+1)*row+(j>=0?gap:0);
      if(cy+row/2>y+h)break;
-     const n=1+(role-1+j+9)%9,color=j<0?cream:fg;
+     const n=1+(role-1+j+9)%9,color=j<0?'#fff':fg;
+     if(j>=0)box(x,cy-row/2,w,Math.max(1,row-1),'rgba(0,0,0,0.314)');
      let tx=x+5;
      for(const [key,cw] of cols){
       if(cw>0){
