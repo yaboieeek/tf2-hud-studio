@@ -1,0 +1,4643 @@
+class KvParseError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'KvParseError';
+  }
+}
+
+function tokenize(text) {
+  const tokens = [];
+  let i = 0;
+  const n = text.length;
+  if (text.charCodeAt(0) === 0xfeff) i = 1;
+  while (i < n) {
+    const c = text[i];
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === '/' && text[i + 1] === '/') {
+      while (i < n && text[i] !== '\n') i++;
+      continue;
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < n && !(text[i] === '*' && text[i + 1] === '/')) i++;
+      if (i >= n) throw new KvParseError('Unterminated block comment');
+      i += 2;
+      continue;
+    }
+    if (c === '{' || c === '}') {
+      tokens.push({ t: c, start:i, end:i+1 });
+      i++;
+      continue;
+    }
+    if (c === '[') {
+      let j = i + 1;
+      while (j < n && text[j] !== ']') j++;
+      if (j >= n) throw new KvParseError('Unterminated condition');
+      tokens.push({ t: 'cond', v: text.slice(i, j + 1) });
+      i = j + 1;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let out = '';
+      let closed = false;
+      while (j < n) {
+        const ch = text[j];
+        if (ch === '\\') {
+          if (j + 1 >= n) break;
+          const nx = text[j + 1];
+          if (nx === '"' || nx === '\\') out += nx;
+          else if (nx === 'n') out += '\n';
+          else if (nx === 't') out += '\t';
+          else out += ch + nx;
+          j += 2;
+          continue;
+        }
+        if (ch === '"') {
+          closed = true;
+          j++;
+          break;
+        }
+        out += ch;
+        j++;
+      }
+      if (!closed) throw new KvParseError('Unterminated quoted string');
+      tokens.push({ t: 'str', v: out,start:i,end:j });
+      i = j;
+      continue;
+    }
+    let j = i;
+    while (j < n && !/[\s{}"\[\]]/.test(text[j])) j++;
+    if (j === i) throw new KvParseError(`Unexpected character ${JSON.stringify(c)} at ${i}`);
+    tokens.push({ t: 'word', v: text.slice(i, j),start:i,end:j });
+    i = j;
+  }
+  return tokens;
+}
+
+function parseKv(text) {
+  const tokens = tokenize(String(text ?? ''));
+  let pos = 0;
+
+  function parseEntries(expectClose) {
+    const entries = [];
+    while (pos < tokens.length) {
+      const tok = tokens[pos];
+      if (tok.t === '}') {
+        if (!expectClose) throw new KvParseError('Unexpected }');
+        pos++;
+        return entries;
+      }
+      if (tok.t !== 'str' && tok.t !== 'word') {
+        throw new KvParseError(`Expected key or block name, got ${tok.t}`);
+      }
+      if (tok.t === 'word' && tok.v.toLowerCase() === '#base') {
+        pos++;
+        const p = tokens[pos];
+        if (!p || (p.t !== 'str' && p.t !== 'word')) throw new KvParseError('#base requires a path');
+        entries.push({ type: 'base', path: p.v });
+        pos++;
+        continue;
+      }
+      const name = tok.v;
+      pos++;
+      let condition = null;
+      if (tokens[pos]?.t === 'cond') {
+        condition = tokens[pos].v;
+        pos++;
+      }
+      if (tokens[pos]?.t === '{') {
+        pos++;
+        const children = parseEntries(true);
+        entries.push({ type: 'block', name, condition, entries: children, start:tok.start, close:tokens[pos-1].start });
+        continue;
+      }
+      if (tokens[pos]?.t === 'str' || tokens[pos]?.t === 'word') {
+        const {v:value,start,end}=tokens[pos];
+        pos++;
+        let valueCondition = null;
+        if (tokens[pos]?.t === 'cond') {
+          valueCondition = tokens[pos].v;
+          pos++;
+        }
+        entries.push({ type: 'pair', key: name, value, start,end, condition: valueCondition });
+        continue;
+      }
+      throw new KvParseError(`Expected value or { after key ${JSON.stringify(name)}`);
+    }
+    if (expectClose) throw new KvParseError('Unexpected end of input; missing }');
+    return entries;
+  }
+
+  return { type: 'root', entries: parseEntries(false) };
+}
+
+function esc(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function serializeEntry(entry, depth, lines) {
+  const ind = '\t'.repeat(depth);
+  if (entry.type === 'base') {
+    lines.push(`${ind}#base "${esc(entry.path)}"`);
+    return;
+  }
+  if (entry.type === 'pair') {
+    const cond = entry.condition ? `\t${entry.condition}` : '';
+    lines.push(`${ind}"${esc(entry.key)}"\t\t"${esc(entry.value)}"${cond}`);
+    return;
+  }
+  const cond = entry.condition ? ` ${entry.condition}` : '';
+  lines.push(`${ind}"${esc(entry.name)}"${cond}`);
+  lines.push(`${ind}{`);
+  for (const child of entry.entries) serializeEntry(child, depth + 1, lines);
+  lines.push(`${ind}}`);
+}
+
+function serializeKv(root) {
+  const lines = [];
+  for (const entry of root.entries) serializeEntry(entry, 0, lines);
+  return lines.join('\n') + (lines.length ? '\n' : '');
+}
+
+function entriesOf(node) {
+  return node?.type === 'root' || node?.type === 'block' ? node.entries : [];
+}
+
+function findBlock(node, name) {
+  const direct = entriesOf(node).find((e) => e.type === 'block' && e.name === name);
+  if (direct) return direct;
+  for (const entry of entriesOf(node)) {
+    if (entry.type !== 'block') continue;
+    const found = findBlock(entry, name);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function findAllBlocks(node, name) {
+  return entriesOf(node).filter((e) => e.type === 'block' && e.name === name);
+}
+
+function childBlocks(node) {
+  return entriesOf(node).filter((e) => e.type === 'block');
+}
+
+function getPair(block, key, condition) {
+  const pairs = entriesOf(block).filter((e) => e.type === 'pair' && e.key === key);
+  if (condition === undefined) {
+    const plain = pairs.find((p) => p.condition == null);
+    return (plain ?? pairs[0])?.value;
+  }
+  const want = condition ?? null;
+  return pairs.find((p) => (p.condition ?? null) === want)?.value;
+}
+
+function setPair(block, key, value, condition = null) {
+  const want = condition ?? null;
+  const pair = entriesOf(block).find(
+    (e) => e.type === 'pair' && e.key === key && (e.condition ?? null) === want,
+  );
+  if (pair) {
+    pair.value = String(value);
+    return pair;
+  }
+  const created = { type: 'pair', key, value: String(value), condition: want };
+  block.entries.push(created);
+  return created;
+}
+
+function removePair(block, key, condition) {
+  const entries = entriesOf(block);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.type !== 'pair' || e.key !== key) continue;
+    if (condition === undefined) {
+      entries.splice(i, 1);
+    } else if ((e.condition ?? null) === (condition ?? null)) {
+      entries.splice(i, 1);
+    }
+  }
+}
+
+function panelShape(scene,name,y,h,fill,opacity,gradient='solid',w=854){
+ return {scene,name,type:'Rectangle',x:-Math.round(w/2),y,w,h,fill,opacity,gradient,stroke:'#000000',edge:0,radius:0,angle:0,size:28,text:'',blend:'source-over',src:'',fit:'stretch',visible:true,locked:false}
+}
+function chromeShapes(screen){
+ const [w,h]=screen.split('x').map(Number),wide=Math.ceil(w*480/h);
+ return ['Menu','Pause'].flatMap(scene=>[
+  panelShape(scene,scene==='Menu'?'Stage vignette':'Pause dimmer',0,480,'#0a0c10',scene==='Menu'?44:58,scene==='Menu'?'vignette':'solid',wide),
+  panelShape(scene,'Bottom fade',390,90,'#06080b',100,'down',wide),
+  {...panelShape(scene,'Navigation bar',0,36,'#0a0e14',92,'solid',wide),chromeRole:'header'}
+ ])
+}
+
+function menuHeaderIndex(target=scene){
+ return S.graphics.findLastIndex(g=>g.scene===target&&(g.chromeRole==='header'||g.name==='Navigation bar'))
+}
+function isMenuHeader(g){return ['Menu','Pause'].includes(g?.scene)&&(g.chromeRole==='header'||g.name==='Navigation bar')}
+function editMenuHeader(){
+ if(!['Menu','Pause'].includes(scene)||!leave())return;
+ draft=false;const i=menuHeaderIndex();
+ if(i>=0){showItem('Layers',i);return}
+ change(()=>{
+  if(S.graphics.length>=64)throw Error('A design supports up to 64 layers.');
+  const shape=chromeShapes(S.screen).find(g=>g.scene===scene&&isMenuHeader(g));clearPageSelection();
+  S.graphics.push(shape);tab='Layers';sel=S.graphics.length-1
+ },'Header artwork added')
+}
+
+function migrateDesign(p){
+ if(p?.version!==1||!Array.isArray(p.buttons)||typeof p.screen!=='string')return;
+ p.graphics=[...chromeShapes(p.screen),...(p.graphics||[])];
+ p.buttons=p.buttons.filter(b=>{
+  const i=b.action,old=['QUEUE 2FORT','CANCEL QUEUE','RELOAD HUD','RESTART SOUND'];
+  if(i>=0&&i<4&&old[i]===b.label){
+   const initial={...newButton(i,i*114-225,444),label:old[i]};
+   if(Object.keys(b).every(k=>b[k]===initial[k]))return false
+  }
+  if(i===27)b.action=custom;
+  if(i===0||i===1||i===15){b.action=custom;b.cmd='';b.show=false;b.obsolete=true}
+  return true
+ });p.version=2
+}
+function stripOldChrome(src){
+ const root=childBlocks(parseKv(src))[0];
+ for(const c of childBlocks(root).filter(b=>['NavigationStrip','BottomCover','StageOverlay'].includes(b.name)).sort((a,b)=>b.start-a.start))src=src.slice(0,c.start)+src.slice(c.close+1);
+ return src
+}
+function setupGradient(c,g){
+ const k=g.gradient;if(!k||k==='solid')return;
+ const fade=k==='vignette'?c.createRadialGradient(0,0,0,0,0,Math.hypot(g.w,g.h)/2):c.createLinearGradient(0,-g.h/2,0,g.h/2);
+ fade.addColorStop(k==='vignette'?.38:0,k==='up'?g.fill:g.fill+'00');fade.addColorStop(1,k==='up'?g.fill+'00':g.fill);c.fillStyle=fade
+}
+function mergeLayers(){
+ if(tab!=='Layers'||selected().length<2||moving||draft)return;
+ const chosen=selected(),layers=S.graphics.filter(g=>chosen.includes(g)),top=layers.at(-1);
+ const first=S.graphics.indexOf(layers[0]),end=S.graphics.indexOf(top);
+ if(S.graphics.slice(first,end).some(g=>g.scene===scene&&g.visible&&!chosen.includes(g))||layers.some(g=>g.blend!=='source-over')){
+  if(!confirm('Flatten selected layers on transparency at the top selected position? Blends with unselected layers or intervening artwork may change.'))return
+ }
+ change(()=>{
+  const rect=unionBox(layers.map(g=>{
+   if(g.src&&!decals.get(g.src))throw Error('Wait for the layer image to load.');
+   const v=visual(g),pad=Math.ceil(g.edge*.75+(g.type==='Text'?g.size*.5:0));
+   return {x:v.x-pad,y:v.y-pad,w:v.w+2*pad,h:v.h+2*pad}
+  }));
+  const x=Math.floor(rect.x-W/2+1e-6),y=Math.floor(rect.y+1e-6);
+  const w=Math.ceil(rect.x-W/2+rect.w-x-1e-6),h=Math.ceil(rect.y+rect.h-y-1e-6);
+  if(w>2048||h>1000)throw Error('Move the layers closer together before merging.');
+  const cv=el('canvas'),s=Math.min(scale,4096/w,4096/h);
+  cv.width=Math.ceil(w*s);cv.height=Math.ceil(h*s);
+  const c=cv.getContext('2d');c.scale(cv.width/w,cv.height/h);c.translate(-x-W/2,-y);
+  for(const layer of layers)paintGraphic(c,layer,W);
+  const src=cv.toDataURL('image/png');
+  const g={...panelShape(scene,('Merged · '+top.name).slice(0,79),y,h,'#ffffff',100,'solid',w),x,src};
+  S.graphics=S.graphics.flatMap(v=>v===top?[g]:chosen.includes(v)?[]:[v]);
+  checkArt(S);decals.set(src,cv);sel=S.graphics.indexOf(g);extraSelection=[]
+ },'Merged '+layers.length+' layers · Undo to separate')
+}
+function stackPick(t,i,e){
+ if(e.ctrlKey||e.metaKey){togglePageLayer(t,i);return}
+ if(e.shiftKey&&tab===t&&arranging()&&eligible(objects()[sel])&&eligible(objects()[i])){
+  const group=objects().slice(Math.min(i,sel),Math.max(i,sel)+1).filter(eligible);
+  sel=i;extraSelection=group.filter(o=>o!==objects()[i]);render()
+ }else if(e.shiftKey)extendPageLayer(t,i);
+ else showItem(t,i)
+}
+window.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='e'&&tab==='Layers'&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){
+  e.preventDefault();mergeLayers()
+ }
+});
+
+const MAIN='resource/ui/mainmenuoverride.res',DASH='resource/ui/matchmakingdashboard.res',LAY='scripts/hudlayout.res',SCHEME='resource/clientscheme.res',UI='resource/ui/';
+const required=[MAIN,DASH,SCHEME,'scripts/hudanimations_custom.txt'];
+const commands=[
+ ['Practice','training_showdlg','Open training and offline practice.'],
+ ['Mute players','OpenMutePlayerDialog','Open player voice controls in a match.','menu'],
+ ['Reload HUD','hud_reloadscheme','Reload layout and animation scripts. Restart TF2 for menu changes.'],
+ ['Restart sound','snd_restart','Restart the audio system to clear looping sounds.'],
+ ['Loadout','open_charinfo','Open the character and equipment screen.'],
+ ['Backpack','open_charinfo_backpack','Open your inventory directly.'],
+ ['Crafting','open_charinfo_crafting','Open the crafting screen.'],
+ ['Current class','open_charinfo_direct','Show your current class loadout.'],
+ ['Contracts','show_quest_log','Open the ConTracker map.'],
+ ['Armory','open_charinfo_armory','Open the item catalog in the armory.'],
+ ['Store','open_store','Open the Mann Co. Store.'],
+ ['Console','showconsole','Open the developer console.'],
+ ['Server browser','OpenServerBrowser','Show the community server browser.','menu'],
+ ['Options','OpenOptionsDialog','Open game options.','menu'],
+ ['Advanced options','opentf2options','Open TF2 advanced options.'],
+ ['Leave party','tf_party_leave','Leave your current matchmaking party.'],
+ ['Achievements','OpenAchievementsDialog','Open achievements.','menu'],
+ ['Class selection','changeclass','Choose a different class during a game.'],
+ ['Team selection','changeteam','Open team selection when the server allows it.'],
+ ['Vote','callvote','Open the vote dialog in a match.'],
+ ['Resume','ResumeGame','Return to a running game.','menu'],
+ ['Toggle minimal HUD','toggle cl_hud_minmode 0 1','Switch between the normal and minimal layout.'],
+ ['Toggle FPS','toggle cl_showfps 0 1','Show or hide the frame rate.'],
+ ['Toggle network graph','toggle net_graph 0 1','Show or hide network performance.'],
+ ['Toggle viewmodel','toggle r_drawviewmodel 0 1','Show or hide the first-person weapon.'],
+ ['Toggle hitsounds','toggle tf_dingalingaling 0 1','Turn hit confirmation sounds on or off.'],
+ ['Screenshot','screenshot','Capture the game window.'],
+ ["Create server","OpenCreateMultiplayerGameDialog","Open the local server and map setup dialog.","menu"],
+ ["Developer commentary","OpenLoadSingleplayerCommentaryDialog","Open the commentary map picker.","menu"],
+ ["Demo playback","demoui","Open the demo playback controls."],
+ ["Workshop","OpenSteamWorkshopDialog","Open the Steam Workshop submission window."],
+ ["Rank display","open_rank_type_menu","Choose the rank shown in the menu.","menu"],
+ ["Close contracts","close_quest_map","Close the ConTracker map.","menu"],
+ ["Console clear","clear","Clear the developer console history."],
+ ["Hide console","hideconsole","Close the developer console."],
+ ["JPEG screenshot","jpeg","Capture a JPEG screenshot."],
+ ["Server status","status","Print the current server and connection information in the console."],
+ ["Ping","ping","Print connection latency in the console during a match."],
+ ["Stop sounds","stopsound","Stop currently playing sounds."],
+ ["Drop objective","dropitem","Drop a carried objective when allowed."],
+ ["Last weapon","lastinv","Switch to the previous weapon during a match."],
+ ["Primary weapon","slot1","Select the first weapon slot during a match."],
+ ["Secondary weapon","slot2","Select the second weapon slot during a match."],
+ ["Melee","slot3","Select the third weapon slot during a match."],
+ ["Ready up","player_ready_toggle","Toggle ready status in applicable matches, including MvM."],
+ ["Return to game","gameui_hide","Close the Game UI while playing."],
+ ["Disable game audio","volume 0","Set master volume to zero."],
+ ["Half game volume","volume 0.5","Set master volume to 50%."],
+ ["Full game volume","volume 1","Set master volume to 100%."],
+ ["Field of view 75","fov_desired 75","Set your preferred playing FOV to 75 degrees."],
+ ["Field of view 90","fov_desired 90","Set your preferred playing FOV to 90 degrees."],
+ ["Weapon FOV 54","viewmodel_fov 54","Set first-person weapon FOV to 54."],
+ ["Weapon FOV 70","viewmodel_fov 70","Set first-person weapon FOV to 70."],
+ ["Weapon FOV 90","viewmodel_fov 90","Set first-person weapon FOV to 90."],
+ ["Crosshair size 15","cl_crosshair_scale 15","Set the crosshair scale to 15."],
+ ["Crosshair size 24","cl_crosshair_scale 24","Set the crosshair scale to 24."],
+ ["Crosshair size 32","cl_crosshair_scale 32","Set the crosshair scale to 32."],
+ ["Crosshair size 48","cl_crosshair_scale 48","Set the crosshair scale to 48."],
+ ["Automatic reload","toggle cl_autoreload 0 1","Reload weapons automatically between shots on or off."],
+ ["Fast weapon switching","toggle hud_fastswitch 0 1","Select weapons without confirmation on or off."],
+ ["Position readout","toggle cl_showpos 0 1","Display position and speed where allowed on or off."],
+ ["Toggle healing","toggle tf_medigun_autoheal 0 1","Switch between click-to-heal and hold-to-heal on or off."],
+ ["Kill sound","toggle tf_dingalingaling_lasthit 0 1","Play the last-hit sound on or off."],
+ ["Hide target health","toggle tf_hud_target_id_disable_floating_health 0 1","Disable floating target health on or off."],
+ ["Time limit","toggle tf_hud_show_servertimelimit 0 1","Display the server time limit on or off."],
+ ["Numeric ping","toggle tf_scoreboard_ping_as_text 0 1","Show ping numbers on the scoreboard on or off."],
+ ["Scoreboard mouse","toggle tf_scoreboard_mouse_mode 0 1","Enable mouse interaction with the scoreboard on or off."],
+ ["Alternate class icons","toggle tf_scoreboard_alt_class_icons 0 1","Use alternate scoreboard class icons on or off."],
+ ["Minimal viewmodels","toggle tf_use_min_viewmodels 0 1","Lower first-person weapon models on or off."],
+ ["Hide scoped crosshair","toggle tf_hud_no_crosshair_on_scope_zoom 0 1","Hide the crosshair during scope zoom on or off."],
+ ["Sniper charge bell","toggle tf_sniper_fullcharge_bell 0 1","Play a sound at full sniper charge on or off."],
+ ["Remember weapon","toggle tf_remember_activeweapon 0 1","Restore the active weapon on respawn on or off."],
+ ["Remember last weapon","toggle tf_remember_lastswitched 0 1","Restore the previous weapon on respawn on or off."],
+ ["Colorblind assistance","toggle tf_colorblindassist 0 1","Show extra team indicators on or off."],
+ ["Compact disguises","toggle tf_simple_disguise_menu 0 1","Use the compact Spy disguise menu on or off."],
+ ["Damage numbers","toggle hud_combattext 0 1","Show damage numbers over targets on or off."],
+ ["Damage batching","toggle hud_combattext_batching 0 1","Combine consecutive damage numbers on or off."],
+ ["Healing numbers","toggle hud_combattext_healing 0 1","Display healing amounts on or off."],
+ ["Backpack rarity","toggle cl_showbackpackrarities 0 1","Show item quality colors in the backpack on or off."],
+ ["3D class portrait","toggle cl_hud_playerclass_use_playermodel 0 1","Use the player model in the class HUD on or off."],
+ ["Tournament spectator HUD","toggle cl_use_tournament_specgui 0 1","Use tournament spectator controls on or off."],
+ ["Help tips","toggle cl_showhelp 0 1","Show in-game hints on or off."],
+ ["Voice chat","toggle voice_enable 0 1","Enable in-game voice communication on or off."],
+ ["Vertical sync","toggle mat_vsync 0 1","Synchronize frame presentation with the display on or off."],
+ ["Target avatars","toggle tf_hud_target_id_show_avatars 0 1","Show player avatars on target identification on or off."],
+ ["Hide freeze HUD","toggle hud_freezecamhide 0 1","Hide the freeze camera HUD on or off."],
+ ["Spectator items","toggle cl_spec_carrieditems 0 1","Show carried items while spectating on or off."],
+ ["Sniper auto zoom","toggle cl_autorezoom 0 1","Re-enter scope after a shot on or off."],
+ ["Respawn outlines","toggle tf_enable_glows_after_respawn 0 1","Show teammates through walls briefly after respawning on or off."],
+ ["Crosshair","toggle crosshair 0 1","Display the crosshair on or off."],
+ ["Resupply after change","toggle tf_respawn_on_loadoutchanges 0 1","Respawn on loadout changes inside spawn on or off."],
+ ["Mute all communication","toggle cl_mute_all_comms 0 1","Apply player muting to text as well as voice on or off."],
+ ["First-person tracers","toggle r_drawtracers_firstperson 0 1","Show first-person bullet tracers on or off."],
+ ["Heal target marker","toggle hud_medichealtargetmarker 0 1","Mark the player being healed on or off."],
+ ["Medic auto-call","toggle hud_medicautocallers 0 1","Highlight injured teammates automatically on or off."],
+ ['Custom command','','Enter one console command with arguments or an existing alias. TF2 must support the command.']
+];
+const custom=commands.length-1, defaults=[8,3,1,6,2],positions=['Left','Upper left','Center','Upper right','Right'];
+const uiColors=['#52a4ff','#1e2834','#edf0f3'];
+const newButton=(i=2,x=-54,y=394)=>({icon:'',display:'text',iconSize:16,iconColor:'#ffffff',iconAlpha:100,label:['PRACTICE','MUTE PLAYERS','RELOAD HUD','RESTART SOUND'][i]||'NEW BUTTON',action:i,cmd:'',x,y,w:108,h:24,bg:i===0?uiColors[0]:uiColors[1],fg:i===0?'#0a0e14':uiColors[2],hover:i===1?'#953531':'#4e79a6',over:'#ffffff',alpha:100,border:'#93a9bf',edge:0,edgeAlpha:100,textAlpha:100,font:'HudFont_body',show:true});
+const blank=()=>({visualUploads:{},visualSounds:{},stockUploads:{},stockSamples:{},stockGeometry:{},stockHidden:{},gameBackgrounds:{},decorationBackups:{},graphics:chromeShapes('1920x1080'),showPlayers:false,gear:"stock",snap:true,grid:false,step:8,version:2,fontData:'',family:'',screen:'1920x1080',files:{},slots:[...defaults],buttons:[],mode:'stage',image:'',fit:'cover',dim:15,opacity:35,panX:50,panY:50,matte:'#161616'});
+let db,S=blank(),image=null;
+const clamp=(v,l,h)=>Math.max(l,Math.min(h,v)),str=s=>String(s),px=s=>parseFloat(s)||0;
+const rgb=(hex,a=100)=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).concat(Math.round(a*2.55+1e-8)).join(' ');
+const clean=(s,max=96)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/["\\\x00-\x1f]/.test(s);
+function action(b){
+ const a=commands[b.action];if(!a)throw Error('Select an action.');
+ if(b.action===custom&&/^(?:engine +)?tf_party_queue(?:_cancel)?\b/i.test(b.cmd.trim()))throw Error('This queue command is unavailable in retail TF2. Use Play and the native queue controls.');
+ const cmd=b.action===custom?b.cmd.trim().replace(/^engine\s+/i,''):a[1];
+ if(!clean(cmd,180)||!/^[-+a-zA-Z_][\w+.-]*(?: +[^;]*)?$/.test(cmd)||cmd.includes('//'))throw Error('Enter one command or alias without quotes, semicolons or slashes starting a comment.');
+ return (a[3]?'':'engine ')+cmd;
+}
+const file=f=>S.files[f]??db.files[f];
+let cache=new Map();
+function tree(f){
+ const s=file(f);if(cache.get(f)?.s!==s)cache.set(f,{s,v:parseKv(s)});return cache.get(f).v;
+}
+const pcs=(b,k)=>b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&!/X360|PS3|LINUX|OSX|!\$WIN/i.test(e.condition||''))||[];
+const val=(b,k,d='')=>pcs(b,k).at(-1)?.value??d;
+function patch(f,b,props){
+ let t=file(f),ops=[],extra='';
+ for(const [k,v] of Object.entries(props)){
+   if(!clean(k)||!clean(str(v),512))throw Error('Use a single value without quotes or backslashes.');
+   const matches=pcs(b,k);
+   if(matches.length)for(const e of matches)ops.push([e.start,e.end,'"'+v+'"']);
+   else extra+='\n\t\t"'+k+'"\t"'+v+'"\n\t';
+ }
+ if(extra)ops.push([b.close,b.close,extra]);
+ for(const [a,z,v] of ops.sort((a,b)=>b[0]-a[0]))t=t.slice(0,a)+v+t.slice(z);
+ parseKv(t);S.files[f]=t;
+}
+function block(name,props){
+ return '\t"'+name+'"\n\t{\n'+Object.entries(props).map(([k,v])=>'\t\t"'+k+'"\t\t"'+v+'"').join('\n')+'\n\t}\n';
+}
+function buttonRes(b,i){
+ b=buttonAppearance(b);
+ if(!b.show)return '';
+ const id='StudioButton'+i;
+ const rect=(name,x,y,w,h,extra)=>block(name,{ControlName:'Panel',fieldName:name,xpos:x,ypos:y,wide:w,tall:h,visible:1,enabled:1,zpos:15060+i*2,paintborder:0,paintbackground:1,PaintBackgroundType:0,roundedcorners:0,mouseinputenabled:0,keyboardinputenabled:0,...extra});
+ const {w,h,edge:e}=b,x=0,y=0;
+ const main=rect('SubButton',x,y,w,h,{ControlName:'CExImageButton',mouseinputenabled:1,actionsignallevel:1,default:0,textAlignment:b.display==='both'?'west':'center',use_proportional_insets:1,textinsetx:iconPos(b).inset,textinsety:0,labeltext:b.display==='icon'?'':b.label,command:trigger(b,i),font:b.font,defaultBgColor_override:rgb(b.bg,b.alpha),armedBgColor_override:rgb(b.hover,b.alpha),depressedBgColor_override:rgb(b.hover,b.alpha),defaultFgColor_override:rgb(b.fg,b.textAlpha),armedFgColor_override:rgb(b.over,b.textAlpha),depressedFgColor_override:rgb(b.over,b.textAlpha),sound_depressed:'UI/buttonclick.wav',sound_released:'UI/buttonclickrelease.wav'});
+ const inside=main+iconRes(b,i)+(e?[[x,y,w,e],[x,y+h-e,w,e],[x,y+e,e,h-2*e],[x+w-e,y+e,e,h-2*e]].map(([a,c,d,g],j)=>rect(id+'Edge'+j,a,c,d,g,{zpos:15061+i*2,bgcolor_override:rgb(b.border,b.edgeAlpha)})).join(''):'');
+ return containerRes(id,inside,{xpos:'c'+(b.x>=0?'+':'')+b.x,ypos:b.y,wide:w,tall:h,zpos:15060+i*2,mouseinputenabled:1})
+}
+function compileMenu(){
+ let s=stripOldChrome(file(MAIN)),root=parseKv(s).entries.find(e=>e.type==='block');
+ if(!root)throw Error('Missing main menu root');
+ let extra='';
+ if(menuTexture()){
+  extra+=block('StudioBackdrop',{ControlName:'ImagePanel',fieldName:'StudioBackdrop',xpos:0,ypos:0,wide:'f0',tall:480,zpos:-190,visible:1,enabled:1,scaleImage:1,mouseinputenabled:0,image:'studio_background'});
+ }
+ if(S.showPlayers&&isStock()){
+   const order=[1,3,0,4,2],guns=['','scattergun','sniperrifle','rocketlauncher','grenadelauncher','syringegun','minigun','flamethrower','revolver','shotgun'];
+   S.slots.forEach((v,i)=>{if(v)extra+=db.cards[i]});
+   order.forEach((slot,index)=>{
+    const v=S.slots[slot];if(!v)return;
+    const gun='c_'+guns[v],path='models/weapons/c_models/'+(v===1?'':gun+'/')+gun+'.mdl';
+    extra+=db.cards[index+5].replace(/\w+3D/g,'StudioClass'+slot).replace(/models\/player\/[^"]+/, 'models/player/'+(v===4?'demo':db.names[v].toLowerCase())+'.mdl').replace(/models\/weapons\/[^"]+/,path);
+   });
+  }
+ if(extra)extra=containerRes('StudioMenuArt',extra);
+ if(hasGraphics('Pause'))extra+=containerRes('StudioPauseArt',block('StudioPauseBackdrop',{ControlName:'ImagePanel',fieldName:'StudioPauseBackdrop',xpos:0,ypos:0,wide:'f0',tall:480,visible:1,enabled:1,scaleImage:1,mouseinputenabled:0,image:'studio_pause'}));
+ extra+=S.buttons.map(buttonRes).join('')+S.buttons.map(popupRes).join('');
+ const res=s.slice(0,root.close)+extra+s.slice(root.close);parseKv(res);return res;
+}
+function validate(p,localDraft=false){
+ migrateDesign(p);if(p&& !Object.hasOwn(p,'showPlayers'))p.showPlayers=true;if(!p||typeof p.showPlayers!=='boolean'||p.version!==2||!sizes.includes(p.screen)||!['photo','stage','overlay'].includes(p.mode)||!['cover','contain','stretch','tile','center'].includes(p.fit))throw Error('Invalid HUD Studio design.');
+ if(!Array.isArray(p.slots)||p.slots.length!==5||!p.slots.every(x=>Number.isInteger(x)&&x>=0&&x<=9))throw Error('Check the five class slots.');
+ if(!p.files||typeof p.files!=='object'||Array.isArray(p.files))throw Error('Invalid resource list.');
+ if(!Array.isArray(p.buttons)||p.buttons.length>32)throw Error('Limit the menu to 32 custom buttons.');
+ const color=c=>/^#[0-9a-f]{6}$/i.test(c),num=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
+ if(!color(p.matte)||![p.panX,p.panY,p.dim,p.opacity].every(x=>num(x,0,100)))throw Error('Invalid background settings.');
+ if(typeof p.image!=='string'||(p.image&&!/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(p.image))||(p.mode!=='stage'&&!p.image))throw Error('Choose a PNG, JPEG or WebP background.');
+ for(const [i,b] of p.buttons.entries()){
+  if(!['Menu','Pause'].includes(buttonPageOf(b)))throw Error('Invalid button page.');checkIcon(b);if(b.opacity!=null&&(!Number.isInteger(b.opacity)||b.opacity<0||b.opacity>100))throw Error('Invalid button opacity.');if(!clean(b.label,48)||!clean(b.font)||!num(b.action,0,custom)||typeof b.cmd!=='string'||typeof b.show!=='boolean'||![b.bg,b.fg,b.hover,b.over,b.border].every(color)||![b.alpha,b.textAlpha,b.edgeAlpha].every(v=>num(v,0,100))||!num(b.edge,0,5)||!num(b.w,24,1200)||!num(b.h,12,200)||!num(b.x,-1200,1200)||!num(b.y,0,479))throw Error('Check button '+(i+1)+' label, size or colors.');
+  if(b.popup)checkPopup(b,localDraft||!b.show);if(b.show&&!localDraft){if(!b.popup)action(b);const [w,h]=p.screen.split('x').map(Number);const half=w*240/h;if(b.x < -half-1 || b.x+b.w>half+1 || b.y+b.h>480)throw Error('Move '+b.label+' inside the screen or hide it.');}
+ }
+ checkArt(p);checkLocalization(p);checkStockImages(p);checkStockGeometry(p);checkStockHidden(p);checkGameBackgrounds(p);checkDecorationBackups(p);
+ if(p.fontData&&(typeof p.fontData!=='string'||p.fontData.length>11000000||!clean(p.family,80)||fontName(bytes(p.fontData))!==p.family))throw Error('Invalid font.');
+ for(const [f,t] of Object.entries(p.files)){
+  if(!Object.hasOwn(db.files,f)||typeof t!=='string'||!t.trim())throw Error('Unsupported resource file.');
+  if(f.endsWith('.res')&&!db.bad.includes(f))parseKv(t);
+ }
+ checkVisualUploads(p);checkVisualSounds(p)
+}
+const sizes=['1920x1080','2560x1440','1600x900','1280x720','1024x576','1920x1200','1280x1024','1024x768','2560x1080','3440x1440'];
+function fitted(ctx,img,w,h,p){
+ const iw=img.naturalWidth,ih=img.naturalHeight;
+ ctx.fillStyle=p.matte;ctx.fillRect(0,0,w,h);
+ if(p.fit==='tile'){
+  ctx.save();ctx.translate((p.panX-50)*iw/100,(p.panY-50)*ih/100);
+  ctx.fillStyle=ctx.createPattern(img,'repeat');ctx.fillRect(-iw,-ih,w+2*iw,h+2*ih);ctx.restore();
+ }else{
+  const k=p.fit==='center'?1:p.fit==='cover'?Math.max(w/iw,h/ih):Math.min(w/iw,h/ih);
+  const a=p.fit==='stretch'?w:iw*k,b=p.fit==='stretch'?h:ih*k;
+  ctx.drawImage(img,(w-a)*p.panX/100,(h-b)*p.panY/100,a,b);
+ }
+ ctx.fillStyle='rgba(0,0,0,'+p.dim/100+')';ctx.fillRect(0,0,w,h);
+}
+function texture(target='Menu'){
+ const [w,h]=S.screen.split('x').map(Number),tw=w>2048?4096:2048,th=tw===4096?1024:2048;
+ const cv=document.createElement('canvas');cv.width=tw;cv.height=th;
+ const c=composite(cv,target,w,h,tw,th);
+ return encodePixels(c,tw,th,target);
+}
+function encodePixels(c,tw,th,target=null){
+ const rgba=c.getImageData(0,0,tw,th).data;
+ const out=new Uint8Array(80+rgba.length),v=new DataView(out.buffer);
+ for(const [o,n] of [[0,0x00465456],[4,7],[8,2],[12,80],[20,0x2300],[52,12],[57,0xffffffff]])v.setUint32(o,n,true);
+ for(const [o,n] of [[16,tw],[18,th],[24,1],[63,1]])v.setUint16(o,n,true);
+ out[56]=1;
+ const a=target==='Menu'&&!hasGraphics('Menu')?(S.mode==='overlay'?Math.round(255*S.opacity/100):255):null;
+ for(let i=0;i<rgba.length;i+=4){out[i+80]=rgba[i+2];out[i+81]=rgba[i+1];out[i+82]=rgba[i];out[i+83]=a??rgba[i+3]}
+ return out;
+}
+const enc=new TextEncoder(),bytes=b=>{const s=atob(b),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a};
+const table=Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0});
+function crc(a){let x=-1;for(const b of a)x=(x>>>8)^table[(x^b)&255];return (x^-1)>>>0}
+function zip(files,map){
+ const local=[],central=[];let offset=0,len=0;
+ const header=(n,items)=>{const a=new Uint8Array(n),v=new DataView(a.buffer);for(const [o,k,s] of items)v[s===2?'setUint16':'setUint32'](o,k,true);return a};
+  const packed={...files};delete packed['maps/zz_podium_live.bsp'];
+  if(usesShowcaseMap()){if(!map)throw Error('Missing showcase map for the equipped display.');packed['maps/zz_podium_live.bsp']=null}
+  for(const [f,source] of Object.entries(packed)){
+  const name=enc.encode('00-podium-five/'+f);
+  const a=source===null?map.subarray(10,-8):typeof source==='string'?enc.encode(source):source;
+  const tail=source===null?new DataView(map.buffer,map.byteOffset+map.length-8):null;
+  const sum=tail?tail.getUint32(0,true):crc(a),size=tail?tail.getUint32(4,true):a.length;
+  const parts=[[4,20,2],[6,2048,2],[8,tail?8:0,2],[12,33,2],[14,sum],[18,a.length],[22,size],[26,name.length,2]];
+  const h=header(30,[[0,0x04034b50],...parts]);
+  const c=header(46,[[0,0x02014b50],[4,20,2],...parts.map(([o,...rest])=>[o+2,...rest]),[42,offset]]);
+  local.push(h,name,a);central.push(c,name);offset+=h.length+name.length+a.length;len+=46+name.length;
+ }
+ return new Blob([...local,...central,header(22,[[0,0x06054b50],[8,central.length/2,2],[10,central.length/2,2],[12,len],[16,offset]])],{type:'application/zip'});
+}
+function compile(){
+ validate(S);
+ const files={};
+  const showcase=usesShowcaseMap();
+  for(const [f,b] of Object.entries(db.fixed)){
+   if(!showcase&&f==='scripts/vscripts/podium_live.nut')continue;
+   if(!showcase&&f==='cfg/autoexec.cfg'){
+    const source=new TextDecoder().decode(bytes(b));files[f]=source.replace(/^echo \[PodiumFive\] Loading zz_podium_live\r?\n/gm,'').replace(/^map_background zz_podium_live\r?\n?/gm,'')
+   }else files[f]=bytes(b)
+  }
+ for(const f of [...required,...Object.keys(S.files)])files[f]=file(f);
+ files[MAIN]=compileMenu();
+ files[GM]=compileVisibility();
+ if(hasGraphics('Pause')){
+  files['materials/vgui/studio_pause.vmt']='"UnlitGeneric"\n{\n "$basetexture" "vgui/studio_pause"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexalpha" "1"\n}\n';
+  files['materials/vgui/studio_pause.vtf']=texture('Pause')
+ }
+ if(S.fontData){files[SCHEME]=addFont(files[SCHEME],S.family);files['resource/fonts/studio-custom.ttf']=bytes(S.fontData)}
+ if(showcase)files['scripts/vscripts/podium_roster.nut']='slots = ['+S.slots.join(',')+']\n';
+ for(const g of S.graphics)if(g.visible&&g.src&&!decals.get(g.src))throw Error('Wait for layer images to finish loading.');
+ exportIcons(files);exportStockImages(files);exportLocalization(files);
+ exportGameplay(files);
+ if(menuTexture()){
+  if(S.mode!=='stage'&&!image)throw Error('Wait for your background to load.');
+  files['materials/vgui/studio_background.vmt']='"UnlitGeneric"\n{\n "$basetexture" "vgui/studio_background"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
+  files['materials/vgui/studio_background.vtf']=texture();
+ }
+ exportVisualUploads(files);exportVisualSounds(files);
+ return files;
+}
+function fontName(bytesIn){
+ const d=new DataView(bytesIn.buffer,bytesIn.byteOffset,bytesIn.byteLength);
+ const n=i=>d.getUint16(i),u=i=>d.getUint32(i);
+ if(u(0)!==65536&&u(0)!==0x74727565)throw Error('Choose a TrueType font with .ttf extension.');
+ for(let i=0;i<n(4);i++){
+  const t=12+16*i;if(u(t)!==0x6e616d65)continue;
+  const start=u(t+8),offset=start+n(start+4);
+  for(const lang of [1033,null])for(let j=0;j<n(start+2);j++){
+   const r=start+6+j*12;
+   if(![0,3].includes(n(r))||n(r+6)!==1||(lang&&n(r+4)!==lang))continue;
+   const a=offset+n(r+10),s=new TextDecoder('utf-16be').decode(bytesIn.subarray(a,a+n(r+8))).trim();
+   if(clean(s,80))return s;
+  }
+ }
+ throw Error('Could not read the font family.');
+}
+function addFont(s,family){
+ const list=findBlock(parseKv(s),'CustomFontFiles');if(!list)throw Error('Missing CustomFontFiles.');
+ const id=1+Math.max(0,...list.entries.map(e=>Number(e.name||e.key)||0));
+ return s.slice(0,list.close)+block(String(id),{font:'resource/fonts/studio-custom.ttf',name:family})+s.slice(list.close);
+}
+
+const $=id=>document.getElementById(id),canvas=$('view'),ctx=canvas.getContext('2d');
+const specialEditorTabs=['Screens','Text'];
+const advancedEditorTab=t=>['Resources','Colors','Typography',...specialEditorTabs].includes(t);
+const historyBack=[],future=[],art={},buttons=['Buttons','Players','Background','Layers'],tabs=[...buttons,'Gameplay','Menu & pause','Colors','Typography','Resources',...specialEditorTabs];
+let tab='Buttons',sel=0,layer=0,role=1,pause=false,guide=false,res=LAY,blockId=0,filter='',draft=false,hover=-1,moving=null,hits=[],W,H=480,scale=1,dirty=false,mode='CTF',photoSrc='',lastTab='Gameplay';
+const el=(tag,txt,cls='')=>{let n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n};
+const add=(root,...nodes)=>{root.append(...nodes);return root},row=(...n)=>add(el('div',null,'row'),...n),grid=(...n)=>add(el('div',null,'grid'),...n),hint=t=>el('div',t,'hint'),title=t=>el('h3',t),fileLabel=t=>el('div',t,'file');
+function btn(t,fn,cls=''){let b=el('button',t,cls);b.onclick=fn;return b}
+function field(name,control){return add(el('label',name),control)}
+function input(v,fn,type='text',min,max,step=1){
+ const n=el('input');n.type=type;if(min!=null)n.min=min;if(max!=null)n.max=max;n.step=step;n.value=v;
+ n.onchange=()=>{const x=type==='number'||type==='range'?clamp(Math.round(Number(n.value)),min,max):n.value;fn(x)};return n;
+}
+function select(items,value,fn){
+ const s=el('select');for(const opt of items){const [v,t]=Array.isArray(opt)?opt:[opt,opt];s.add(new Option(t,v))}s.value=value;s.onchange=()=>fn(s.value);return s;
+}
+function noticeStudio(text,fail=false){$('msg').textContent=text;$('msg').style.color=fail?'#ffa18d':''}
+function warn(e){noticeStudio(e.message||str(e),true)}
+function snapshot(){return {...S,visualUploads:{...S.visualUploads},visualSounds:{...S.visualSounds},stockUploads:{...S.stockUploads},stockSamples:{...S.stockSamples},stockGeometry:{...S.stockGeometry},stockHidden:{...S.stockHidden},gameBackgrounds:{...S.gameBackgrounds},decorationBackups:{...S.decorationBackups},graphics:S.graphics.map(g=>({...g})),slots:[...S.slots],buttons:S.buttons.map(b=>b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(x=>({...x}))}}:{...b}),files:{...S.files}}}
+function remember(before){historyBack.push(before);if(historyBack.length>50)historyBack.shift();future.length=0;dirty=true}
+function change(fn,note='Design changed'){
+ const before=snapshot();try{fn();remember(before);noticeStudio(note);render()}catch(e){S=before;render();warn(e)}
+}
+function leave(){return !draft||confirm('Discard unapplied resource text?')}
+function go(t){if(!leave())return;clearPageSelection();if(t==='Gameplay')scene='Gameplay';else if(['Buttons','Players','Background','Menu & pause'].includes(t))scene='Menu';draft=false;tab=t;$('inspect').scrollTop=0;document.querySelector('section').scrollTop=0;sel=t==='Layers'?S.graphics.findLastIndex(g=>g.scene===scene):0;filter='';if(!advancedEditorTab(tab))lastTab=tab;render();autosave()}
+function historyStep(from,to){if(!from.length||!leave())return;draft=false;clearPageSelection();to.push(snapshot());S=from.pop();dirty=true;render();noticeStudio('Design updated')}
+function download(blob,name){const a=el('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+function loadImage(src){return new Promise((ok,no)=>{const a=new Image();a.onload=()=>ok(a);a.onerror=()=>no(Error('Image could not be decoded.'));a.src=src})}
+function loadPhoto(){
+ if(photoSrc===S.image)return;photoSrc=S.image;image=null;
+ const src=photoSrc;if(src)loadImage(src).then(img=>{if(src===S.image){image=img;draw();populateStack()}}).catch(warn);
+}
+const pfile=UI+'hudplayerhealth.res',afile=UI+'hudammoweapons.res',score=UI+'scoreboard.res';
+const genericMeterDefs=[
+ ['cleaver','Scout cleaver',1,'Cleaver'],['demoman','Demoman heads / shared kill count',4,'Heads'],['engineer','Engineer revenge crits',9,'Crits'],
+ ['halloweensouls','Halloween souls',1,'Souls'],['heavy','Heavy weapon meter',6,'Rage'],['kartcharge','Halloween kart charge',1,'Charge'],
+ ['killstreak','Killstreak counter',1,'Killstreak'],['organs','Organ counter',5,'Organs'],['particlecannon','Soldier Cow Mangler',3,'Charge'],
+ ['pomson','Engineer Pomson',9,'Charge'],['powerupbottle','Power-up canteen',1,'Charges'],['pyro','Pyro shared weapon meter',7,'Charge'],
+ ['raygun','Soldier energy weapon',3,'Charge'],['sapper','Spy Sapper',8,'Charge'],['scout','Scout drink / shared recharge',1,'Drink'],
+ ['sniper','Sniper heads',2,'Heads'],['sniperfocus','Sniper focus',2,'Focus'],['sodapopper','Scout Soda Popper',1,'Hype'],
+ ['spy','Spy shared counter',8,'Crits'],['spyknife','Spy knife recharge',8,'Recharge']
+];
+const game=[
+ ['Health',pfile,'HudPlayerHealth','health'],['Class portrait',UI+'hudplayerclass.res','PlayerStatusClassImage','class'],
+ ['Ammo',LAY,'HudWeaponAmmo','ammo'],['Chat',UI+'basechat.res','HudChat','chat'],['Kill feed',LAY,'HudDeathNotice','feed'],['Round timer',UI+'hudmatchstatus.res','ObjectiveStatusTimePanel','timer'],
+ ['Shared item meter (base)',UI+'huditemeffectmeter.res','HudItemEffectMeter','meter',1,'Ball'],['Medic charge',LAY,'HudMedicCharge','medic',5],
+ ['Stickybombs',LAY,'HudDemomanPipes','pipes',4],['Sticky launch charge',LAY,'HudDemomanCharge','shield',4],
+ ['Engineer buildings',LAY,'BuildingStatus_Engineer','building',9],['Spy disguise',LAY,'DisguiseStatus','disguise',8],
+ ['Bow charge',LAY,'HudBowCharge','bow',2],['King of the Hill',LAY,'HudKothTimeStatus','koth'],
+ ['Team status',UI+'hudmatchstatus.res','TeamStatus','teams'],['Damage numbers',LAY,'CDamageAccountPanel','damage'],['Crosshair',LAY,'HudCrosshair','cross'],
+ ['Target ID',LAY,'CMainTargetID','target'],['CTF objectives',UI+'hudobjectiveflagpanel.res','ObjectiveStatusFlagPanel','flag'],
+ ['Metal',LAY,'CHudAccountPanel','metal',9],
+ ['Health background',pfile,'PlayerStatusHealthImageBG','healthBg'],
+ ['Ammo background',afile,'HudWeaponAmmoBG','ammoBg'],
+ ['Class portrait background',UI+'hudplayerclass.res','PlayerStatusClassImageBG','classBg'],
+ ...genericMeterDefs.map(([id,name,who,sample])=>[name,UI+'huditemeffectmeter_'+id+'.res','HudItemEffectMeter','meter',who,sample])
+];
+const meterBackgroundDefs=game.flatMap((l,i)=>{
+ if(l[3]==='meter')return [[l[0]+' background',l[1].endsWith('_pyro.res')?game[6][1]:l[1],'ItemEffectMeterBG','meterBg',l[4],i]];
+ if(l[3]==='medic')return [[l[0]+' background',UI+'hudmediccharge.res','Background','meterBg',l[4],i]];
+ if(l[3]==='pipes')return [[l[0]+' background',UI+'huddemomanpipes.res','background','meterBg',l[4],i]];
+ return []
+});
+game.push(...meterBackgroundDefs);
+const menu=[
+ ['News',MAIN,'MOTD_ShowButtonPanel','top',''],['Loadout',MAIN,'CharacterSetupButton','top','LOADOUT'],['Store',MAIN,'GeneralStoreButton','top','STORE'],['Settings',MAIN,'SettingsButton','top',''],
+ ['Play',DASH,'FindAGameButton','top','PLAY'],['Quit',DASH,'QuitButton','top',''],['Resume',DASH,'ResumeButton','top','RESUME'],['Disconnect',DASH,'DisconnectButton','top','DISCONNECT'],['News panel',MAIN,'MOTD_Panel','news']
+];
+const list=()=>stockPages[tab]||(tab==='Menu & pause'?menu:game);
+// Older designs may intentionally omit stock blocks using the source editor.
+const requiredControls=()=>[...game.filter(l=>!gameBackgroundLayer(l)&&!['timer','teams','flag','metal','meter','meterBg'].includes(l[3])),...menu];
+function hasControl(l){return !!findBlock(tree(l[1]),l[2])}
+function info(l){const b=findBlock(tree(l[1]),l[2]);if(!b)throw Error('Missing '+l[2]);return b}
+function num(v,total,size=0){
+ v=str(v).trim();
+ const m=v.match(/^(cs|rs|p)([+-]?[\d.]+)([+-][\d.]+)?$/);
+ if(m){
+  const [,type,factor,offset]=m;
+  return (type==='p'?total*px(factor):type==='cs'?total/2+size*px(factor):total-size*px(factor))+px(offset)
+ }
+ return v.startsWith('c')?total/2+px(v.slice(1)):v.startsWith('r')||v.startsWith('f')?total-px(v.slice(1)):px(v)
+}
+function controlParent(l){
+ if(stockPages[tab]&&stockPages[tab].includes(l))return stockParent(l);
+ if(l[3]==='meterBg')return pos(game[l[5]]);
+ if(l[3]==='healthBg')return pos(game[0]);
+ if(l[3]==='ammoBg')return pos(game[2]);
+ if(l[3]==='classBg')return controlParent(game[1]);
+ if(l[1]===DASH)return localRect(findBlock(tree(DASH),'TopBar'),localRect(findBlock(tree(DASH),'MMDashboard')));
+ if(l[3]==='class')return localRect(findBlock(tree(l[1]),'HudPlayerClass'),localRect(findBlock(tree(LAY),'HudPlayerStatus')));
+ if(l[3]==='health')return localRect(findBlock(tree(LAY),'HudPlayerStatus'));
+ if(['teams','timer'].includes(l[3]))return localRect(findBlock(tree(LAY),'HudMatchStatus'));
+ if(l[3]==='flag')return localRect(findBlock(tree(LAY),'HudObjectiveStatus'));
+ return [0,0,W,H]
+}
+function pos(l){return l[3]==='meter'&&l[1].endsWith('_pyro.res')?meterParentRect(l):localRect(info(l),controlParent(l))}
+function anchor(v,total,size,raw){const n=Math.round(v);return raw.startsWith('r')?'r'+Math.round(total-v):raw.startsWith('c')?'c'+Math.round(v-total/2):str(n)}
+function css(v,fallback='#e8dfca'){
+ const root=tree(SCHEME),colors=findBlock(root,'Colors'),settings=findBlock(root,'BaseSettings');
+ for(let i=0;v&&i<6;i++){
+  if(/^\d+\s+\d+\s+\d+/.test(v)){
+   const a=v.trim().split(/\s+/).map(Number);
+   if(a.every(Number.isFinite))return 'rgba('+a.slice(0,3).join(',')+','+((a[3]??255)/255)+')'
+  }
+  v=val(colors,v,val(settings,v))
+ }
+ return fallback
+}
+function asHex(v){const c=css(v,'rgba(239,235,222,1)').match(/\d+/g);return '#'+c.slice(0,3).map(n=>(+n).toString(16).padStart(2,'0')).join('')}
+function box(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
+function text(t,x,y,size,c='#fff',max=900,align='center',font=''){ctx.fillStyle=c;ctx.font=canvasFont(font,size);ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y,max)}
+function line(x,y,w,h,c='#f7d254'){ctx.strokeStyle=c;ctx.lineWidth=1;ctx.strokeRect(x,y,w,h)}
+function hit(kind,i,x,y,w,h,active){
+ if(pageSelection!==null)active=pageLayerSelected(kind,i);
+ hits.push({kind,i,x,y,w,h});if(guide||active)line(x-1,y-1,w+2,h+2,active?'#ffdc62':'#ffffff65')
+}
+function cover(img,x,y,w,h){const k=Math.max(w/img.width,h/img.height);ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.drawImage(img,x+(w-img.width*k)/2,y+(h-img.height*k)/2,img.width*k,img.height*k);ctx.restore()}
+const types=['Rectangle','Rounded','Ellipse','Triangle','Diamond','Hexagon','Star','Text'];
+const blends=['source-over','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity','lighter'];
+const artTargets=['Menu','Pause','Gameplay'];
+const defaultsArt=()=>({graphics:[],gear:'loadout',snap:true,grid:false,step:8});
+const isStock=()=>true;
+const usesShowcaseMap=()=>false;
+const hasGraphics=target=>S.graphics.some(g=>g.scene===target&&g.visible);
+const menuTexture=()=>S.mode!=='stage'||hasGraphics('Menu');
+const decals=new Map(),drawing=document.createElement('canvas'),photoBuffer=document.createElement('canvas');
+let scene='Menu',clipArt=null;
+function prepareImages(){
+ const need=new Set([...S.graphics.map(x=>x.src).filter(Boolean),...Object.values(S.stockUploads||{}),...Object.values(S.stockSamples||{}).filter(validSrc),...visualUploadSources()]);
+ for(const k of decals.keys())if(!need.has(k))decals.delete(k);
+ for(const src of need)if(!decals.has(src)){
+  decals.set(src,null);loadImage(src).then(img=>{if(decals.has(src)){decals.set(src,img);if(tab==='Screens'){if(!draft)mountVisualResources(detail)}else{draw();populateStack()}}}).catch(warn)
+ }
+}
+function checkArt(p){
+ for(const [k,v] of Object.entries(defaultsArt()))if(!Object.hasOwn(p,k))p[k]=v;
+ if(!['stock','loadout'].includes(p.gear)||!Array.isArray(p.graphics)||p.graphics.length>64||![4,8,12,16,24,32,48].includes(p.step)||!['grid','snap'].every(k=>typeof p[k]==='boolean'))throw Error('Check the grid, gear and layer settings.');
+ let total=p.image.length;
+ for(const g of p.graphics){
+  if(g.fillOpacity!=null&&(!Number.isInteger(g.fillOpacity)||g.fillOpacity<0||g.fillOpacity>100))throw Error('Invalid layer fill.');
+  if(!artTargets.includes(g.scene)||!types.includes(g.type)||!blends.includes(g.blend)||!clean(g.name,80)||typeof g.text!=='string'||g.text.length>150||!['visible','locked'].every(k=>typeof g[k]==='boolean')||!['fill','fit','stretch','tile'].includes(g.fit)||![g.fill,g.stroke].every(c=>/^#[0-9a-f]{6}$/i.test(c)))throw Error('Invalid layer settings.');
+  for(const [k,a,b] of [['x',-2048,2048],['y',-1000,1000],['w',2,2048],['h',2,1000],['angle',-180,180],['opacity',0,100],['radius',0,500],['edge',0,60],['size',4,300]])if(!Number.isInteger(g[k])||g[k]<a||g[k]>b)throw Error('Check '+g.name+' '+k);
+  if(typeof g.src!=='string'||g.src&&!/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(g.src))throw Error('Unsupported layer image.');
+  total+=g.src.length;
+ }
+ if(total>90000000)throw Error('Use smaller images to bring the design below 67 MB of artwork.');
+}
+function shapePath(c,g){
+ const w=g.w,h=g.h; c.beginPath();
+ if(g.type==='Ellipse')c.ellipse(0,0,w/2,h/2,0,0,Math.PI*2);
+ else if(g.type==='Rounded')c.roundRect(-w/2,-h/2,w,h,Math.min(w/2,h/2,g.radius));
+ else if(['Star','Triangle','Hexagon','Diamond'].includes(g.type)){
+  const count={Star:10,Triangle:3,Hexagon:6,Diamond:4}[g.type],pts=[];
+  for(let i=0;i<count;i++){const t=2*Math.PI*i/count-Math.PI/2,r=g.type==='Star'&&i%2?.46:1;pts.push([Math.cos(t)*r,Math.sin(t)*r])}
+  const min=axis=>Math.min(...pts.map(v=>v[axis])),max=axis=>Math.max(...pts.map(v=>v[axis]));
+  pts.forEach(([x,y],i)=>c[i?'lineTo':'moveTo'](w*((x-min(0))/(max(0)-min(0))-.5),h*((y-min(1))/(max(1)-min(1))-.5)));
+ }else c.rect(-w/2,-h/2,w,h);
+ c.closePath()
+}
+function paintGraphic(c,g,wide){
+ c.save();c.translate(wide/2+g.x+g.w/2,g.y+g.h/2);c.rotate(g.angle*Math.PI/180);
+ const full=g.opacity/100,fill=full*(g.fillOpacity??100)/100;c.globalAlpha=fill;c.globalCompositeOperation=g.blend;c.strokeStyle=g.stroke;c.fillStyle=g.fill;c.lineWidth=g.edge||1;c.lineJoin='round';
+ setupGradient(c,g);
+ if(g.type==='Text'){
+  c.font=g.size+'px Barlow, sans-serif';c.textAlign='center';c.textBaseline='middle';
+  if(g.edge){c.globalAlpha=full;c.strokeText(g.text,0,0,g.w);c.globalAlpha=fill}c.fillText(g.text,0,0,g.w)
+ }else{
+  shapePath(c,g);const img=decals.get(g.src);
+  if(img){
+   c.save();c.clip();c.translate(-g.w/2,-g.h/2);
+   if(g.fit==='tile'){c.fillStyle=c.createPattern(img,'repeat');c.fillRect(0,0,g.w,g.h)}
+   else{
+    const k=(g.fit==='fit'?Math.min:Math.max)(g.w/img.width,g.h/img.height),w=g.fit==='stretch'?g.w:img.width*k,h=g.fit==='stretch'?g.h:img.height*k;
+    c.drawImage(img,(g.w-w)/2,(g.h-h)/2,w,h)
+   }
+   c.restore()
+  }else if(!g.src)c.fill();
+  if(g.edge){c.globalAlpha=full;c.stroke()}
+ }
+ c.restore()
+}
+function composite(cv,sceneName,w,h,tw=w,th=h){
+ if(cv.width!==tw||cv.height!==th){cv.width=tw;cv.height=th}
+ const c=cv.getContext('2d');c.resetTransform();c.clearRect(0,0,tw,th);
+ if(sceneName==='Menu'&&S.mode!=='stage'&&image){
+  if(photoBuffer.width!==w||photoBuffer.height!==h){photoBuffer.width=w;photoBuffer.height=h}
+  fitted(photoBuffer.getContext('2d'),image,w,h,S);
+  c.save();c.globalAlpha=S.mode==='overlay'?S.opacity/100:1;c.drawImage(photoBuffer,0,0,tw,th);c.restore();
+ }
+ c.setTransform(tw*h/(w*480),0,0,th/480,0,0);
+ for(const g of S.graphics)if(g.visible&&g.scene===sceneName)paintGraphic(c,g,w*480/h);
+ return c
+}
+function showGraphics(target){
+ if(target==='Menu'?!menuTexture():!hasGraphics(target))return;
+ composite(drawing,target,canvas.width,canvas.height);ctx.drawImage(drawing,0,0,W,H)
+}
+function exportGameplay(files){
+ if(!hasGraphics('Gameplay'))return;
+ const f=UI+'hudplayerclass.res',s=file(f),end=parseKv(s).entries.find(x=>x.type==='block').close;
+ const img=block('StudioGameplayArt',{ControlName:'ImagePanel',fieldName:'StudioGameplayArt',xpos:0,ypos:0,wide:'f0',tall:480,zpos:-190,visible:1,enabled:1,scaleImage:1,mouseinputenabled:0,keyboardinputenabled:0,image:'studio_gameplay'});
+ files[f]=s.slice(0,end)+img+s.slice(end);parseKv(files[f]);
+ files['materials/vgui/studio_gameplay.vmt']='"UnlitGeneric"\n{\n "$basetexture" "vgui/studio_gameplay"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
+ files['materials/vgui/studio_gameplay.vtf']=texture('Gameplay')
+}
+function snap(n,bypass=false){return S.snap&&!bypass?Math.round(n/S.step)*S.step:Math.round(n)}
+function drawGrid(){
+ if(!S.grid&&!(moving&&S.snap))return;
+ ctx.save();ctx.lineWidth=1/scale;
+ for(let i=-Math.floor(W/(2*S.step));i<=W/(2*S.step);i++){
+  const x=W/2+i*S.step;ctx.strokeStyle=i===0?'#ffde6eab':i%4?'#ffffff24':'#ffffff53';ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()
+ }
+ for(let y=0;y<=H;y+=S.step){ctx.strokeStyle=y%(S.step*4)?'#ffffff24':'#ffffff53';ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ ctx.restore()
+}
+function bounds(g){return {kind:'Layers',i:S.graphics.indexOf(g),x:W/2+g.x,y:g.y,w:g.w,h:g.h}}
+function picked(x,y,target=scene){
+ for(let i=S.graphics.length-1;i>=0;i--){
+  const g=S.graphics[i];if(g.scene!==target||!g.visible||g.locked)continue;
+  const dx=x-W/2-g.x-g.w/2,dy=y-g.y-g.h/2,t=g.angle*Math.PI/180;
+  if(Math.abs(dx*Math.cos(t)+dy*Math.sin(t))<=g.w/2&&Math.abs(dy*Math.cos(t)-dx*Math.sin(t))<=g.h/2)return bounds(g)
+ }
+}
+function selectedOutline(){
+ const g=S.graphics[sel];if(!g||g.scene!==scene||!g.visible)return;
+ const x=W/2+g.x;ctx.save();ctx.setLineDash([4,2]);line(x,g.y,g.w,g.h,g.locked?'#c2c2c2':'#ffdc62');ctx.restore();
+ 
+}
+function addGraphic(type='Rectangle',x=W/2,y=H/2,copy=null){
+ change(()=>{
+  if(S.graphics.length>=64)throw Error('A design supports up to 64 layers.');
+  const w=type==='Text'?170:112,h=type==='Text'?48:72;
+  const g=copy?{...copy,scene,locked:false,visible:true,name:(copy.name.slice(0,70)+' copy')}:{name:type+' '+(S.graphics.length+1),type,scene,w,h,fill:'#e5bf4c',stroke:'#171717',edge:0,radius:12,opacity:100,angle:0,size:28,text:'YOUR TEXT',blend:'source-over',src:'',fit:'fill',visible:true,locked:false};
+  g.x=snap(x-W/2-g.w/2);g.y=snap(y-g.h/2);if(copy)delete g.chromeRole;clearPageSelection();S.graphics.push(g);sel=S.graphics.length-1;tab='Layers'
+ })
+}
+function activeArt(){return S.graphics[sel]?.scene===scene?S.graphics[sel]:null}
+function shiftArt(dir){
+ const g=activeArt();if(!g||g.locked)return;
+ const indices=S.graphics.map((x,i)=>x.scene===scene?i:-1).filter(i=>i>=0);
+ const to=indices[clamp(indices.indexOf(sel)+dir,0,indices.length-1)];if(to===sel)return;
+ change(()=>{S.graphics.splice(sel,1);S.graphics.splice(to,0,g);sel=to})
+}
+function duplicateArt(){const g=activeArt();if(g)addGraphic(g.type,W/2+g.x+g.w/2+S.step,g.y+g.h/2+S.step,g)}
+function deleteArt(){if(activeArt()&&!activeArt().locked)change(()=>{S.graphics.splice(sel,1);sel=S.graphics.findLastIndex(g=>g.scene===scene)})}
+function uploadArt(){
+ const g=activeArt();if(!g||g.locked)return;
+ const picker=el('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp';
+ picker.onchange=async()=>{
+  const f=picker.files[0];if(!f)return;
+  try{
+   if(f.size>16000000||!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Choose a PNG, JPEG or WebP under 16 MB.');
+   const src=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(f)});
+   const im=await loadImage(src);
+   if(!S.graphics.includes(g))return;
+   decals.set(src,im);change(()=>{g.src=src;checkArt(S)},'Image clipped to '+g.name)
+  }catch(e){warn(e)}
+ };picker.click()
+}
+function modeChoice(){
+ const s=select([['off','Off (no showcase map)'],['stock','Stock models (no showcase map)']],S.showPlayers?'stock':'off',v=>change(()=>{S.showPlayers=v==='stock';S.gear='stock'}));
+ return field('Player displays',s)
+}
+function layersPanel(){
+ const g=activeArt();
+ detail.append(hint('Right-click the canvas to add a shape here. Drag the yellow corner to resize. Hold Shift during a drag to keep proportions or move along one axis. Hold Alt for free movement.'),hint(scene!=='Gameplay'?'Blend modes combine artwork and the uploaded background. Live 3D models render separately.':'Gameplay art sits on the class panel. TF2 hides it when the panel is hidden. Blend modes apply within the artwork.'));
+ if(!g){right.append(el('h2','Layers'),hint('Select any HUD element in the layer stack to edit its properties.'));return}
+ const edit=(k,v)=>change(()=>{if(isMenuHeader(g))g.chromeRole='header';g[k]=v;checkArt(S)});
+ const number=(l,k,min,max)=>field(l,input(g[k],v=>edit(k,v),'number',min,max));
+ right.append(el('h2',isMenuHeader(g)?(scene==='Pause'?'Pause header':'Menu header'):'Layer'),row(btn(g.visible?'Hide':'Show',()=>edit('visible',!g.visible)),btn(g.locked?'Unlock':'Lock',()=>edit('locked',!g.locked))));
+ if(g.locked){right.append(hint('Unlock to edit this layer.'));return}
+ right.append(field('Name',input(g.name,v=>edit('name',v))),field('Shape',select(types,g.type,v=>edit('type',v))),grid(number('X from center','x',-2048,2048),number('Y from top','y',-1000,1000),number('Width','w',2,2048),number('Height','h',2,1000)),range(g,'angle','Rotation',-180,180,'°'));
+ if(!g.src)right.append(field('Fill style',select([['solid','Solid'],['down','Fade to bottom'],['up','Fade to top'],['vignette','Vignette']],g.gradient||'solid',v=>edit('gradient',v))));
+ if(g.type==='Rounded')right.append(number('Corner radius','radius',0,500));
+ if(g.type==='Text')right.append(field('Text',input(g.text,v=>edit('text',v))),number('Font size','size',4,300));
+ else{
+  right.append(btn(g.src?'Replace image':'Add image to shape',uploadArt,'wide'));
+  if(g.src)right.append(field('Image fit',select([['fill','Fill and crop'],['fit','Fit'],['stretch','Stretch'],['tile','Tile']],g.fit,v=>edit('fit',v))),btn('Clear image',()=>edit('src',''),'wide'))
+ }
+ if(!g.src||g.type==='Text')right.append(color(g,'fill','Fill'));
+ right.append(grid(color(g,'stroke','Outline'),number('Width','edge',0,60)),field('Blend mode',select(blends.map(x=>[x,x==='source-over'?'Normal':x==='lighter'?'Add':x[0].toUpperCase()+x.slice(1).replace('-',' ')]),g.blend,v=>edit('blend',v))),range(g,'opacity','Opacity'),
+ row(btn('Move up',()=>shiftArt(1)),btn('Move down',()=>shiftArt(-1))),row(btn('Duplicate',duplicateArt),btn('Delete',deleteArt,'danger')))
+}
+
+const iconDefaults=()=>({icon:'',display:'text',iconSize:16,iconColor:'#ffffff',iconAlpha:100});
+const symbolList=[];
+async function setupIcons(){
+ for(const [style,f] of Object.entries(db.fa)){
+  const face=await new FontFace('FA'+style,bytes(f.ttf).buffer).load();
+  document.fonts.add(face);
+  for(const name of Object.keys(f.icons))symbolList.push(style+'/'+name)
+ }
+ $('license').textContent=db.license;
+}
+function iconGlyph(id){
+ const [style,name]=id.split('/');
+ const code=db.fa[style]?.icons?.[name];
+ if(!code||!Object.hasOwn(db.fa[style].icons,name))throw Error('Choose a Font Awesome icon.');
+ return {style,name,glyph:String.fromCodePoint(parseInt(code,16))}
+}
+function iconNode(id){
+ const {style,glyph}=iconGlyph(id),n=el('span',glyph,'glyph');n.style.fontFamily='FA'+style;n.setAttribute('aria-hidden','true');return n;
+}
+function checkIcon(b){
+ for(const [key,d] of Object.entries(iconDefaults()))if(!Object.hasOwn(b,key))b[key]=d;
+ if(!['icon','text','both'].includes(b.display)||typeof b.icon!=='string'||(b.icon&&!symbolList.includes(b.icon))||(!b.icon&&b.display!=='text')||!/^#[\da-f]{6}$/i.test(b.iconColor)||!Number.isInteger(b.iconSize)||b.iconSize<4||b.iconSize>150||!Number.isInteger(b.iconAlpha)||b.iconAlpha<0||b.iconAlpha>100)throw Error('Invalid icon settings.');
+}
+function hasIcon(b){return b.icon&&b.display!=='text'}
+function iconPos(b){
+ const pad=3+b.edge,size=Math.max(2,Math.min(b.iconSize,b.h-2*b.edge-2,b.w-2*pad));
+ const x=b.display==='icon'?Math.round((b.w-size)/2):pad+1;
+ return {x,y:Math.round((b.h-size)/2),size,inset:b.display==='both'?x+size+4:0}
+}
+function paintIcon(c,b,x,y,side){
+ const {glyph,style}=iconGlyph(b.icon);c.save();c.textAlign='left';c.textBaseline='alphabetic';c.font='100px FA'+style;
+ const m=c.measureText(glyph),w=m.actualBoundingBoxLeft+m.actualBoundingBoxRight,h=m.actualBoundingBoxAscent+m.actualBoundingBoxDescent;
+ const k=side*.95/Math.max(1,w,h);
+ c.translate(x+(side-k*w)/2,y+(side-k*h)/2);c.scale(k,k);c.fillStyle=b.iconColor;c.globalAlpha=b.iconAlpha/100;
+ c.fillText(glyph,m.actualBoundingBoxLeft,m.actualBoundingBoxAscent);c.restore();
+}
+function iconRes(b,i){
+ if(!hasIcon(b))return '';
+ const p=iconPos(b),x=b.x+p.x,id='StudioIcon'+i;
+ return block(id,{ControlName:'ImagePanel',fieldName:id,xpos:p.x,ypos:p.y,zpos:15061+i*2,wide:p.size,tall:p.size,visible:1,enabled:1,mouseinputenabled:0,keyboardinputenabled:0,paintbackground:0,paintborder:0,scaleImage:1,image:'studio_icon_'+i})
+}
+function exportIcons(files){
+ S.buttons.forEach((b,i)=>{
+  if(!b.show||!hasIcon(b))return;b=buttonAppearance(b);
+  const cv=document.createElement('canvas'),s=b.iconSize>40?256:128;
+  cv.width=cv.height=s;const c=cv.getContext('2d');paintIcon(c,b,0,0,s);
+  const name='vgui/studio_icon_'+i;
+  files['materials/'+name+'.vtf']=encodePixels(c,s,s);
+  files['materials/'+name+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "'+name+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
+  files['Font-Awesome-LICENSE.txt']=db.license
+ })
+}
+const iconAliases={envelope:'mail mailbox inbox news message',gear:'cog options settings',gears:'tools settings',rotate:'refresh reload restart',arrowsRotate:'refresh restart reload','arrows-rotate':'refresh restart reload',xmark:'close cancel delete',play:'queue search',shirt:'loadout cosmetics',gun:'weapon pistol',volume:'sound audio','volume-high':'sound audio',store:'shop market',users:'team party',power:'quit exit','power-off':'quit exit','box-open':'inventory backpack',wrench:'engineer tools',crosshairs:'aim target',house:'home menu',heart:'health medic'};
+function pickIcon(b){
+ const picker=$('iconDialog'),q=$('iconQuery'),style=$('iconStyle'),results=$('iconResults');let page=0;
+ const common=['envelope','play','xmark','gear','arrows-rotate','volume-high','store','box-open','shirt','users','power-off','gun','crosshairs','wrench','heart','house','star','medal','trophy','flag','bolt','magnifying-glass','terminal','music','skull','eye','video','cart-shopping','computer','gamepad','headset'];
+ const top=common.map(n=>'solid/'+n).concat('brands/steam','brands/discord').filter(id=>symbolList.includes(id));
+ const pool=top.concat(symbolList.filter(id=>!top.includes(id)));
+ const redraw=()=>{
+  results.replaceChildren();
+  const words=q.value.toLowerCase().trim().replace(/^fa-/,'').split(/\s+/);
+  const filtered=pool.filter(id=>{const [s,n]=id.split('/');return (!style.value||s===style.value)&&words.every(w=>(id+' '+(iconAliases[n]||'')).includes(w))});
+  $('iconCount').textContent=filtered.length+' icons';
+  $('iconPage').textContent=(page+1)+' / '+Math.max(1,Math.ceil(filtered.length/60));
+  $('prevIcons').disabled=!page;$('nextIcons').disabled=(page+1)*60>=filtered.length;
+  for(const id of filtered.slice(page*60,page*60+60)){
+   const a=btn('',()=>{picker.close();change(()=>{b.icon=id;if(b.display==='text')b.display='icon'})},b.icon===id?'active':'');
+   a.title=id;a.setAttribute('aria-label',id);a.append(iconNode(id),el('small',id.split('/')[1]));results.append(a)
+  }
+  if(!filtered.length)results.append(hint('No matching icons.'));results.scrollTop=0
+ };
+ q.value='';style.value='';q.oninput=style.onchange=()=>{page=0;redraw()};
+ $('prevIcons').onclick=()=>{page--;redraw()};$('nextIcons').onclick=()=>{page++;redraw()};
+ redraw();picker.showModal();q.focus()
+}
+function iconControls(b,edit){
+ const choose=btn('',()=>pickIcon(b),'wide iconChoice');
+ if(b.icon)choose.append(iconNode(b.icon),document.createTextNode(b.icon.split('/')[1]));
+ else choose.textContent='Choose Font Awesome icon';
+ right.append(title('Icon'),choose);
+ if(!b.icon)return;
+ right.append(field('Display',select([['icon','Icon only'],['both','Icon and text'],['text','Text only']],b.display,v=>edit('display',v))));
+ if(hasIcon(b)){
+  right.append(grid(color(b,'iconColor','Icon color'),field('Size',input(b.iconSize,v=>edit('iconSize',v),'number',4,150))),range(b,'iconAlpha','Icon opacity'));
+  if(b.display==='icon')right.append(btn('Make square',()=>change(()=>{const w=Math.max(24,b.h);b.x=Math.round(b.x+(b.w-w)/2);b.w=b.h=w}),'wide'));
+ }
+ right.append(btn('Remove icon',()=>change(()=>Object.assign(b,iconDefaults())),'tiny'))
+}
+
+const preview=globalThis.__studioAssetPack.preview;
+const iconFile='scripts/mod_textures.txt';
+function stockText(token,sample=''){
+ return localizationText(token,preview.labels[token.toLowerCase()]??(/^(#|%)/.test(token)?sample:token))
+}
+function materialKey(path){
+ path=path.toLowerCase().replaceAll('\\','/').replace(/\.vmt$/,'');
+ return path.startsWith('../')?path.slice(3):'vgui/'+path
+}
+function className(n){return n===4?'demo':db.names[n].toLowerCase()}
+function classImage(n,side){return 'hud/class_'+(n===9?'engi':className(n))+side}
+function schemeFont(name){
+ if(!name)return;
+ const fonts=findBlock(tree(SCHEME),'Fonts');
+ const group=childBlocks(fonts).find(b=>b.name.toLowerCase()===name.toLowerCase());
+ return childBlocks(group).find(b=>{
+  if(/X360|PS3|LINUX|OSX/.test(b.condition))return false;
+  const [lo,hi]=val(b,'yres','0 99999').split(/\s+/).map(Number);
+  return canvas.height>=lo&&canvas.height<=hi
+ })
+}
+function fontHeight(name,fallback){
+ const b=schemeFont(name);
+ return px(val(b,'tall'))/(val(b,'yres')?scale:1)||fallback
+}
+function canvasFont(name,size){
+ const b=schemeFont(name),face=val(b,'name');
+ const family=S.fontData&&name.startsWith('HudFont_')?'MyHud':
+  Object.hasOwn(preview.fonts,face)||['Arial','Verdana','Tahoma'].includes(face)?face:'Barlow';
+ return (px(val(b,'weight'))>=700?'bold ':'')+size+'px "'+family+'", sans-serif'
+}
+function sprite(key,rect,tint,source){
+ const img=stockImage(key);
+ if(!img||rect[2]<=0||rect[3]<=0)return;
+ const crop=source||[0,0,img.width,img.height];
+ if(!tint||tint==='rgba(255,255,255,1)')return ctx.drawImage(img,...crop,...rect);
+ const buffer=el('canvas');
+ buffer.width=crop[2];buffer.height=crop[3];
+ const c=buffer.getContext('2d');
+ c.drawImage(img,...crop,0,0,buffer.width,buffer.height);
+ const pixels=c.getImageData(0,0,buffer.width,buffer.height),rgba=tint.slice(5,-1).split(',').map(Number);
+ for(let i=0;i<pixels.data.length;i+=4){
+  for(let k=0;k<3;k++)pixels.data[i+k]*=rgba[k]/255;
+  pixels.data[i+3]*=rgba[3]
+ }
+ c.putImageData(pixels,0,0);
+ ctx.drawImage(buffer,...rect)
+}
+function hudIcon(id,rect,tint,field='file'){
+ const icon=findBlock(tree(iconFile),id);
+ const key=val(icon,field).toLowerCase(),img=art[key];
+ if(!img)return;
+ const crop=['x','y','width','height'].map(k=>px(val(icon,k)));
+ if(crop.some(v=>v<0)||crop[2]<=0||crop[3]<=0||crop[0]+crop[2]>img.width||crop[1]+crop[3]>img.height)return;
+ sprite(key,rect,tint,crop)
+}
+// ScalableImagePanel and scheme borders preserve the four texture corners.
+function panelImage(b,rect,side='',tint=null){
+ const [x,y,w,h]=rect;
+ const path=side?val(b,side==='red'?'teambg_2':'teambg_3',val(b,'image')):val(b,'image');
+ const key=materialKey(path),img=stockImage(key);
+ if(!img||w<=0||h<=0)return;
+ if(val(b,'tileImage')==='1'){
+  const tw=img.width/scale,th=img.height/scale;
+  ctx.save();ctx.beginPath();ctx.rect(...rect);ctx.clip();
+  const endY=val(b,'tileVertically')==='0'?y+th:Math.min(y+h,H);
+  for(let j=y;j<endY&&j-y<H;j+=th)for(let i=x;i<Math.min(x+w,W)&&i-x<W;i+=tw)ctx.drawImage(img,i,j,tw,th);
+  ctx.restore();return
+ }
+ const sw=px(val(b,'src_corner_width')),sh=px(val(b,'src_corner_height'));
+ const dw=Math.min(w/2,px(val(b,'draw_corner_width'))),dh=Math.min(h/2,px(val(b,'draw_corner_height')));
+ if(!sw||!sh||!dw||!dh)return sprite(key,rect,tint||css(val(b,'drawcolor'),null));
+ const sx=[0,sw,img.width-sw,img.width],sy=[0,sh,img.height-sh,img.height];
+ const dx=[x,x+dw,x+w-dw,x+w],dy=[y,y+dh,y+h-dh,y+h];
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++)
+  ctx.drawImage(img,sx[i],sy[j],sx[i+1]-sx[i],sy[j+1]-sy[j],dx[i],dy[j],dx[i+1]-dx[i],dy[j+1]-dy[j])
+}
+function drawBorder(name,rect){
+ if(name)panelImage(findBlock(findBlock(tree(SCHEME),'Borders'),name),rect)
+}
+function drawButton(b,rect,sample=''){
+ if(!b)return;
+ if(val(b,'paintbackground')!=='0')box(...rect,css(val(b,'defaultBgColor_override','Button.BgColor')));
+ if(val(b,'paintborder')!=='0')drawBorder(val(b,'border_default'),rect);
+ const image=findBlock(b,'SubImage');
+ if(visibleControl(image))panelImage(image,localRect(image,rect),'',css(val(b,'image_drawcolor'),null));
+ const caption=stockText(val(b,'labeltext',sample),sample);
+ if(caption)hudLabel(b,caption,rect,css('Button.TextColor'),'defaultFgColor_override')
+}
+
+const kothFile=UI+'hudobjectivekothtimepanel.res',timeFile=UI+'hudobjectivetimepanel.res',flagFile=UI+'hudobjectiveflagpanel.res';
+const medicFile=UI+'hudmediccharge.res',pipesFile=UI+'huddemomanpipes.res';
+const stockClassStats=[
+ [],[125,6,32],[125,0,25],[200,4,20],[175,4,16],[150,40,150],
+ [300,0,200],[175,0,200],[125,6,24],[125,6,32]
+];
+let team='RED',healthState='Full',teamSize=6;
+function progressBar(meter,parent,owner,percent=.7){
+ if(!visibleControl(meter))return;
+ const [x,y,w,h]=localRect(meter,parent);
+ box(x,y,w,h,css(val(meter,'bgcolor_override',val(owner,'MeterBG','ProgressBar.BgColor'))));
+ box(x,y,w*percent,h,css(val(meter,'fgcolor_override',val(owner,'MeterFG','ProgressBar.FgColor'))))
+}
+function buildingStrip(parent){
+ // CHudBuildingStatusContainer::RepositionObjectPanels stacks each resource at a 9-unit inset.
+ const x=parent[0]+9,y=parent[1]+9;
+ let top=y,width=0;
+ for(const name of ['sentrygun','dispenser','tele_entrance','tele_exit']){
+  const f=tree(UI+'hud_obj_'+name+'.res'),root=findBlock(f,'BuildingStatusItem');
+  if(!visibleControl(root))continue;
+  const rect=[x,top,px(val(root,'wide')),px(val(root,'tall'))];
+  for(const b of childBlocks(childBlocks(f)[0])){
+   if(!visibleControl(b)||!val(b,'icon'))continue;
+   const box=localRect(b,rect);
+   hudIcon(val(b,'icon'),box);
+   width=Math.max(width,box[0]+box[2]-x)
+  }
+  const panel=findBlock(f,'NotBuiltPanel'),label=findBlock(panel,'NotBuiltLabel');
+  if(visibleControl(panel)&&visibleControl(label))hudLabel(label,stockText(val(label,'labelText')),localRect(label,localRect(panel,rect)));
+  top+=rect[3]
+ }
+ return [x,y,width,top-y]
+}
+function smallHealth(b,parent){
+ if(!b)return;
+ const rect=localRect(b,parent),f=tree(UI+'spectatorguihealth.res');
+ const bg=findBlock(f,'PlayerStatusHealthImageBG'),fill=findBlock(f,'PlayerStatusHealthImage'),label=findBlock(f,'PlayerStatusHealthValue');
+ if(visibleControl(bg))panelImage(bg,localRect(bg,rect));
+ if(visibleControl(fill))sprite('hud/health_color',localRect(fill,rect));
+ if(visibleControl(label))hudLabel(label,'125',localRect(label,rect));
+ return rect
+}
+function matchBackdrop(){
+ // The top photo in the stock 2Fort sheet has a thin tilted paper border.
+ const width=272,height=204,k=Math.max(W/width,H/height);
+ ctx.drawImage(art.fort,26+(width-W/k)/2,27+(height-H/k)/2,W/k,H/k,0,0,W,H)
+}
+function visibleControl(b){return b&&val(b,'visible')!=='0'}
+function portrait(img,x,y,w,h){
+ if(!img||w<=0||h<=0)return;
+ const k=Math.min(w/img.width,h/img.height),iw=img.width*k,ih=img.height*k;
+ ctx.drawImage(img,x+(w-iw)/2,y+h-ih,iw,ih)
+}
+function teamStrip(b,parent){
+ const style=findBlock(b,'playerpanels_kv'),frame=findBlock(tree(UI+'hudmatchstatus.res'),'BGFrame');
+ if(frame&&visibleControl(findBlock(frame,'if_match')||frame))drawBorder(val(frame,'border'),localRect(frame,controlParent(game[14])));
+ const [x,y,w]=parent,gap=px(val(b,teamSize===6?'6v6_gap':'12v12_gap'));
+ const health=[1,.84,.27,.54,.75,1];
+ const ranges=[];
+ const bg=findBlock(style,'classimagebg'),face=findBlock(style,'classimage'),bar=findBlock(style,'healthbar');
+ for(const [prefix,color] of [['team1','blue'],['team2','red']]){
+  const start=x+num(val(b,prefix+'_base_x'),w),west=val(b,prefix+'_grow_dir')==='west';
+  const size=teamSize===6?px(val(b,'max_size')):(px(val(b,prefix+'_max_expand'))-gap*(teamSize-1))/teamSize;
+  const own=(team==='RED')===(color==='red');
+  for(let i=0;i<teamSize;i++){
+   const left=start+(west?-size-i*(size+gap):i*(size+gap));
+   const rect=[left,y,size,px(val(style,'tall'))];
+   ctx.save();ctx.beginPath();ctx.rect(...rect);ctx.clip();
+   if(visibleControl(bg))box(...localRect(bg,rect),css(val(style,'color_portrait_bg_'+color)));
+   const n=i?(role+i-1)%9+1:role;
+   if(visibleControl(face))sprite(own?classImage(n,color):'unknown',localRect(face,rect));
+   if(own&&visibleControl(bar)){
+    const [a,c,d,e]=localRect(bar,rect);
+    const fraction=i===0&&healthState==='Low'?.22:health[i%health.length];
+    const category=fraction<px(val(style,'percentage_health_low'))?'low':fraction<px(val(style,'percentage_health_med'))?'med':'high';
+    box(a,c,d,e,css(val(bar,'bgcolor_override')));box(a,c,d*fraction,e,css(val(style,'color_bar_health_'+category)))
+   }
+   ctx.restore();
+   ranges.push({x:left,y,w:size,h:px(val(bar,'ypos'))+px(val(bar,'tall'))})
+  }
+ }
+ return unionBox(ranges)
+}
+function localRect(b,parent=[0,0,W,H]){
+ const [x,y,pw,ph]=parent,w=num(val(b,'wide','100'),pw),h=num(val(b,'tall','30'),ph);
+ return [x+num(val(b,'xpos','0'),pw,w),y+num(val(b,'ypos','0'),ph,h),w,h]
+}
+function hudLabel(b,value,rect,fallback=css('TanLight'),colorKey='fgcolor_override',labelFont='font'){
+ const [x,y,w,h]=rect,align=val(b,'textAlignment','center').toLowerCase();
+ const horizontal=align.includes('west')||align.includes('left')?'left':align.includes('east')||align.includes('right')?'right':'center';
+ const font=val(b,labelFont),size=fontHeight(font,16),inset=px(val(b,'textinsetx'));
+ const tx=horizontal==='left'?x+inset:horizontal==='right'?x+w-inset:x+w/2;
+ const ty=align.includes('south')?y+h-size*.45:align.includes('north')?y+size*.45:y+h/2;
+ const colors=val(b,colorKey,val(b,'fgcolor'));
+ if(w<=0||h<=0)return;
+ const lines=String(value).split('\n');
+ lines.forEach((line,i)=>text(line,tx,ty+px(val(b,'textinsety'))+(i-(lines.length-1)/2)*size,size,css(colors,fallback),Math.max(1,w-inset*2),horizontal,font))
+}
+
+const transparentBackground='studio_controls/transparent_bg';
+const gameBackgroundLayer=l=>['healthBg','ammoBg','classBg'].includes(l?.[3]);
+const gameBackgroundFields=l=>l[3]==='healthBg'?['image']:['image','teambg_2','teambg_3','teambg_2_lodef','teambg_3_lodef'];
+const gameBackgroundLayers=()=>game.filter(gameBackgroundLayer);
+function checkGameBackgrounds(p){
+ if(!Object.hasOwn(p,'gameBackgrounds'))p.gameBackgrounds={};
+ const map=p.gameBackgrounds;
+ if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>3)throw Error('Invalid background settings.');
+ for(const [id,refs] of Object.entries(map)){
+  const l=gameBackgroundLayers().find(v=>v[2]===id);
+  if(!l||!refs||typeof refs!=='object'||Array.isArray(refs)||!Object.entries(refs).every(([k,v])=>gameBackgroundFields(l).includes(k)&&clean(v,512)&&materialKey(v)!=='vgui/'+transparentBackground))throw Error('Invalid background material.')
+ }
+}
+function gameBackgroundVisible(l){
+ if(!gameBackgroundLayer(l)||!hasControl(l))return false;
+ const b=info(l);return visibleControl(b)&&gameBackgroundFields(l).some(k=>val(b,k)&&materialKey(val(b,k))!=='vgui/'+transparentBackground)
+}
+function setGameBackgroundVisible(l,visible){
+ if(!gameBackgroundLayer(l)||!hasControl(l))throw Error('Missing background control.');
+ const b=info(l),keys=gameBackgroundFields(l),base=findBlock(parseKv(db.files[l[1]]),l[2]);
+ const map={...S.gameBackgrounds},backup=map[l[2]],values={};
+ if(visible){
+  for(const k of keys){
+   const current=val(b,k);
+   const v=materialKey(current)!=='vgui/'+transparentBackground&&current?current:backup?.[k]||val(base,k)||val(base,'image');
+   if(v)values[k]=v.replaceAll('\\','/')
+  }
+  values.visible=1;delete map[l[2]];
+ }else{
+  const refs={...backup};
+  for(const k of keys){
+   const v=val(b,k);if(v&&materialKey(v)!=='vgui/'+transparentBackground)refs[k]=v.replaceAll('\\','/');
+   values[k]=transparentBackground
+  }
+  map[l[2]]=refs
+ }
+ patch(l[1],b,values);S.gameBackgrounds=map;checkGameBackgrounds(S)
+}
+function inspectGameBackground(l){
+ const visible=gameBackgroundVisible(l);
+ right.append(field('Background visibility',select([['1','Visible'],['0','Transparent / hidden']],visible?'1':'0',v=>change(()=>setGameBackgroundVisible(l,v==='1')))));
+ right.append(btn(visible?'Remove background':'Restore background',()=>change(()=>setGameBackgroundVisible(l,!visible)),'wide'));
+ if(visible)inspectImages(l);
+ right.append(hint('This changes only the native background material. Transparent material works even when TF2 re-shows a health panel or switches its team image. The numbers, health fill and warning effects stay separate.'))
+}
+function inspectParentBackground(l){
+ const kind={health:'healthBg',ammo:'ammoBg',class:'classBg'}[l[3]],child=game.find(v=>v[3]===kind);
+ if(!child||!hasControl(child))return;
+ const visible=gameBackgroundVisible(child);
+ right.append(title('Background'),btn(visible?'Remove background':'Restore background',()=>change(()=>setGameBackgroundVisible(child,!visible)),'wide'),btn('Edit background layer',()=>chooseLayer(game.indexOf(child)),'wide'))
+}
+
+
+const meterKinds=['meter','medic','pipes','shield','bow'];
+const sharedMeterLayers=()=>game.filter(l=>meterKinds.includes(l[3])&&hasControl(l));
+function selectedMeterIndex(){return game[sel]?.[3]==='meterBg'?game[sel][5]:sel}
+const meterBackdrop=owner=>meterBackgroundDefs.find(l=>l[5]===owner);
+let pipePreview='count',medicPreview='normal';
+const meterFile=l=>l[3]==='meter'?l[1]:({medic:medicFile,pipes:pipesFile,shield:UI+'huddemomancharge.res',bow:UI+'hudbowcharge.res'}[l[3]]);
+function meterChild(l,id){
+ const f=meterFile(l);if(!f)return null;
+ const b=findBlock(tree(f),id);if(b)return {file:f,block:b};
+ // Pyro inherits the default item-effect resource instead of supplying its own children.
+ if(l[3]==='meter'&&f.endsWith('_pyro.res')){const base=game[6][1],inherited=findBlock(tree(base),id);if(inherited)return {file:base,block:inherited}}
+ return null
+}
+function meterRootValue(l,k){
+ const v=val(info(l),k);return v||((l[3]==='meter'&&l[1].endsWith('_pyro.res'))?val(info(game[6]),k):'')
+}
+function meterParentRect(l){
+ const w=num(meterRootValue(l,'wide')||'100',W),h=num(meterRootValue(l,'tall')||'50',H);
+ return [num(meterRootValue(l,'xpos')||'0',W,w),num(meterRootValue(l,'ypos')||'0',H,h),w,h]
+}
+function meterBar(l){
+ const n=meterChild(l,l[3]==='meter'?'ItemEffectMeter':'ChargeMeter');
+ return n&&visibleControl(n.block)&&val(n.block,'enabled')!=='0'?n:null
+}
+function applySharedMeterStyle(source,{position=true,size=true,colors=false,alignBars=false}={}){
+ if(!meterKinds.includes(source[3])||!hasControl(source))throw Error('Choose a native meter.');
+ const src=meterBar(source),sourceRect=pos(source),layout={};
+ const sourceBarRect=src?localRect(src.block,sourceRect):null;
+ if(position)for(const k of ['xpos','ypos','xpos_minmode','ypos_minmode']){const v=meterRootValue(source,k);if(v)layout[k]=v}
+ const dims={};if(size&&src)for(const k of ['wide','tall','wide_minmode','tall_minmode']){const v=val(src.block,k);if(v)dims[k]=v}
+ const shade={};if(colors)for(const k of ['MeterFG','MeterBG']){const v=meterRootValue(source,k);if(v)shade[k]=v}
+ const done=new Set();
+ for(const target of sharedMeterLayers()){
+  if(target===source)continue;
+  const b=info(target),parentProps={},targetRect=pos(target);let bar=meterBar(target);
+  for(const [k,v] of Object.entries({...layout,...shade}))if(val(b,k))parentProps[k]=v;
+  if(position&&alignBars&&bar&&sourceBarRect){
+   const [x,y,w,h]=localRect(bar.block,targetRect);
+   parentProps.xpos=anchor(sourceBarRect[0]-(x-targetRect[0]),W,0,meterRootValue(source,'xpos'));
+   parentProps.ypos=anchor(sourceBarRect[1]-(y-targetRect[1]),H,0,meterRootValue(source,'ypos'))
+  }
+  if(bar&&Object.keys(dims).length){
+   const [x,y,w,h]=localRect(bar.block,[0,0,targetRect[2],targetRect[3]]);
+   if(val(b,'wide')&&x+px(dims.wide)>targetRect[2])parentProps.wide=Math.ceil(x+px(dims.wide));
+   if(val(b,'tall')&&y+px(dims.tall)>targetRect[3])parentProps.tall=Math.ceil(y+px(dims.tall))
+  }
+  if(Object.keys(parentProps).length)patch(target[1],b,parentProps);
+  bar=meterBar(target);if(!bar||!Object.keys(dims).length)continue;
+  const key=bar.file+'/'+bar.block.name;if(done.has(key))continue;done.add(key);
+  if(src&&bar.file===src.file&&bar.block.name===src.block.name)continue;
+  const oldWidth=px(val(bar.block,'wide')),newWidth=px(dims.wide),origin=px(val(bar.block,'xpos'));
+  const props={};for(const [k,v] of Object.entries(dims))if(val(bar.block,k))props[k]=v;
+  if(Object.keys(props).length)patch(bar.file,bar.block,props);
+  if(target[3]==='medic'&&oldWidth>0&&newWidth>0){
+   const ratio=newWidth/oldWidth;
+   for(let i=1;i<=4;i++){
+    const seg=meterChild(target,'ChargeMeter'+i);if(!seg)continue;
+    const b=seg.block,p={wide:Math.max(1,Math.round(px(val(b,'wide'))*ratio)),xpos:Math.round(origin+(px(val(b,'xpos'))-origin)*ratio)};
+    if(dims.tall)p.tall=dims.tall;
+    patch(seg.file,b,p)
+   }
+  }
+ }
+}
+function inspectMeterLayer(l){
+ if(!meterKinds.includes(l[3]))return;
+ const variants=sharedMeterLayers();
+ right.append(title('Shared meter layout'),field('Weapon / item variant',select(variants.map(v=>[game.indexOf(v),gameNames[game.indexOf(v)]]),game.indexOf(l),v=>{chooseLayer(+v);autosave()})));
+ const decoration=meterBackdrop(game.indexOf(l));
+ if(decoration&&hasControl(decoration))right.append(btn(decorationVisible(decoration)?'Remove meter background':'Restore meter background',()=>change(()=>setDecorationVisible(decoration,!decorationVisible(decoration))),'wide'));
+ if(l[3]==='pipes')right.append(field('Preview state',select([['count','Active stickybombs'],['shield','Shield recharge']],pipePreview,v=>{pipePreview=v;render();autosave()})));
+ if(l[3]==='medic')right.append(field('Preview state',select([['normal','Standard Medigun'],['vaccinator','Vaccinator (four segments)']],medicPreview,v=>{medicPreview=v;render();autosave()})));
+ const opts={position:true,size:!!meterBar(l),colors:false,alignBars:!!meterBar(l)};
+ for(const [k,name] of [['position','Match panel location'],['alignBars','Align progress bars at the same spot'],['size','Match progress bar width and height'],['colors','Match supported meter colors']]){
+  const c=el('input');c.type='checkbox';c.checked=opts[k];c.disabled=['size','alignBars'].includes(k)&&!meterBar(l)||k==='colors'&&!meterRootValue(l,'MeterFG');c.onchange=()=>opts[k]=c.checked;const row=field(name,c);row.className='score-check';right.append(row)
+ }
+ right.append(btn('Apply to all meter variants',()=>change(()=>applySharedMeterStyle(l,opts),'Applied shared layout to native meter resources'),'wide'),hint('TF2 uses separate native resources for stickies, Mediguns, bows and other item meters. This copies the selected settings to those resources; it does not replace the game\'s weapon logic or runtime colors. Multiple equipped meters can be shifted by TF2; sticky count and launch charge can coexist, so check the individual placement if they overlap.'));
+ const root=info(l);if(val(root,'MeterFG'))right.append(title('Native meter palette'),props(l[1],root,['MeterFG','MeterBG']));
+ const names=l[3]==='meter'?[
+ ['ItemEffectMeterBG','Background'],['ItemEffectMeterLabel','Label'],['ItemEffectMeter','Progress bar'],['ItemEffectMeterCount','Count'],['ItemEffectIcon','Icon']
+ ]:l[3]==='medic'?[['Background','Background'],['ChargeLabel','Charge label'],['IndividualChargesLabel','Vaccinator label'],['ChargeMeter','Progress bar'],...[1,2,3,4].map(n=>['ChargeMeter'+n,'Vaccinator segment '+n])]:l[3]==='pipes'?[['background','Background'],['ChargeLabel','Recharge label'],['ChargeMeter','Shield recharge bar'],['PipesPresentPanel','Active count panel'],['NoPipesPresentPanel','Empty count panel']]:[['ChargeMeter','Progress bar']];
+ for(const [id,titleText] of names){
+  const n=meterChild(l,id);if(!n)continue;const b=n.block,isLabel=val(b,'ControlName').toLowerCase().includes('label'),isImage=val(b,'ControlName').toLowerCase().includes('imagepanel');
+  right.append(title(titleText),...(n.file!==meterFile(l)?[hint('Inherited from the base item meter.')]:[]),props(n.file,b,isLabel?labelKeys:isImage?[...layoutKeys,'visible','image',...['teambg_2','teambg_3'].filter(k=>val(b,k))]:layoutKeys));
+ }
+}
+function renderGenericMeter(l,parent,side){
+ const bg=meterChild(l,'ItemEffectMeterBG'),name=meterChild(l,'ItemEffectMeterLabel'),count=meterChild(l,'ItemEffectMeterCount'),icon=meterChild(l,'ItemEffectIcon'),bar=meterBar(l);
+ const sample=l[5]||'Ball';
+ if(bg&&visibleControl(bg.block))panelImage(bg.block,localRect(bg.block,parent),side);
+ if(name&&visibleControl(name.block))hudLabel(name.block,sample,localRect(name.block,parent));
+ if(count&&visibleControl(count.block))hudLabel(count.block,'3',localRect(count.block,parent));
+ if(icon&&visibleControl(icon.block))panelImage(icon.block,localRect(icon.block,parent),side);
+ if(bar)progressBar(bar.block,parent,l[1].endsWith('_pyro.res')&&!val(info(l),'MeterFG')?info(game[6]):info(l));
+}
+
+function drawGame(cleanView){
+ matchBackdrop();showGraphics('Gameplay');
+ const cream=css('TanLight'),dark='#242120da',side=team==='RED'?'red':'blue';
+ const [maxHp,clip,reserve]=stockClassStats[role];
+ const isGame=scene==='Gameplay';
+ const meterIndex=selectedMeterIndex(),selectedKind=isGame&&tab==='Gameplay'?game[meterIndex]?.[3]:'';
+ const medigun=role===5&&selectedKind==='medic';
+ const backdropHit=(id,b,parent)=>{
+  const i=game.findIndex(l=>l[2]===id);if(!b||i<0||cleanView||!isGame)return;
+  if(gameBackgroundVisible(game[i])||tab==='Gameplay'&&sel===i)hit('Gameplay',i,...localRect(b,parent),tab==='Gameplay'&&sel===i)
+ };
+ const label=(f,id,value,parent,runtime=false)=>{
+  const b=findBlock(tree(f),id);
+  if(b&&(runtime||visibleControl(b)))hudLabel(b,value,localRect(b,parent))
+ };
+ for(const i of [1,0,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,...game.map((l,i)=>i>19&&l[3]==='meter'?i:-1).filter(i=>i>=0)]){
+  const l=game[i],kind=l[3],b=findBlock(tree(l[1]),l[2]);
+  if(!b)continue;
+  if(!visibleControl(b)&&!['target','timer'].includes(kind))continue;
+  if(kind==='ammo'&&medigun||kind==='medic'&&!medigun||['bow','shield','disguise'].includes(kind)&&kind!==selectedKind||
+     l[4]&&role!==l[4]||kind==='koth'&&mode!=='KOTH'||['flag','teams'].includes(kind)&&mode!=='CTF'||
+     kind==='timer'&&mode!=='Round'||['target','damage'].includes(kind)&&selectedKind!==kind||
+     kind==='meter'&&!(tab==='Gameplay'&&meterIndex===i))continue;
+  let [x,y,w,h]=pos(l);
+  const parent=[x,y,w,h];
+  switch(kind){
+   case 'teams': {
+    const r=teamStrip(b,parent);
+    [x,y,w,h]=[r.x,r.y,r.w,r.h];break
+   }
+   case 'class': {
+    const bg=findBlock(tree(l[1]),'PlayerStatusClassImageBG');
+    if(visibleControl(bg))panelImage(bg,localRect(bg,controlParent(l)),side);
+    backdropHit('PlayerStatusClassImageBG',bg,controlParent(l));sprite(classImage(role,side),parent);break
+   }
+   case 'health': {
+    const hb=findBlock(tree(pfile),'PlayerStatusHealthImageBG');
+    [x,y,w,h]=localRect(hb,parent);
+    const low=healthState==='Low',bonus=healthState==='Overheal',hp=low?Math.round(maxHp*.22):bonus?Math.floor(maxHp*1.5/5)*5:maxHp;
+    const threshold=maxHp*px(val(b,'HealthDeathWarning')),warning=hp<threshold;
+    const tint=warning?css(val(b,'HealthDeathWarningColor')):null;
+    if(bonus||warning){
+     const [a,c,d,e]=localRect(findBlock(tree(pfile),'PlayerStatusHealthBonusImage'),parent);
+     const offset=Math.round((bonus?1:1-hp/threshold)*px(val(b,'HealthBonusPosAdj')));
+     ctx.save();ctx.beginPath();ctx.rect(...parent);ctx.clip();
+     panelImage(findBlock(tree(pfile),'PlayerStatusHealthBonusImage'),[a-offset,c-offset,d+2*offset,e+2*offset],'',tint);ctx.restore()
+    }
+    if(visibleControl(hb))panelImage(hb,[x,y,w,h]);
+    backdropHit('PlayerStatusHealthImageBG',hb,parent);
+    const fill=findBlock(tree(pfile),'PlayerStatusHealthImage');
+    if(visibleControl(fill)){
+     const [a,c,d,e]=localRect(fill,parent);[x,y,w,h]=[a,c,d,e];
+     const fraction=Math.min(1,hp/maxHp);
+     ctx.save();ctx.beginPath();ctx.rect(a,c+e*(1-fraction),d,e*fraction);ctx.clip();
+     sprite('hud/health_color',[a,c,d,e],tint);ctx.restore()
+    }
+    if(maxHp-hp>=5)label(pfile,'PlayerStatusMaxHealthValue',String(maxHp),parent);
+    label(pfile,'PlayerStatusHealthValue',String(hp),parent);break
+   }
+   case 'ammo': {
+    const ab=findBlock(tree(afile),'HudWeaponAmmoBG');
+    if(visibleControl(ab))panelImage(ab,localRect(ab,parent),side);
+    backdropHit('HudWeaponAmmoBG',ab,parent);
+    // TF2 selects clip/reserve or no-clip labels at runtime, even when the RES starts hidden.
+    if(clip){
+     label(afile,'AmmoInClipShadow',String(clip),parent,true);label(afile,'AmmoInReserveShadow',String(reserve),parent,true);
+     label(afile,'AmmoInClip',String(clip),parent,true);label(afile,'AmmoInReserve',String(reserve),parent,true)
+    }else{
+     label(afile,'AmmoNoClipShadow',String(reserve),parent,true);label(afile,'AmmoNoClip',String(reserve),parent,true)
+    }
+    break
+   }
+   case 'chat': {
+    const history=findBlock(tree(l[1]),'HudChatHistory');
+    if(!visibleControl(history))continue;
+    [x,y,w,h]=localRect(history,parent);
+    const font=val(history,'font'),size=fontHeight(font,12);
+    y+=h-size*2;h=size*2;
+    text('Scout: Incoming!',x,y+size*.5,size,css('TeamRed',cream),w,'left',font);
+    text('Medic: ÜberCharge ready',x,y+size*1.5,size,cream,w,'left',font);break
+   }
+   case 'feed': {
+    if(px(val(b,'MaxDeathNotices'))<=0)continue;
+    const font=val(b,'TextFont'),size=fontHeight(font,12);
+    const icon=findBlock(tree(iconFile),'sniperrifle'),k=px(val(b,'IconScale'));
+    const iw=px(val(icon,'width'))*k,ih=px(val(icon,'height'))*k,pad=px(val(b,'CornerRadius'));
+    ctx.font=canvasFont(font,size);
+    const left=ctx.measureText('Sniper').width||size*3,right=ctx.measureText('Heavy').width||size*3;
+    w=left+right+iw+4*pad;h=px(val(b,'LineHeight'));
+    if(val(b,'RightJustify')==='1')x+=parent[2]-w;
+    ctx.beginPath();ctx.roundRect(x,y,w,h,Math.max(0,pad));ctx.fillStyle=css(val(b,'BaseBackgroundColor'),dark);ctx.fill();
+    text('Sniper',x+pad,y+h/2,size,css(val(b,'TeamBlue'),cream),left,'left',font);
+    hudIcon('sniperrifle',[x+left+pad*2,y+(h-ih)/2,iw,ih],css(val(b,'IconColor'),cream),'dfile');
+    text('Heavy',x+w-pad,y+h/2,size,css(val(b,'TeamRed'),cream),right,'right',font);break
+   }
+   case 'timer':
+   case 'koth': {
+    const bg=findBlock(tree(timeFile),'TimePanelBG');
+    const timers=kind==='koth'?['BlueTimer','RedTimer'].map(n=>findBlock(tree(kothFile),n)):[null];
+    const rects=[];
+    if(kind==='koth'){
+     const active=findBlock(tree(kothFile),'ActiveTimerBG');
+     if(active&&visibleControl(timers[0])){
+      const rect=localRect(active,parent);rect[0]=x+px(val(b,'blue_active_xpos'));panelImage(active,rect)
+     }
+    }
+    timers.forEach((timer,j)=>{
+     if(timer&&!visibleControl(timer))return;
+     const origin=timer?localRect(timer,parent):parent,rect=localRect(bg,origin);
+     if(visibleControl(bg)){
+      const color=timer?(j?'red':'blue'):side;
+      sprite(materialKey(val(bg,'image')).replace('timepanel_blue_bg','timepanel_'+color+'_bg'),rect)
+     }
+     const progress=findBlock(tree(timeFile),'TimePanelProgressBar');
+     if(visibleControl(progress)){
+      const [a,c,d,e]=localRect(progress,origin);
+      const key=materialKey(val(progress,'image'));
+      sprite(key,[a,c,d,e],css(val(progress,'color_inactive')));
+      ctx.save();ctx.beginPath();ctx.moveTo(a+d/2,c+e/2);
+      const remaining=timer?(j?95:134)/180:292/600;
+      ctx.arc(a+d/2,c+e/2,Math.max(0,d,e),-Math.PI/2,Math.PI*(2*remaining-.5));ctx.clip();
+      sprite(key,[a,c,d,e],css(val(progress,'color_active')));ctx.restore()
+     }
+     const value=j?'1:35':timer?'2:14':'4:52',clock=findBlock(timer||b,'TimePanelValue');
+     if(visibleControl(clock))hudLabel(clock,value,localRect(clock,origin));
+     rects.push({x:rect[0],y:rect[1],w:rect[2],h:rect[3]})
+    });
+    if(rects.length){const r=unionBox(rects);[x,y,w,h]=[r.x,r.y,r.w,r.h]}break
+   }
+   case 'flag': {
+    const f=tree(flagFile),left=findBlock(f,'LeftSideBG'),right=findBlock(f,'RightSideBG'),bg=findBlock(f,'PlayingToBG');
+    [x,y,w,h]=localRect(left,parent);
+    for(const part of [left,right,findBlock(f,'OutlineBG'),bg])if(visibleControl(part))panelImage(part,localRect(part,parent));
+    for(const color of ['Blue','Red']){
+     const flag=findBlock(f,color+'Flag');
+     if(!visibleControl(flag))continue;
+     const flagRect=localRect(flag,parent);
+     for(const id of ['Arrow','Briefcase','StatusIcon']){
+      const part=findBlock(tree(UI+'flagstatus.res'),id);
+      if(!visibleControl(part))continue;
+      if(id==='Arrow')sprite('hud/objectives_flagpanel_compass_'+color.toLowerCase(),localRect(part,flagRect));
+      else panelImage(part,localRect(part,flagRect))
+     }
+    }
+    for(const [id,value] of [['BlueScoreShadow','1'],['RedScoreShadow','0'],['BlueScore','1'],['RedScore','0'],['PlayingTo','Playing to 3']])label(flagFile,id,value,parent);
+    break
+   }
+   case 'medic': {
+    const bg=findBlock(tree(medicFile),'Background'),meter=findBlock(tree(medicFile),'ChargeMeter');
+    [x,y,w,h]=localRect(bg,parent);
+    if(visibleControl(bg))panelImage(bg,[x,y,w,h],side);
+    const icon=findBlock(tree(medicFile),'HealthClusterIcon');
+    if(visibleControl(icon))panelImage(icon,localRect(icon,parent));
+    if(medicPreview==='vaccinator'){
+     label(medicFile,'IndividualChargesLabel','Charges: 2',parent);
+     for(let j=1;j<=4;j++)progressBar(findBlock(tree(medicFile),'ChargeMeter'+j),parent,b,j<3?1:j===3?.8:0);
+    }else{
+     label(medicFile,'ChargeLabel','ÜberCharge: 70%',parent);progressBar(meter,parent,b)
+    }
+    break
+   }
+   case 'pipes': {
+    const bg=findBlock(tree(pipesFile),'background'),icon=findBlock(tree(pipesFile),'PipeIcon');
+    [x,y,w,h]=localRect(bg,parent);
+    if(visibleControl(bg))panelImage(bg,[x,y,w,h],side);
+    if(pipePreview==='shield'&&selectedKind==='pipes'){
+     const bar=findBlock(tree(pipesFile),'ChargeMeter');progressBar(bar,parent,b);label(pipesFile,'ChargeLabel','Charge',parent,true)
+    }else{
+     const panel=findBlock(tree(pipesFile),'PipesPresentPanel');
+     if(visibleControl(panel)){
+      const rect=localRect(panel,parent);
+      if(visibleControl(icon))panelImage(icon,localRect(icon,rect),side);
+      label(pipesFile,'NumPipesLabelDropshadow','3',rect);label(pipesFile,'NumPipesLabel','3',rect)
+     }
+    }
+    break
+   }
+   case 'meter':renderGenericMeter(l,parent,side);break;
+   case 'bow':case 'shield': {
+    const f=tree(meterFile(l));progressBar(findBlock(f,'ChargeMeter'),parent,b);break
+   }
+   case 'disguise':case 'target': {
+    const spy=kind==='disguise',f=tree(UI+(spy?'disguisestatuspanel':'targetid')+'.res');
+    const bg=findBlock(f,spy?'DisguiseStatusBG':'TargetIDBG');
+    if(!bg)continue;
+    const name=findBlock(f,spy?'DisguiseNameLabel':'TargetNameLabel'),health=findBlock(f,'SpectatorGUIHealth');
+    // CTargetID::PerformLayout centers the measured name plus the health panel and two insets.
+    if(!spy){
+     const font=val(name,'font');
+     ctx.font=canvasFont(font,fontHeight(font,14));
+     w=5+px(val(health,'wide'))+(ctx.measureText('Scout').width||0)+10;
+     x=(W-w)/2;parent[0]=x;parent[2]=w
+    }
+    ctx.save();ctx.beginPath();ctx.rect(...parent);ctx.clip();
+    const rect=localRect(bg,parent);
+    if(!spy){rect[2]=w;rect[3]=h}
+    if(visibleControl(bg))panelImage(bg,rect,spy?(side==='red'?'blue':'red'):side);
+    const hp=smallHealth(health,parent);
+    if(visibleControl(name)){
+     const title=localRect(name,parent);
+     if(!spy&&hp)title[0]+=hp[2];
+     hudLabel(name,'Scout',title)
+    }
+    if(spy){
+     const weapon=findBlock(f,'WeaponNameLabel');
+     if(visibleControl(weapon))hudLabel(weapon,'Scattergun',localRect(weapon,parent));
+     [x,y,w,h]=rect
+    }
+    ctx.restore();break
+   }
+   case 'building':[x,y,w,h]=buildingStrip(parent);break;
+   case 'metal':{
+    const f=UI+'hudaccountpanel.res',bg=findBlock(tree(f),'AccountBG'),icon=findBlock(tree(f),'MetalIcon');
+    [x,y,w,h]=localRect(bg,parent);
+    if(visibleControl(bg))panelImage(bg,[x,y,w,h],side);
+    if(visibleControl(icon))hudIcon(val(icon,'icon'),localRect(icon,parent),css(val(icon,'iconColor')));
+    label(f,'AccountValue','200',parent);break
+   }
+   case 'damage':{
+    const style=findBlock(tree(UI+'huddamageaccount.res'),'CDamageAccountPanel'),font=val(style,'delta_item_font');
+    h=fontHeight(font,14);w=h*3;x=W/2+px(val(style,'text_x'));y=H/2-3*h+px(val(style,'text_y'));
+    text('-84',x+w/2,y+h/2,h,css(val(style,'NegativeColor')),w,'center',font);break
+   }
+   case 'cross':{
+    // The fallback crosshair_default sprite is transparent. Sample TF2's selectable default at scale 32.
+    w=h=64/scale;x=(W-w)/2;y=(H-h)/2;
+    sprite('vgui/crosshairs/default',[x,y,w,h]);break
+   }
+  }
+  if(!cleanView&&isGame){
+   hit('Gameplay',i,x,y,w,h,tab==='Gameplay'&&sel===i);
+   const bg=meterBackdrop(i);if(bg&&hasControl(bg)){
+    const child=game.indexOf(bg);
+    if(decorationVisible(bg)||tab==='Gameplay'&&sel===child)hit('Gameplay',child,...localRect(info(bg),parent),tab==='Gameplay'&&sel===child)
+   }
+  }
+ }
+}
+
+// Native ImagePanel/ImageButton fields are exported. Inventory samples stay in the design only.
+const classButtonOrder=[[1,'scout'],[3,'soldier'],[7,'pyro'],[4,'demoman'],[6,'heavyweapons'],[9,'engineer'],[5,'medic'],[2,'sniper'],[8,'spy']];
+// The game uses two materials; distance controls continuously resize inactive neighbors.
+function classTileZoom(distance,root){
+ const min=px(val(root,'class_distance_min')),max=px(val(root,'class_distance_max'));
+ return clamp((max-distance)/Math.max(1,max-min),0,1)
+}
+const classPortraitKey=(who=role,side=team)=>'vgui/class_sel_sm_'+className(who)+(side==='BLU'?'_blu':'_red');
+function classActiveMaterial(l,b,side=team){
+ const key=materialKey(val(b,'activeimage'));
+ // Team changes in this editor are a preview; customized native state artwork stays intact.
+ return side==='BLU'&&key===classPortraitKey(l[6],'RED')?classPortraitKey(l[6],'BLU'):key
+}
+let presetPreview=0,classPreviewState='active',equipmentDesignPreview=false;
+const runtimePreviewPage=()=>['Loadout','Equipment'].includes(scene);
+const previewEditingAllowed=()=>!runtimePreviewPage()||equipmentDesignPreview;
+function setExperimentalMode(enabled){equipmentDesignPreview=!!enabled;render();autosave()}
+function clearRuntimePreviewOffsets(){change(()=>{const match=scene==='Loadout'?/^class_/:/^(?:card_|preset_)/;S.stockGeometry=Object.fromEntries(Object.entries(S.stockGeometry||{}).filter(([id])=>!match.test(id)));equipmentDesignPreview=false},'Preview offsets cleared. Native HUD unchanged.')}
+function nativeSharedMoveLayer(l){return !previewEditingAllowed()&&(previewGeometryLayer(l)||l?.[3]==='sheet')}
+function moveNativeSharedLayer(l,dx,dy){const kind=l[3],values={};dx=Math.round(dx);dy=Math.round(dy);if(['presets','presetButton'].includes(kind))return moveNativePreset(l,dx,dy);if(kind==='sheet'){const b=characterSheet();if(dx)values.tabxindent=Math.max(0,px(val(b,'tabxindent'))+dx);if(dy)values.yoffset=Math.max(0,px(val(b,'yoffset'))+dy);if(Object.keys(values).length)patch(characterFile,b,values);return !!Object.keys(values).length}if(kind==='classButton'){const b=findBlock(tree(classPickerFile),'CharInfoLoadoutSubPanel');if(dy)patch(classPickerFile,b,{class_ypos:px(val(b,'class_ypos'))+dy});return !!dy}const b=findBlock(tree(equipmentFile),'class_loadout_panel');if(kind==='card'&&dx){const k=l[6]<4?'item_xpos_offcenter_a':'item_xpos_offcenter_b';values[k]=px(val(b,k))+dx}if(dy)values.item_ypos=px(val(b,'item_ypos'))+dy;if(Object.keys(values).length)patch(equipmentFile,b,values);return !!Object.keys(values).length}
+function resizeNativeSharedLayer(l,w,h){if(!['card','presets','presetButton'].includes(l[3]))return false;if(['presets','presetButton'].includes(l[3]))return resizeNativePreset(l,w,h);patch(l[1],info(l),{wide:Math.round(w),tall:Math.round(h)});return true}
+function nativeSharedHint(l){return l[3]==='classButton'?'Native drag moves the whole class strip vertically; use shared spacing to change size and gap.':l[3]==='card'?'Native drag moves this whole column horizontally and every card vertically. Resizing changes the shared card size.':l[3]==='presets'||l[3]==='presetButton'?'Native drag creates independent VGUI sibling anchors for the strip and A-D buttons. Retail in-game rendering still needs verification.':''}
+function classFocusRole(){
+ if(scene!=='Loadout'||tab!=='Loadout'||stockPages.Loadout[sel]?.[3]!=='classButton'||classPreviewState==='active')return role;
+ const index=classButtonOrder.findIndex(([who])=>who===role),distance=classPreviewState==='near'?1:2;
+ return classButtonOrder[index+distance<classButtonOrder.length?index+distance:Math.max(0,index-distance)]?.[0]||role
+}
+const presetFile=UI+'loadoutpresetpanel.res';
+// TF2 constructs LoadPresetButton0..3 before loading its resource. Sibling
+// anchors permit native offsets while its ordinary layout still calls SetPos.
+const presetAnchorName=i=>i==null?'StudioPresetAnchor':'StudioPresetAnchor'+i;
+const presetButtonName=i=>'LoadPresetButton'+i;
+const nativePresetLayout=()=>!!findBlock(tree(equipmentFile),presetAnchorName())&&[0,1,2,3].every(i=>findBlock(tree(presetFile),presetAnchorName(i))&&findBlock(tree(presetFile),presetButtonName(i)))&&!findBlock(tree(presetFile),'presetbutton_kv');
+const presetButtonId=i=>findBlock(tree(presetFile),presetButtonName(i))?presetButtonName(i):'presetbutton_kv';
+function presetDescriptor(i){const l=['Preset '+'ABCD'[i],presetFile,'presetbutton_kv','presetButton','ABCD'[i],['wide','tall','font','textAlignment'],i];Object.defineProperty(l,2,{get:()=>presetButtonId(i),enumerable:true});return l}
+const pinProps=name=>({pin_to_sibling:name,pin_corner_to_sibling:'PIN_TOPLEFT',pin_to_sibling_corner:'PIN_BOTTOMRIGHT'});
+function presetAnchorBlock(name,x,y){return block(name,{ControlName:'EditablePanel',fieldName:name,xpos:Math.round(x),ypos:Math.round(y),wide:0,tall:0,visible:1,enabled:1,paintbackground:0,paintborder:0,mouseinputenabled:0,keyboardinputenabled:0})}
+function appendPresetBlock(f,parent,source){const t=file(f);const out=t.slice(0,parent.close)+'\n'+source+t.slice(parent.close);parseKv(out);S.files[f]=out}
+function nativePresetRoot(){return findBlock(tree(presetFile),'loadout_preset_panel')}
+function nativePresetStripRect(){
+ const l=stockPages.Equipment.find(v=>v[3]==='presets'),b=info(l);
+ const root=findBlock(tree(equipmentFile),'class_loadout_panel'),parent=stockParent(l),w=px(val(b,'wide')),h=px(val(b,'tall'));
+ const pin=findBlock(tree(equipmentFile),presetAnchorName());
+ return [(W-w)/2+(pin?px(val(pin,'xpos')):0),parent[1]+px(val(root,'item_ypos'))+(pin?px(val(pin,'ypos')):0),w,h]
+}
+function nativePresetButtonRect(l){
+ const [x,y,w]=nativePresetStripRect(),b=info(l),bw=px(val(b,'wide')),bh=px(val(b,'tall'));
+ const first=findBlock(tree(presetFile),presetButtonId(0)),step=px(val(first,'wide'))+2;
+ const pin=findBlock(tree(presetFile),presetAnchorName(l[6]));
+ return [x+Math.round((w-4*step)/2)+l[6]*step+(pin?px(val(pin,'xpos')):0),y+(pin?px(val(pin,'ypos')):0),bw,bh]
+}
+function presetStripRect(){const l=stockPages.Equipment.find(v=>v[3]==='presets');return previewRect(l,nativePresetStripRect())}
+function presetButtonRect(l){const [x,y,w,h]=nativePresetButtonRect(l),base=nativePresetStripRect(),strip=presetStripRect();return previewRect(l,[x+strip[0]-base[0]+(strip[2]-base[2])/2,y+strip[1]-base[1],w,h])}
+function enableNativePresetLayout(){
+ if(nativePresetLayout())return;
+ const shared=findBlock(tree(presetFile),'presetbutton_kv');if(!shared)throw Error('Missing stock preset layout. Restore the preset resource before creating independent anchors.');
+ const parent=findBlock(tree(equipmentFile),'loadout_preset_panel'),root=tree(equipmentFile).entries.find(e=>e.type==='block'),w=px(val(parent,'wide')),h=px(val(parent,'tall'));
+ if(!root||!parent||!w||!h)throw Error('Missing preset strip geometry.');
+ if(findBlock(tree(equipmentFile),presetAnchorName())||[0,1,2,3].some(i=>findBlock(tree(presetFile),presetButtonName(i))||findBlock(tree(presetFile),presetAnchorName(i))))throw Error('This resource already has custom preset controls. Inspect or revert it before generating a new layout.');
+ appendPresetBlock(equipmentFile,root,presetAnchorBlock(presetAnchorName(),0,0));
+ patch(equipmentFile,findBlock(tree(equipmentFile),'loadout_preset_panel'),pinProps(presetAnchorName()));
+ // The generated named buttons inherit the user\'s existing shared style.
+ const style=Object.fromEntries(shared.entries.filter(e=>e.type==='pair').map(e=>[e.key,e.value]));
+ const buttons=[0,1,2,3].map(i=>presetAnchorBlock(presetAnchorName(i),0,0)+block(presetButtonName(i),{...style,ControlName:'CExButton',fieldName:presetButtonName(i),visible:1,enabled:1,...pinProps(presetAnchorName(i))})).join('');
+ const source=file(presetFile),out=source.slice(0,shared.start)+buttons+source.slice(shared.close+1);parseKv(out);S.files[presetFile]=out;
+ patch(presetFile,nativePresetRoot(),{wide:w,tall:h,paintbackground:0,...pinProps(presetAnchorName())});
+}
+function applyNativePresetGeometry(strip,rects){
+ enableNativePresetLayout();
+ const [x,y,w,h]=strip.map(Math.round),root=findBlock(tree(equipmentFile),'class_loadout_panel'),l=stockPages.Equipment.find(v=>v[3]==='presets'),parent=stockParent(l);
+ patch(equipmentFile,info(l),{wide:w,tall:h});patch(presetFile,nativePresetRoot(),{wide:w,tall:h});
+ patch(equipmentFile,findBlock(tree(equipmentFile),presetAnchorName()),{xpos:Math.round(x-(W-w)/2),ypos:Math.round(y-parent[1]-px(val(root,'item_ypos')))});
+ const step=Math.round(rects[0][2])+2;
+ for(let i=0;i<4;i++){
+  const [bx,by,bw,bh]=rects[i].map(Math.round),base=Math.round((w-4*step)/2)+i*step;
+  patch(presetFile,findBlock(tree(presetFile),presetButtonName(i)),{wide:bw,tall:bh});
+  patch(presetFile,findBlock(tree(presetFile),presetAnchorName(i)),{xpos:bx-x-base,ypos:by-y})
+ }
+}
+function presetNativeRects(){return stockPages.Equipment.filter(v=>v[3]==='presetButton').map(nativePresetButtonRect)}
+function fitNativePresetStrip(strip,rects){const x=Math.min(strip[0],...rects.map(r=>r[0])),y=Math.min(strip[1],...rects.map(r=>r[1])),r=Math.max(strip[0]+strip[2],...rects.map(r=>r[0]+r[2])),b=Math.max(strip[1]+strip[3],...rects.map(r=>r[1]+r[3]));return [x,y,r-x,b-y]}
+function moveNativePreset(l,dx,dy){
+ if(!dx&&!dy)return false;
+ let strip=nativePresetStripRect(),rects=presetNativeRects();
+ if(l[3]==='presets'){strip[0]+=dx;strip[1]+=dy;for(const r of rects){r[0]+=dx;r[1]+=dy}}
+ else{rects[l[6]][0]+=dx;rects[l[6]][1]+=dy;strip=fitNativePresetStrip(strip,rects)}
+ applyNativePresetGeometry(strip,rects);return true
+}
+function resizeNativePreset(l,w,h){
+ let strip=nativePresetStripRect(),rects=presetNativeRects();
+ if(l[3]==='presets'){strip[2]=Math.max(4,w);strip[3]=Math.max(4,h)}else{rects[l[6]][2]=Math.max(4,w);rects[l[6]][3]=Math.max(4,h)}
+ applyNativePresetGeometry(fitNativePresetStrip(strip,rects),rects);return true
+}
+function setNativePresetOrientation(vertical){
+ const strip=nativePresetStripRect(),rects=presetNativeRects(),gap=2;
+ let offset=0;
+ rects.forEach(r=>{r[0]=strip[0]+(vertical?0:offset);r[1]=strip[1]+(vertical?offset:0);offset+=(vertical?r[3]:r[2])+gap});
+ strip[2]=vertical?Math.max(...rects.map(r=>r[2])):offset-gap;strip[3]=vertical?offset-gap:Math.max(...rects.map(r=>r[3]));
+ applyNativePresetGeometry(strip,rects)
+}
+function inspectPresets(l){
+ if(!['presets','presetButton'].includes(l[3]))return;
+ const active=nativePresetLayout();
+ if(l[3]==='presets'&&!active){const b=findBlock(tree(presetFile),'presetbutton_kv');if(b)right.append(el('h3','Shared native button size'),props(presetFile,b,['wide','tall','font','textAlignment']))}
+ if(!active)right.append(btn('Enable independent native preset positions',()=>change(enableNativePresetLayout),'wide'));
+ right.append(btn('Vertical A-D presets',()=>change(()=>setNativePresetOrientation(true)),'wide'),btn('Horizontal A-D presets',()=>change(()=>setNativePresetOrientation(false)),'wide'));
+ if(active){const f=l[3]==='presets'?equipmentFile:presetFile,b=findBlock(tree(f),presetAnchorName(l[3]==='presets'?null:l[6]));right.append(el('h3','Native anchor offset'),props(f,b,['xpos','ypos']))}
+ right.append(hint('Native resource sibling anchors preserve the real preset buttons and bindings; their independent geometry is exported. Retail rendering still needs testing. Experimental offsets remain separate.'),field('Preview equipped preset',select([0,1,2,3].map(i=>[i,'ABCD'[i]]),presetPreview,v=>{presetPreview=+v;render();autosave()})))
+}
+// CBaseLoadoutPanel first applies modelpanels_kv. ItemSelectionPanel adds
+// modelpanels_selection_kv only in filtered selection mode. The latter has no
+// stock image child; the shared base template is its genuine source.
+const backpackFile=UI+'econ/backpackpanel.res',globalItemFile=UI+'econ/itemmodelpanel.res';
+const itemTemplateKinds=['slotStyle','card','itemStyle','items'];
+const inventoryStyleKeys=['wide','tall','bgcolor_override','paintborder','noitem_textcolor','model_xpos','model_ypos','model_wide','model_tall','model_center_x','model_center_y','text_xpos','text_ypos','text_wide','text_yoffset','text_center','text_forcesize','name_only','model_only','inset_eq_x','inset_eq_y'];
+const inventoryIconFiles=()=>[equipmentFile,itemPickerFile,backpackFile,globalItemFile,UI+'econ/itemmodelpanelcollectionitem.res',UI+'econ/itemmodelpanelcollectioncosmeticitem.res'];
+function itemStyleNode(l){if(!itemTemplateKinds.includes(l?.[3]))return null;return l[3]==='items'?findBlock(info(l),'modelpanels_selection_kv'):info(l)}
+function inventoryImageNode(l){const root=itemStyleNode(l);if(!root)return null;return findBlock(root,'itemmodelpanel')||(l[1]===itemPickerFile?findBlock(findBlock(tree(l[1]),'modelpanels_kv'),'itemmodelpanel'):null)}
+function setInventoryImageType(l,type){const b=inventoryImageNode(l);if(!b||![0,1,2].includes(+type))throw Error('Invalid inventory image type');patch(l[1],b,{inventory_image_type:+type})}
+function inventoryImageNodes(root){return (root?.entries||[]).flatMap(e=>e.type==='block'?[...(e.name.toLowerCase()==='itemmodelpanel'?[e]:[]),...inventoryImageNodes(e)]:[])}
+function setAllInventoryImageTypes(type){if(![0,1,2].includes(+type))throw Error('Invalid inventory image type');let count=0;for(const f of inventoryIconFiles()){if(!Object.hasOwn(db.files,f))continue;const n=inventoryImageNodes(tree(f)).length;for(let i=0;i<n;i++){patch(f,inventoryImageNodes(tree(f))[i],{inventory_image_type:+type});count++}}return count}
+const inventoryCaptionFont=style=>({1:'ItemFontNameLarge',2:'ItemFontNameSmall',3:'ItemFontNameSmallest',4:'ItemFontNameLarger'})[px(val(style,'text_forcesize'))]||'HudFontSmallest';
+const inventoryQualityChoices=[[0,'Small (stock)'],[1,'Large / high resolution'],[2,'Detailed (fallback large)']];
+const inventoryTextSizes=[[0,'Automatic (game fits text)'],[1,'Large'],[2,'Small'],[3,'Smallest'],[4,'Larger']];
+function setInventoryTextSize(l,size){const b=itemStyleNode(l);if(!b||![0,1,2,3,4].includes(+size))throw Error('Invalid item text size');patch(l[1],b,{text_forcesize:+size})}
+// g_szItemBorders in backpack_panel.cpp chooses these names at runtime. Editing
+// the scheme, not an arbitrary border on each item, retains the native states.
+let inventoryBorderPreview='';
+const inventoryBorderNames=()=>childBlocks(findBlock(tree(SCHEME),'Borders')).filter(b=>['EconItemBorder','LoadoutItemMouseOverBorder'].includes(b.name)||/^BackpackItem(?:Border|MouseOverBorder|SelectedBorder|GreyedOutBorder|GreyedOutSelectedBorder|GrayedOut_Selected)(?:_|$)/.test(b.name)).map(b=>b.name);
+const inventoryBorderNode=name=>findBlock(findBlock(tree(SCHEME),'Borders'),name||(scene==='Equipment'?'EconItemBorder':'BackpackItemBorder'));
+function drawInventoryBorder(rect){const b=inventoryBorderNode(inventoryBorderPreview),key=materialKey(val(b,'image'));if(b&&stockImage(key))panelImage(b,rect,'',css(val(b,'color'),null));else drawBorder('EconItemBorder',rect)}
+function inventoryStyleDetails(label,file,node,extra=[]){const d=el('details');d.append(el('summary',label),props(file,node,[...new Set([...inventoryStyleKeys.filter(k=>!!val(node,k)),...extra])]));return d}
+function inspectNativeLoadout(l){
+ if(l[3]==='model'){const b=info(l);right.append(field('Manipulate 3D class model',select([['0','Off'],['1','On']],val(b,'allow_manip','0'),v=>change(()=>patch(l[1],info(l),{allow_manip:v})))),hint('Enables mouse manipulation of the actual TF2 class preview; Studio still uses a static sample.'))}
+ const style=itemStyleNode(l),node=inventoryImageNode(l);if(!style)return;
+ right.append(el('h3','Native item style'),field('Item label size',select(inventoryTextSizes,px(val(style,'text_forcesize')),v=>change(()=>setInventoryTextSize(l,+v)))),inventoryStyleDetails('Cell layout and labels',l[1],style,['model_center_x','text_ypos','text_center','name_only','model_only','paintborder']));
+ if(node)right.append(field('Inventory image quality',select(inventoryQualityChoices,px(val(node,'inventory_image_type')),v=>change(()=>setInventoryImageType(l,+v)))),hint('Native icon rendition for the shared template. Filtered Items use their base model template unless an override exists; sample image may not show full resolution.'));
+ if(!['slotStyle','itemStyle','items'].includes(l[3]))return;
+ const global=el('details');global.append(el('summary','Backpack and global item settings'),hint('Native export, shared by real item displays. Backpack is not a full live inventory preview.'));
+ if(Object.hasOwn(db.files,backpackFile)){const root=findBlock(tree(backpackFile),'backpack_panel'),cards=findBlock(root,'modelpanels_kv'),model=findBlock(cards,'itemmodelpanel');if(root&&cards){global.append(el('h3','Backpack grid'),props(backpackFile,root,['item_ypos','item_backpack_offcenter_x','item_backpack_xdelta','item_backpack_ydelta','page_button_y','page_button_x_delta','page_button_y_delta','page_button_per_row','page_button_height']),inventoryStyleDetails('Backpack cells',backpackFile,cards,['text_forcesize','paintborder','name_only','model_only']));if(model)global.append(field('Backpack icon quality',select(inventoryQualityChoices,px(val(model,'inventory_image_type')),v=>change(()=>patch(backpackFile,findBlock(findBlock(tree(backpackFile),'modelpanels_kv'),'itemmodelpanel'),{inventory_image_type:+v})))))} }
+ if(Object.hasOwn(db.files,globalItemFile)){const root=findBlock(tree(globalItemFile),'MainContentsContainer'),model=findBlock(root,'itemmodelpanel'),label=findBlock(root,'namelabel'),attrib=findBlock(root,'attriblabel'),equipped=findBlock(root,'equippedlabel');if(model)global.append(field('Global icon quality',select(inventoryQualityChoices,px(val(model,'inventory_image_type')),v=>change(()=>patch(globalItemFile,findBlock(findBlock(tree(globalItemFile),'MainContentsContainer'),'itemmodelpanel'),{inventory_image_type:+v})))));for(const [name,b] of [['Item name',label],['Attributes',attrib],['Equipped label',equipped]])if(b){const d=el('details');d.append(el('summary',name),props(globalItemFile,b,['font','textAlignment','fgcolor','xpos','ypos','wide','tall','visible']));global.append(d)}}
+ global.append(btn('High-resolution icons: all inventory templates',()=>change(()=>setAllInventoryImageTypes(1),'Native high-resolution inventory icons enabled.'),'wide'),btn('Small icons: all inventory templates',()=>change(()=>setAllInventoryImageTypes(0),'Native small inventory icons enabled.'),'wide'));
+ const border=inventoryBorderNode(inventoryBorderPreview);if(border){const d=el('details');d.append(el('summary','Native rarity and hover borders'),field('Border to edit / sample',select([['','Game default'],...inventoryBorderNames()],inventoryBorderPreview,v=>{inventoryBorderPreview=v;render()})),props(SCHEME,border,['image','src_corner_width','src_corner_height','draw_corner_width','draw_corner_height',...(val(border,'color')?['color']:[])]),hint('TF2 chooses the scheme border by item quality and mouse state. These edits affect every use of that actual named border; border color preview can differ from the game.'));global.append(d)}
+ right.append(global)
+}
+const stockImageFields=l=>gameBackgroundLayer(l)?gameBackgroundFields(l):l[3]==='meterBg'?['image','teambg_2','teambg_3','teambg_2_lodef','teambg_3_lodef'].filter(k=>val(findBlock(parseKv(db.files[l[1]]),l[2]),k)):['classButton','shortcut'].includes(l[3])?['inactiveimage','activeimage']:l[3]==='chrome'||l[3]==='emblem'||l[3]==='image'&&decorativeLayer(l)?['image']:[];
+const nativeImageLayers=()=>[...Object.values(stockPages).flat(),...gameBackgroundLayers(),...game.filter(l=>l[3]==='meterBg')];
+const imageId=(l,k)=>'studio_controls/'+l[1].split('/').pop().split('.')[0]+'_'+l[2].toLowerCase()+'_'+k;
+const sampleId=(l,who=role)=>'sample_'+who+'_'+(l[3]==='model'?'model':l[6]);
+const sampleLayer=l=>l[3]==='card'||l[3]==='model';
+const stockMaterialPath=key=>key.startsWith('vgui/')?key.slice(5):'../'+key;
+const stockMaterialChoices=()=>Object.keys(preview.images).filter(k=>k.startsWith('vgui/')||k.startsWith('hud/')).sort();
+const sampleName=(i,who=role)=>(who===8?['Secondary','Melee','Invis Watch','Sapper'][i]:who===9&&i===3?'Construction PDA':null)||cardLabels[i];
+const validSrc=v=>typeof v==='string'&&v.length<=1500000&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v);
+function checkStockImages(p){
+ const entries=o=>o&&typeof o==='object'&&!Array.isArray(o)?Object.entries(o):null;
+ if(!Object.hasOwn(p,'stockUploads'))p.stockUploads={};if(!Object.hasOwn(p,'stockSamples'))p.stockSamples={};
+ const natives=new Set(nativeImageLayers().flatMap(l=>stockImageFields(l).map(k=>imageId(l,k))));
+ let total=0;
+ for(const [map,valid] of [[p.stockUploads,(k,v)=>natives.has(k)&&validSrc(v)],[p.stockSamples,(k,v)=>/^sample_[1-9]_(?:[0-7]|model)$/.test(k)&&(validSrc(v)||typeof v==='string'&&Object.hasOwn(preview.images,v))]]){
+  const group=entries(map);if(!group||group.length>120)throw Error('Invalid HUD control artwork.');
+  for(const [k,v] of group){if(!valid(k,v))throw Error('Invalid HUD control icon.');total+=v.length}
+ }
+ if(total>32000000)throw Error('Use smaller control icons (32 MB design limit).')
+}
+function stockImage(key){
+ if(key?.startsWith('vgui/studio_controls/'))return decals.get(S.stockUploads?.[key.slice(5)]);
+ if(key?.startsWith('vgui/studio_visual/'))return decals.get(S.visualUploads?.[key.slice(5)]);
+ return art[key]
+}
+function inspectImages(l){
+ const sample=sampleLayer(l),who=role;
+ if(!sample&&!stockImageFields(l).length)return;
+ if(sample&&!previewEditingAllowed()){right.append(hint('TF2 controls this live item/model. Sample art is available only in Experimental preview.'),btn('Open Experimental preview',()=>setExperimentalMode(true),'wide'));return}
+ const b=info(l),sampleKey=sampleId(l,who);
+ const sourceTree=sample?null:parseKv(db.files[l[1]]);
+ const originalSample=sample?(l[3]==='model'?art[classPortraitKey(who)]:l[6]<4?art[weaponsByClass[who][l[6]]]:null):null;
+ for(const k of sample?['preview']:stockImageFields(l)){
+  const value=sample?S.stockSamples?.[sampleKey]:val(b,k),id=sample?'':imageId(l,k);
+  const title=sample?'Preview image':k==='activeimage'?'Active icon':k==='inactiveimage'?'Resting icon':gameBackgroundLayer(l)?({image:'Background material',teambg_2:'RED background',teambg_3:'BLU background',teambg_2_lodef:'RED low-definition background',teambg_3_lodef:'BLU low-definition background'}[k]):'Strip image';
+  const baseLayer=sample?null:findBlock(sourceTree,l[2]);
+  const options=sample?Object.keys(preview.images).sort():stockMaterialChoices().map(stockMaterialPath);
+  const set=(choice,src)=>change(()=>{
+   if(sample){
+    if(!previewEditingAllowed())throw Error('Open Experimental preview before editing sample art.');
+    const map={...S.stockSamples};if(choice)map[sampleKey]=choice;else delete map[sampleKey];S.stockSamples=map;
+   }else{
+    patch(l[1],info(l),{[k]:choice});
+    const map={...S.stockUploads};if(src)map[id]=src;else if(!nativeImageLayers().some(layer=>stockImageFields(layer).some(prop=>hasControl(layer)&&materialKey(val(info(layer),prop))==='vgui/'+id)))delete map[id];S.stockUploads=map;
+   }
+   checkStockImages(S)
+  });
+  const valNow=sample&&validSrc(value)?'__uploaded':value||'';
+  const current=sample?sampleImage(l,originalSample):stockImage(materialKey(value||''));
+  if(current){const cv=el('canvas');cv.width=90;cv.height=48;const z=Math.min(90/current.width,48/current.height);cv.getContext('2d').drawImage(current,(90-current.width*z)/2,(48-current.height*z)/2,current.width*z,current.height*z);cv.setAttribute('aria-label',title+' preview');right.append(cv)}
+  right.append(field(title,select([['',sample?'Default sample':'Choose a stock material'],...(valNow&&!options.includes(valNow)?[[valNow,valNow==='__uploaded'?'Uploaded image':valNow]]:[]),...options],valNow,x=>{if(x&&x!=='__uploaded')set(x);else if(!x&&sample)set('')})));
+  right.append(row(btn('Upload '+title.toLowerCase(),()=>chooseControlPng(src=>set(sample?src:id,sample?null:src))),btn('Restore '+title.toLowerCase(),()=>set(sample?'':val(baseLayer,k).replaceAll('\\','/')))));
+ }
+ right.append(hint(sample?'Preview only: TF2 supplies the equipped item or live model. This image is saved in your design, not exported to the HUD.':'Native resource: material changes are included in the exported HUD. Custom uploads are packaged alongside the control.'))
+}
+function chooseControlPng(accept){
+ const picker=el('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp';const design=S;
+ picker.onchange=async()=>{
+  const f=picker.files[0];if(!f)return;
+  try{
+   if(f.size>8000000||!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Choose a PNG, JPEG or WebP under 8 MB.');
+   const url=URL.createObjectURL(f);let img;try{img=await loadImage(url)}finally{URL.revokeObjectURL(url)}
+   const cv=el('canvas'),len=n=>Math.min(512,Math.max(1,2**Math.round(Math.log2(n))));
+   cv.width=len(img.naturalWidth||img.width);cv.height=len(img.naturalHeight||img.height);
+   cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);const src=cv.toDataURL('image/png');
+   if(S!==design)return;
+   decals.set(src,cv);accept(src)
+  }catch(e){warn(e)}
+ };picker.click()
+}
+function exportStockImages(files){
+ const done=new Set();
+ for(const l of nativeImageLayers()){
+  if(!hasControl(l))continue;
+  for(const k of stockImageFields(l)){
+   const key=materialKey(val(info(l),k));if(!key.startsWith('vgui/studio_controls/')||done.has(key))continue;
+   if(key==='vgui/'+transparentBackground){
+    files['materials/'+key+'.vtf']=encodePixels({getImageData:()=>({data:new Uint8Array(16)})},2,2);
+    files['materials/'+key+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "'+key+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexalpha" "1"\n}\n';done.add(key);continue
+   }
+   const src=S.stockUploads?.[key.slice(5)],img=src&&decals.get(src);
+   if(!img)throw Error('Missing or loading uploaded artwork for '+l[0]+'.');
+   const cv=el('canvas');cv.width=img.width;cv.height=img.height;
+   if(!cv.width||!cv.height||cv.width>512||cv.height>512)throw Error('Invalid control icon dimensions.');
+   const c=cv.getContext('2d');c.drawImage(img,0,0);
+   files['materials/'+key+'.vtf']=encodePixels(c,cv.width,cv.height);
+   files['materials/'+key+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "'+key+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';done.add(key)
+  }
+ }
+}
+function sampleImage(l,fallback){
+ if(!previewEditingAllowed())return fallback;
+ const v=S.stockSamples?.[sampleId(l)];
+ return v?(validSrc(v)?decals.get(v):art[v]):fallback
+}
+
+// Geometry offsets for runtime-owned controls are intentionally design-only.
+const previewGeometryLayer=l=>['classButton','card','presets','presetButton'].includes(l?.[3]);
+const previewGeometryId=(l,who=role)=>l[3]==='classButton'?'class_'+l[2]:l[3]==='presets'?'preset_strip':l[3]==='presetButton'?'preset_'+l[6]:'card_'+who+'_'+l[6];
+
+const previewHideable=l=>previewGeometryLayer(l)||l?.[3]==='model';
+const previewHiddenId=(l,who=role)=>l[3]==='model'?'model_'+who:previewGeometryId(l,who);
+function previewHidden(l,who=role){return !!(previewHideable(l)&&S.stockHidden?.[previewHiddenId(l,who)])}
+function effectivePreviewHidden(l,who=role){return !previewEditingAllowed()?false:previewHidden(l,who)}
+function checkStockHidden(p){
+ if(!Object.hasOwn(p,'stockHidden'))p.stockHidden={};
+ const map=p.stockHidden;
+ if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>100)throw Error('Invalid hidden preview layers.');
+ for(const [id,value] of Object.entries(map)){
+  if(value!==true||!classButtonOrder.some(([,k])=>id==='class_'+k)&&! /^(?:card_[1-9]_[0-7]|model_[1-9]|preset_[0-3]|preset_strip)$/.test(id))throw Error('Invalid hidden preview layer.')
+ }
+}
+function setPreviewHidden(l,hide,who=role){
+ if(!previewHideable(l))throw Error('This is a native control, not a removable preview layer.');
+ if(!previewEditingAllowed())throw Error('Open Experimental preview before hiding game-controlled layers.');
+ const id=previewHiddenId(l,who);S.stockHidden={...S.stockHidden};if(hide)S.stockHidden[id]=true;else delete S.stockHidden[id];
+ checkStockHidden(S)
+}
+
+const scoreboardDecorations=new Set(['MainBG','TimerBG','PlayerNameBG','ServerTimeLeftInsetBG','BlueScoreBG','RedScoreBG','ShadedBar','VerticalLine','HorizontalLine']);
+function decorationKind(l){
+ if(!l)return '';
+ if(gameBackgroundLayer(l))return 'gameBg';
+ if(l[3]==='meterBg')return 'visibility';
+ if(l[3]==='chrome'&&((l[1]===characterFile&&['BackgroundHeader','BackgroundFooter','FooterLine','HeaderLine'].includes(l[2]))||(l[1]===equipmentFile&&l[2]==='TopLine')||(l[1]===itemPickerFile&&['TopLine','BottomLine'].includes(l[2]))))return 'visibility';
+ if(l[1]===score&&scoreboardDecorations.has(l[2]))return 'visibility';
+ if(l[1]===score&&['BlueTeamImage','RedTeamImage'].includes(l[2]))return 'emblem';
+ if(l[3]==='background'&&[[classPickerFile,'CharInfoLoadoutSubPanel'],[equipmentFile,'class_loadout_panel'],[itemPickerFile,'ItemSelectionPanel']].some(([f,id])=>l[1]===f&&l[2]===id))return 'paint';
+ if(l[3]==='title'&&l[1]===characterFile&&l[2]==='character_info')return 'title';
+ if(l[3]==='tabStyle'&&l[1]===characterFile&&l[2]==='tabskv')return 'tabs';
+ if((l[3]==='slotStyle'&&l[1]===equipmentFile&&l[2]==='modelpanels_kv')||(l[3]==='itemStyle'&&l[1]===itemPickerFile&&l[2]==='modelpanels_selection_kv'))return 'border';
+ return ''
+}
+const decorativeLayer=l=>!!decorationKind(l);
+const decorationId=l=>l[1]+'|'+l[2];
+const paintKeys=['bgcolor_override','infocus_bgcolor_override','outoffocus_bgcolor_override','paintbackground'];
+const visibilityKeys=['visible','visible_minmode','visible_lodef','visible_hidef'];
+function decorationKeys(l){
+ return ({visibility:visibilityKeys,emblem:['image'],paint:paintKeys,title:['titlebarbgcolor_override'],tabs:['activeborder_override','normalborder_override','paintbackground'],border:['paintborder']}[decorationKind(l)]||[])
+}
+function decorationVisible(l){
+ if(!decorativeLayer(l)||!hasControl(l))return false;
+ const b=info(l),kind=decorationKind(l);
+ if(kind==='gameBg')return gameBackgroundVisible(l);
+ if(kind==='visibility')return visibleControl(b);
+ if(kind==='emblem')return materialKey(val(b,'image'))!=='vgui/'+transparentBackground;
+ if(kind==='paint')return val(b,'paintbackground')!=='0'&&paintKeys.slice(0,3).some(k=>val(b,k)&&schemeAlpha(val(b,k))>0);
+ if(kind==='title')return schemeAlpha(val(b,'titlebarbgcolor_override'))>0;
+ if(kind==='tabs')return val(b,'paintbackground')==='1'||['activeborder_override','normalborder_override'].some(k=>val(b,k)&&val(b,k).toLowerCase()!=='noborder');
+ return val(b,'paintborder','1')!=='0'
+}
+function checkDecorationBackups(p){
+ if(!Object.hasOwn(p,'decorationBackups'))p.decorationBackups={};
+ const map=p.decorationBackups,all=[...Object.values(stockPages).flat(),...game.filter(l=>l[3]==='meterBg')].filter(decorativeLayer);
+ if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>100)throw Error('Invalid decoration settings.');
+ for(const [id,values] of Object.entries(map)){
+  const l=all.find(v=>decorationId(v)===id);
+  if(!l||!values||typeof values!=='object'||Array.isArray(values)||Object.keys(values).length>20)throw Error('Invalid decoration backup.');
+  for(const [k,v] of Object.entries(values))if(!(decorationKeys(l).includes(k)||decorationKind(l)==='visibility'&&/^if_[a-z0-9_]+\/visible$/i.test(k))||!clean(v,512))throw Error('Invalid decoration value.')
+ }
+}
+function setDecorationVisible(l,visible){
+ if(!decorativeLayer(l)||!hasControl(l))throw Error('Only independent decorations can be removed.');
+ const kind=decorationKind(l);if(kind==='gameBg'){setGameBackgroundVisible(l,visible);return}
+ const b=info(l),base=findBlock(parseKv(db.files[l[1]]),l[2]),id=decorationId(l),keys=decorationKeys(l),map={...S.decorationBackups},old=map[id],out={};
+ const conditions=kind==='visibility'?childBlocks(b).filter(c=>/^if_[a-z0-9_]+$/i.test(c.name)&&val(c,'visible')):[];
+ if(visible){
+  if(kind==='visibility'){
+   out.visible=1;for(const k of keys.slice(1))if(old?.[k])out[k]=old[k]
+  }else if(kind==='emblem'){
+   out.image=old?.image||val(base,'image');out.visible=1
+  }else{
+   for(const k of keys){const v=old?.[k]||val(base,k)||(k==='paintborder'?'1':'');if(v)out[k]=v}
+  }
+ }else{
+  if(!old){
+   const refs={};
+   for(const k of keys){const v=val(b,k);if(v&&materialKey(v)!=='vgui/'+transparentBackground)refs[k]=v.replaceAll('\\','/')}
+   for(const c of conditions)refs[c.name+'/visible']=val(c,'visible');
+   map[id]=refs
+  }
+  if(kind==='visibility'){out.visible=0;for(const k of keys.slice(1))if(val(b,k))out[k]=0}
+  else if(kind==='emblem')out.image=transparentBackground;
+  else if(kind==='paint'){for(const k of paintKeys.slice(0,3))if(val(b,k))out[k]='0 0 0 0';if(val(b,'paintbackground'))out.paintbackground=0}
+  else if(kind==='title')out.titlebarbgcolor_override='0 0 0 0';
+  else if(kind==='tabs')Object.assign(out,{activeborder_override:'NoBorder',normalborder_override:'NoBorder',paintbackground:0});
+  else if(kind==='border')out.paintborder=0
+ }
+ patch(l[1],b,out);
+ for(const c of conditions){
+  const block=findBlock(info(l),c.name),v=visible?old?.[c.name+'/visible']:0;
+  if(block&&v!==undefined)patch(l[1],block,{visible:v})
+ }
+ if(visible)delete map[id];S.decorationBackups=map;checkDecorationBackups(S)
+}
+function inspectDecoration(l){
+ if(!decorativeLayer(l)||decorationKind(l)==='gameBg')return;
+ const visible=decorationVisible(l),kind=decorationKind(l),label=kind==='border'?'card outlines':kind==='tabs'?'tab decoration':kind==='paint'?'background fill':kind==='title'?'title bar fill':'decoration';
+ right.append(btn((visible?'Delete ':'Restore ')+label,()=>change(()=>setDecorationVisible(l,!visible)),'wide'),hint('Native decoration only. Removing it keeps the game content, labels and buttons intact.'));
+ if(l[3]==='meterBg')inspectImages(l)
+}
+function deleteSafeSelected(){
+ const selectedLayers=pageSelected().map(r=>r.t==='Gameplay'?game[r.i]:stockPages[r.t]?.[r.i]);
+ const rows=selectedLayers.filter(l=>decorativeLayer(l)||previewHideable(l)&&previewEditingAllowed());
+ if(!rows.length&&selectedLayers.some(previewHideable)){noticeStudio('Game-controlled layers are protected in Native view. Open Experimental preview to hide samples.',true);return true}
+ if(!rows.length)return false;
+ change(()=>{
+  const done=new Set();
+  for(const l of rows){
+   if(decorativeLayer(l)){const id=decorationId(l);if(done.has(id))continue;done.add(id);setDecorationVisible(l,false)}
+   else setPreviewHidden(l,true)
+  }
+ },'Decorative and preview-only layers removed. Native content preserved.');
+ return true
+}
+
+function deletePreviewSelected(){return deleteSafeSelected()}
+function safeLayerMenu(l,item=actionRow){if(decorativeLayer(l)){item(decorationVisible(l)?'Delete decoration':'Restore decoration',()=>change(()=>setDecorationVisible(l,!decorationVisible(l))))}else if(previewHideable(l)){if(previewEditingAllowed())item(effectivePreviewHidden(l)?'Restore preview layer':'Delete preview layer',()=>change(()=>setPreviewHidden(l,!effectivePreviewHidden(l))));else item('Open Experimental preview (sample only)',()=>setExperimentalMode(true))}else item('Protected native control',()=>noticeStudio('This game content cannot be deleted independently.',true))}
+function selectedSafeLayerMenu(){const selected=pageSelected();if(selected.length<2)return false;const rows=selected.map(r=>r.t==='Gameplay'?game[r.i]:stockPages[r.t]?.[r.i]);if(rows.some(l=>decorativeLayer(l)||previewHideable(l)&&previewEditingAllowed()))actionRow('Delete selected decorations / previews',deleteSafeSelected);else actionRow('Protected selection (no safe deletions)',()=>noticeStudio('Select decorative controls to delete them.',true));return true}
+
+const previewOffsets=(l,who=role)=>S.stockGeometry?.[previewGeometryId(l,who)]||{dx:0,dy:0,dw:0,dh:0};
+function previewRect(l,rect,who=role){
+ if(!previewEditingAllowed())return rect;
+ const {dx,dy,dw,dh}=previewOffsets(l,who);
+ return [rect[0]+dx,rect[1]+dy,Math.max(4,rect[2]+dw),Math.max(4,rect[3]+dh)]
+}
+function setPreviewGeometry(l,values,who=role){
+ if(!previewEditingAllowed())throw Error('Open Experimental preview before changing individual offsets.');
+ const key=previewGeometryId(l,who),v={...previewOffsets(l,who),...values};
+ S.stockGeometry={...S.stockGeometry};
+ if(Object.values(v).some(Boolean))S.stockGeometry[key]=v;else delete S.stockGeometry[key];
+ checkStockGeometry(S)
+}
+function checkStockGeometry(p){
+ if(!Object.hasOwn(p,'stockGeometry'))p.stockGeometry={};
+ const g=p.stockGeometry;
+ if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).length>86)throw Error('Invalid preview geometry.');
+ for(const [key,v] of Object.entries(g)){
+  if(!classButtonOrder.some(([,id])=>key==='class_'+id)&&!/^card_[1-9]_[0-7]$/.test(key)&&!/^preset_(?:strip|[0-3])$/.test(key))throw Error('Invalid preview control.');
+  if(!v||typeof v!=='object'||Object.keys(v).length!==4||!['dx','dy','dw','dh'].every(k=>Number.isInteger(v[k])&&Math.abs(v[k])<=2048))throw Error('Invalid preview geometry.')
+ }
+}
+function inspectPreviewGeometry(l){
+ if(!previewGeometryLayer(l))return;
+ if(!previewEditingAllowed()){right.append(hint(nativeSharedHint(l)),btn('Open Experimental preview',()=>setExperimentalMode(true),'wide'));return}
+ const value=previewOffsets(l),fields=el('div',null,'grid');
+ for(const [key,label] of [['dx','X offset'],['dy','Y offset'],['dw','Width offset'],['dh','Height offset']]){
+  fields.append(field(label,input(value[key],n=>change(()=>setPreviewGeometry(l,{[key]:n})),'number',-2048,2048)))
+ }
+ right.append(el('h3','Preview geometry'),fields,btn('Restore preview position and size',()=>change(()=>setPreviewGeometry(l,{dx:0,dy:0,dw:0,dh:0})),'wide'),hint('Preview only: TF2 recalculates class, equipment and preset positions. The native shared sizing and spacing controls still export.'))
+}
+
+const scoreStats=[
+ ['Kills','Kills',14],['Deaths','Deaths',6],['Assists','Assists',4],['Destruction','Buildings destroyed',2],
+ ['Captures','Captures',1],['Defenses','Defenses',3],['Domination','Dominations',1],['Revenge','Revenge',0],
+ ['Invuln','ÜberCharges',0],['Headshots','Headshots',0],['Teleports','Teleports',0],['Healing','Healing',0],
+ ['Backstabs','Backstabs',0],['Bonus','Bonus',0],['Support','Support',12],['Damage','Damage',1832]
+];
+const scoreColumns=[
+ ['medal_column_width','Medal'],['avatar_width','Avatar'],['spacer','Avatar gap'],['killstreak_width','Killstreak'],
+ ['killstreak_image_width','Killstreak icon'],['nemesis_width','Domination / nemesis'],['score_width','Score'],
+ ['class_width','Class'],['ping_width','Ping']
+];
+const statsPanel=()=>findBlock(tree(score),'LocalPlayerStatsPanel');
+const statNodes=id=>[findBlock(statsPanel(),id+'Label'),findBlock(statsPanel(),id)];
+const statVisible=id=>statNodes(id).every(visibleControl);
+function setStatVisible(id,visible){
+ if(!scoreStats.some(([k])=>k===id)||statNodes(id).some(b=>!b))throw Error('Missing scoreboard stat '+id);
+ for(const name of [id+'Label',id])patch(score,findBlock(statsPanel(),name),{visible:visible?1:0})
+}
+function statParent(){return localRect(statsPanel(),localRect(findBlock(tree(score),'scores')))}
+function statRect(id){
+ const nodes=statNodes(id).filter(Boolean);
+ if(!nodes.length)return [0,0,0,0];
+ const r=unionBox(nodes.map(b=>{const [x,y,w,h]=localRect(b,statParent());return {x,y,w,h}}));
+ return [r.x,r.y,r.w,r.h]
+}
+function moveStat(id,dx,dy){
+ const rect=statRect(id),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=localRect(findBlock(tree(score),'scores'));
+ const left=Math.max(ax,fx,0),top=Math.max(ay,fy,0),right=Math.min(ax+aw,fx+fw,W),bottom=Math.min(ay+ah,fy+fh,H);
+ if(dx)dx=clamp(dx,Math.min(0,left-rect[0]),Math.max(0,right-rect[0]-rect[2]));
+ if(dy)dy=clamp(dy,Math.min(0,top-rect[1]),Math.max(0,bottom-rect[1]-rect[3]));
+ for(const name of [id+'Label',id]){
+  const b=findBlock(statsPanel(),name);if(!b)continue;
+  const parent=statParent(),[x,y,w,h]=localRect(b,parent),p={};
+  if(dx)p.xpos=anchor(x-parent[0]+dx,parent[2],w,val(b,'xpos'));
+  if(dy)p.ypos=anchor(y-parent[1]+dy,parent[3],h,val(b,'ypos'));
+  if(Object.keys(p).length)patch(score,b,p)
+ }
+}
+function setColumnWidth(key,n){
+ if(!scoreColumns.some(([k])=>k===key)||!Number.isInteger(n)||n<0||n>250)throw Error('Invalid scoreboard column width.');
+ patch(score,findBlock(tree(score),'scores'),{[key]:n})
+}
+function compactScoreStats(){
+ const base=findBlock(parseKv(db.files[score]),'LocalPlayerStatsPanel');
+ const shown=scoreStats.filter(([id])=>statVisible(id));
+ shown.forEach(([id],i)=>{
+  const slot=scoreStats[i][0];
+  for(const suffix of ['Label','']){
+   const target=findBlock(statsPanel(),id+suffix),source=findBlock(base,slot+suffix);
+   if(target&&source)patch(score,target,Object.fromEntries(layoutKeys.map(k=>[k,val(source,k)])))
+  }
+ })
+}
+function inspectShortcutGeometry(l){
+ if(l[3]!=='shortcut')return;
+ const choices=stockPages.Loadout.filter(v=>v[3]==='shortcut'&&v!==l&&hasControl(v));
+ right.append(field('Swap position with',select([['','Choose tile'],...choices.map(v=>[v[2],v[4]])],'',id=>{
+  const other=choices.find(v=>v[2]===id);if(!other)return;
+  change(()=>{
+   const a=Object.fromEntries(['xpos','ypos'].map(k=>[k,val(info(l),k)]));
+   const b=Object.fromEntries(['xpos','ypos'].map(k=>[k,val(info(other),k)]));
+   patch(l[1],info(l),b);patch(other[1],info(other),a)
+  },'Tile positions swapped')
+ })))
+}
+function inspectScoreStats(l){
+ if(l[3]!=='statistics'&&l[3]!=='stat')return;
+ if(l[3]==='stat'){
+  const id=l[2],nodes=statNodes(id);
+  right.append(field('Show stat',select([['1','Visible'],['0','Hidden']],statVisible(id)?'1':'0',v=>change(()=>setStatVisible(id,v==='1')))));
+  right.append(hint('Drag this stat pair within the footer. Move Player statistics to shift the whole group; fine-tune the label and number separately below.'));
+  for(const [i,title] of ['Label','Value'].entries())if(nodes[i])right.append(el('h3',title),props(score,nodes[i],labelKeys));
+  return
+ }
+ right.append(el('h3','Local player stats'),hint('Choose the stats shown in the scoreboard footer. These are native TF2 values, not columns for every player.'));
+ for(const [id,title] of scoreStats){
+  if(statNodes(id).some(n=>!n))continue;
+  const c=el('input');c.type='checkbox';c.checked=statVisible(id);c.onchange=()=>change(()=>setStatVisible(id,c.checked));const label=field(title,c);label.className='score-check';right.append(label)
+ }
+ right.append(btn('Compact visible stats',()=>change(compactScoreStats,'Visible stats arranged'),'wide'),btn('Show all stats',()=>change(()=>scoreStats.forEach(([id])=>{if(statNodes(id).every(Boolean))setStatVisible(id,true)})),'wide'),btn('Hide all stats',()=>change(()=>scoreStats.forEach(([id])=>{if(statNodes(id).every(Boolean))setStatVisible(id,false)})),'wide'))
+}
+function inspectScoreColumns(l){
+ if(l[3]!=='frame'&&l[3]!=='players')return;
+ const root=findBlock(tree(score),'scores'),base=findBlock(parseKv(db.files[score]),'scores');
+ right.append(el('h3','Shared roster columns'),hint('Both teams use the native fixed column order. Zero width clips a column where the game permits; the name column automatically fills the space. Avatar and ping display can also depend on game settings.'));
+ for(const [key,title] of scoreColumns){
+  const n=px(val(root,key)),c=el('input');c.type='checkbox';c.checked=n>0;c.onchange=()=>change(()=>setColumnWidth(key,c.checked?px(val(base,key)):0));
+  const size=input(n,v=>change(()=>setColumnWidth(key,v)),'number',0,250);
+  size.setAttribute('aria-label',title+' width');right.append(field(title,add(el('span',null,'score-column'),c,size)))
+ }
+ right.append(btn('Restore stock column widths',()=>change(()=>scoreColumns.forEach(([key])=>setColumnWidth(key,px(val(base,key))))),'wide'))
+}
+
+
+
+
+const characterFile=UI+'charinfopanel.res',classPickerFile=UI+'charinfoloadoutsubpanel.res';
+const equipmentFile=UI+'classloadoutpanel.res',itemPickerFile=UI+'itemselectionpanel.res';
+const layoutKeys=['xpos','ypos','wide','tall'],labelKeys=[...layoutKeys,'font','textAlignment','fgcolor_override'];
+const buttonKeys=[...layoutKeys,'font','defaultFgColor_override','defaultBgColor_override','armedFgColor_override','armedBgColor_override','border_default'];
+const bgKeys=['bgcolor_override','paintbackground','border'];
+const loadoutFooter=['Back button',characterFile,'BackButton','button','‹ Back',buttonKeys];
+const scoreLabel=(name,id,sample)=>[name,score,id,'label',sample,labelKeys];
+const scoreList=(name,id)=>[name,score,id,'players',name,[...layoutKeys,'linespacing','linegap']];
+const weaponsByClass=[
+ [],['scattergun','pistol','bat'],['sniperrifle','smg','machete'],['rocketlauncher','shotgun','shovel'],
+ ['grenadelauncher','stickybomb_launcher','bottle'],['syringegun','medigun','bonesaw'],['minigun','shotgun','fists'],
+ ['flamethrower','shotgun','fireaxe'],['revolver','knife','invis_watch','sapper'],['shotgun','pistol','wrench','pda_engineer']
+];
+const sampleAlternates=[[],['double_barrel','shortstop','soda_popper'],['bow'],['directhit'],['lochnload'],['leechgun'],['tomislav'],['backburner'],['ambassador'],['frontierjustice']];
+const pickerBackground=['Class picker background',classPickerFile,'CharInfoLoadoutSubPanel','background','',['bgcolor_override','infocus_bgcolor_override','outoffocus_bgcolor_override']];
+const chromeLayer=(file,id,name)=>[name,file,id,'chrome','',[...layoutKeys,'visible','tileImage','scaleImage']];
+const sharedChrome=()=>[['BackgroundHeader','Header strip'],['HeaderLine','Header line'],['BackgroundFooter','Footer strip'],['FooterLine','Footer line']].map(([id,name])=>chromeLayer(characterFile,id,name));
+const cardLabels=['Primary','Secondary','Melee','PDA','Cosmetic 1','Cosmetic 2','Cosmetic 3','Action'];
+// The client creates two property-sheet tabs in CharacterInfoPanel, not a title label.
+// 24-unit sheet inset calibrated from the 1920x1080 retail Equipment screenshot;
+// tab dimensions and offsets subsequently follow the resource, not a fixed canvas raster.
+const characterSheet=()=>findBlock(tree(characterFile),'Sheet');
+function characterSheetRect(frame){
+ const b=findBlock(tree(characterFile),'character_info'),top=val(b,'settitlebarvisible')==='0'?0:24;
+ return [frame[0],frame[1]+top,frame[2],Math.max(0,frame[3]-top-px(val(b,'sheetinset_bottom')))]
+}
+function equipmentPageRect(frame){
+ const [x,y,w,h]=characterSheetRect(frame),sheet=characterSheet();
+ const header=px(val(sheet,'tabheight','20'))+px(val(sheet,'yoffset','14'));
+ return [x,y+header,w,Math.max(0,h-header)]
+}
+function characterTabs(frame){
+ const sheet=characterSheet(),style=findBlock(sheet,'tabskv');
+ const [x,y,w]=characterSheetRect(frame),font=val(style,'font'),size=fontHeight(font,16),inset=px(val(style,'textinsetx','40'));
+ const offset=px(val(sheet,'yoffset','14')),height=px(val(sheet,'tabheight','20')),maxWidth=px(val(sheet,'tabwidth','240')),gap=px(val(sheet,'tabxdelta','10'));
+ let left=x+px(val(sheet,'tabxindent','80'));
+ // Retail tabs use text-sized widths. The stock width calibration is 140/112 units;
+ // sizing follows editable font/inset settings and the native tabwidth cap.
+ return ['#loadout','#stats'].map((token,i)=>{
+  const caption=stockText(token,i?'STATS':'LOADOUT'),textWidth=(i?32:60)*size/18;
+  const width=Math.max(1,Math.min(maxWidth||w,textWidth+2*inset));
+  const rect=[left,y+offset,width,height];left+=width+gap;
+  return {rect,caption,font,style,active:i===0}
+ })
+}
+function paintCharacterTabs(frame){
+ const tabs=characterTabs(frame);
+ for(const {rect,caption,font,style,active} of tabs){
+  if(val(style,'paintbackground')==='1')box(...rect,css(val(style,'defaultBgColor_override')));
+  drawBorder(val(style,active?'activeborder_override':'normalborder_override'),rect);
+  const [x,y,w,h]=rect,size=fontHeight(font,16);
+  text(caption,x+w/2,y+h/2,size,css(val(style,active?'selectedcolor':'unselectedcolor')),w,'center',font)
+ }
+ return tabs
+}
+const stockPages={
+ Scoreboard:[
+  ['Scoreboard frame',score,'scores','frame','',layoutKeys],
+  ['Main background',score,'MainBG','panel','',[...layoutKeys,...bgKeys]],
+  ['BLU header',score,'BlueScoreBG','image','',[...layoutKeys,'image','drawcolor']],
+  ['RED header',score,'RedScoreBG','image','',[...layoutKeys,'image','drawcolor']],
+  ['BLU emblem',score,'BlueTeamImage','emblem','',layoutKeys],
+  ['RED emblem',score,'RedTeamImage','emblem','',layoutKeys],
+  scoreLabel('BLU score','BlueTeamScore','2'),scoreLabel('RED score','RedTeamScore','1'),
+  scoreLabel('BLU player count','BlueTeamPlayerCount',()=>teamSize+' players'),scoreLabel('RED player count','RedTeamPlayerCount',()=>teamSize+' players'),
+  scoreList('BLU player list','BluePlayerList'),scoreList('RED player list','RedPlayerList'),
+  ['Clock background',score,'TimerBG','panel','',[...layoutKeys,...bgKeys]],
+  scoreLabel('Time left title','ServerTimeLeftLabel','TIME LEFT'),scoreLabel('Time left value','ServerTimeLeftValue','12:34'),
+  ['Player details background',score,'PlayerNameBG','panel','',[...layoutKeys,...bgKeys]],
+  scoreLabel('Player name','PlayerNameLabel',()=>db.names[role]),scoreLabel('Server name','ServerLabelNew','Community server'),scoreLabel('Map name','MapName',()=>mode==='CTF'?'ctf_2fort':mode==='KOTH'?'koth_viaduct':'cp_foundry'),
+  ['Player statistics',score,'LocalPlayerStatsPanel','statistics','',['xpos','ypos']],
+  ...scoreStats.map(([id,title,value])=>[title,score,id,'stat',String(value),[]]),
+  ['Player details shading',score,'ShadedBar','fill','',[...layoutKeys,'fillcolor']],
+  ['Clock inset border',score,'ServerTimeLeftInsetBG','panel','',[...layoutKeys,...bgKeys]],
+  ['Team divider',score,'VerticalLine','fill','',[...layoutKeys,'fillcolor']],
+  ['Statistics divider',score,'HorizontalLine','fill','',[...layoutKeys,'fillcolor']]
+ ],
+ Loadout:[
+  pickerBackground,
+  ...sharedChrome(),
+  ['Screen title',characterFile,'character_info','title','Items',[
+   'title','title_font','titlebarfgcolor_override','titlebarbgcolor_override','titletextinsetX','titletextinsetY']],
+  ['Class spacing (shared)',classPickerFile,'CharInfoLoadoutSubPanel','classes','',[
+   'class_ypos','class_xdelta','class_wide_min','class_wide_max','class_tall_min','class_tall_max','class_distance_min','class_distance_max']],
+  ...classButtonOrder.map(([n,id])=>[id==='heavyweapons'?'Heavy':id[0].toUpperCase()+id.slice(1),classPickerFile,id,'classButton','',[],n]),
+  ['Class prompt',classPickerFile,'SelectLabel','prompt','Select a class to edit its loadout',['font','fgcolor_override','textAlignment']],
+  ['Prompt position',classPickerFile,'CharInfoLoadoutSubPanel','promptPosition','',['selectlabely_default','selectlabely_onchanges']],
+  ...[['Backpack','Backpack'],['Crafting','Crafting'],['Armory','Armory'],['Trade','Trading'],['Paintkits','War Paint']].map(([id,name])=>
+   [name+' tile',classPickerFile,'Show'+id+'Button','shortcut',name,layoutKeys]),
+  loadoutFooter
+ ],
+ Equipment:[
+  ['Equipment background',equipmentFile,'class_loadout_panel','background','',['bgcolor_override','infocus_bgcolor_override','outoffocus_bgcolor_override']],
+  ...sharedChrome(),
+  ['Loadout / Stats tabs',characterFile,'Sheet','sheet','',['tabxindent','tabxdelta','tabwidth','tabheight','yoffset']],
+  ['Tab style',characterFile,'tabskv','tabStyle','',['textinsetx','font','selectedcolor','unselectedcolor','defaultBgColor_override','paintbackground','activeborder_override','normalborder_override']],
+  chromeLayer(equipmentFile,'TopLine','Equipment divider'),
+  ['Class heading',equipmentFile,'ClassLabel','label',()=>db.names[role],labelKeys],
+  ['Class model',equipmentFile,'classmodelpanel','model','',layoutKeys],
+  ['Equipment columns',equipmentFile,'class_loadout_panel','slots','',['item_xpos_offcenter_a','item_xpos_offcenter_b','item_ypos','item_ydelta']],
+  ['Equipment cards',equipmentFile,'modelpanels_kv','slotStyle','',['wide','tall','bgcolor_override','noitem_textcolor','model_wide','model_tall','model_ypos']],
+  ...cardLabels.map((t,i)=>[t+' card',equipmentFile,'modelpanels_kv','card','',[],i]),
+  ['Character equipment toggle',equipmentFile,'CharacterLoadoutButton','toggle','',layoutKeys],
+  ['Taunt equipment toggle',equipmentFile,'TauntLoadoutButton','toggle','',layoutKeys],
+  ['Preset strip',equipmentFile,'loadout_preset_panel','presets','',['wide','tall']],
+  ...[0,1,2,3].map(presetDescriptor),
+  loadoutFooter
+ ],
+ Items:[
+  ['Item picker background',itemPickerFile,'ItemSelectionPanel','background','',['bgcolor_override']],
+  ...sharedChrome(),chromeLayer(itemPickerFile,'TopLine','Top divider'),chromeLayer(itemPickerFile,'BottomLine','Bottom divider'),
+  ['Class heading',itemPickerFile,'ClassLabel','label',()=>db.names[role]+' loadout',labelKeys],
+  ['Slot heading',itemPickerFile,'ItemSlotLabel','label','Primary weapon',labelKeys],
+  ['Search label',itemPickerFile,'NameFilterLabel','label','Search items',labelKeys],
+  ['Search field',itemPickerFile,'NameFilterTextEntry','search','',[...layoutKeys,'font','bgcolor_override','fgcolor_override']],
+  ['Item grid spacing',itemPickerFile,'ItemSelectionPanel','items','',['item_ypos','item_backpack_offcenter_x','item_backpack_xdelta','item_backpack_ydelta']],
+  ['Item grid card size',itemPickerFile,'modelpanels_selection_kv','itemStyle','',['wide','tall','model_wide','model_tall','model_ypos']],
+  ['Previous page',itemPickerFile,'PrevPageButton','button','‹',buttonKeys],
+  ['Page number',itemPickerFile,'CurPageLabel','label','1 / 2',labelKeys],
+  ['Next page',itemPickerFile,'NextPageButton','button','›',buttonKeys],
+  ['Show backpack',itemPickerFile,'ShowBackpack','button','Show backpack',buttonKeys],
+  ['Cancel',itemPickerFile,'CancelButton','button','Cancel',buttonKeys]
+ ]
+};
+const editableScreens={
+ Scoreboard:'Choose local footer stats, move their pairs and configure native roster column widths. TF2 supplies values and fixes roster column order.',
+ Loadout:'Drag utility tiles to move them in the game. Individual class geometry is preview only; shared spacing exports to TF2.',
+ Equipment:'Native layout follows game-controlled positions and stock samples. Experimental preview shows editor-only offsets, art and visibility; these are not exported. Live inventory/model are not simulated.',
+ Items:'The item picker opened from an equipment slot. TF2 supplies the inventory, filtering and page count.'
+};
+function missingControl(l){
+ right.append(el('h2',l[0]),hint('This design omits '+l[2]+'.'),btn('Inspect resource',()=>openRes(l[1]),'wide'))
+}
+function inspectStockPage(){
+ const l=stockPages[scene][sel];
+ if(!hasControl(l))return missingControl(l);
+ const b=info(l);
+ right.append(el('h2',l[0]),fileLabel(l[1]+' / '+l[2]),props(l[1],b,l[5]),
+  btn('Inspect resource',()=>openRes(l[1],l[2]),'wide'),
+  btn('Revert this file',()=>resetResource(l[1]),'wide'),hint(editableScreens[scene]));
+ if(previewHideable(l))right.append(previewEditingAllowed()?btn(effectivePreviewHidden(l)?'Restore preview layer':'Delete preview layer',()=>change(()=>setPreviewHidden(l,!effectivePreviewHidden(l))),'wide'):btn('Open Experimental preview to hide sample',()=>setExperimentalMode(true),'wide'),hint('Preview visibility only. TF2 native controls, values and layout are unchanged.'));
+ inspectDecoration(l);inspectShortcutGeometry(l);inspectImages(l);inspectPreviewGeometry(l);inspectScoreStats(l);inspectScoreColumns(l);inspectPresets(l);inspectNativeLoadout(l);
+ if(l[2]==='BackgroundHeader')right.append(hint('The body covers the lower part of this shared header. Edit its full width and height in the inspector.'));
+ if(l[3]==='shortcut')right.append(hint('Native geometry: drag the tile or resize its handles. The pinned caption follows it automatically.'));
+ if(l[3]==='classButton')right.append(field('Class tile preview state',select([['active','Active'],['near','Inactive near'],['far','Inactive far']],classPreviewState,v=>{classPreviewState=v;render();autosave()})));
+ if(l[3]==='classButton'||l[3]==='classes')right.append(hint('Three visual situations, two native materials: active, enlarged inactive neighbor, resting inactive. The distance controls interpolate size; inactive artwork is shared. RED/BLU here previews stock team art without changing the saved material.'));
+ if(l[3]==='card'&&l[6]<4&&!weaponsByClass[role][l[6]])right.append(hint('No sample item in this slot for this class.'));
+ if(scene!=='Scoreboard'){
+  detail.append(field('Preview class',select(db.names.slice(1).map((n,i)=>[i+1,n]),role,v=>{role=+v;render();autosave()})),field('Preview team',select([['RED','RED'],['BLU','BLU']],team,v=>{team=v;render();autosave()})));
+  if(runtimePreviewPage())detail.append(field(scene==='Equipment'?'Equipment view':'Loadout view',select([['native','Native (game layout)'],['design','EXPERIMENTAL (not exported)']],equipmentDesignPreview?'design':'native',v=>setExperimentalMode(v==='design'))),hint(equipmentDesignPreview?'EXPERIMENTAL: changes to individual sample positions, visibility and art are not exported to TF2.':'Native game layout. Saved experimental offsets are preserved but not applied.'),btn('Use native layout',()=>setExperimentalMode(false)),btn('Clear preview offsets',clearRuntimePreviewOffsets));
+  if(scene==='Loadout')detail.append(btn('Open class equipment preview',()=>switchPage('Equipment')));
+  if(scene==='Equipment')detail.append(btn('Open item picker preview',()=>switchPage('Items')))
+ }
+}
+function stockParent(l){
+ if(scene==='Scoreboard')return l[3]==='stat'?statParent():l[3]==='frame'?[0,0,W,H]:localRect(info(stockPages.Scoreboard[0]));
+ const frame=localRect(findBlock(tree(characterFile),'character_info'));
+ if(l[1]===characterFile)return scene==='Equipment'&&l[2]==='HeaderLine'?characterSheetRect(frame):frame;
+ const picker=scene==='Equipment'?equipmentPageRect(frame):localRect(findBlock(tree(classPickerFile),'CharInfoLoadoutSubPanel'),frame);
+ if(scene==='Loadout')return picker;
+ if(l[1]===classPickerFile)return picker;
+ const slot=localRect(findBlock(tree(classPickerFile),'class_loadout_panel'),picker);
+ const root=findBlock(tree(equipmentFile),'class_loadout_panel'),equipment=localRect(root,slot);
+ if(!val(root,'tall'))equipment[3]=scene==='Equipment'?frame[3]:slot[3];
+ return scene==='Items'?localRect(findBlock(tree(itemPickerFile),'ItemSelectionPanel'),equipment):equipment
+}
+function drawTitle(frame){
+ const b=findBlock(tree(characterFile),'character_info');
+ if(val(b,'settitlebarvisible')==='0')return;
+ const font=val(b,'title_font');
+ text(stockText(val(b,'title'),'Items'),frame[0]+px(val(b,'titletextinsetX')),frame[1]+frame[3]/2+px(val(b,'titletextinsetY')),fontHeight(font,20),css(val(b,'titlebarfgcolor_override')),frame[2],'left',font)
+}
+function itemImage(style,weapon,x,y,w,sample=null){
+ const iw=px(val(style,'model_wide')),ih=px(val(style,'model_tall'));
+ const dx=val(style,'model_center_x')==='1'?(w-iw)/2:px(val(style,'model_xpos'));
+ const rect=[x+dx,y+px(val(style,'model_ypos')),iw,ih];
+ if(sample){const img=sampleImage(sample,art[weapon]);if(img)ctx.drawImage(img,...rect)}else sprite(weapon,rect)
+}
+function drawStockPage(cleanView){
+ const page=stockPages[scene],isScore=scene==='Scoreboard',isPicker=scene==='Loadout';
+ if(isScore)drawGame(true);
+ else if(hasControl(page[0])&&decorationVisible(page[0]))box(0,0,W,H,css(val(info(page[0]),'bgcolor_override')));
+ else matchBackdrop();
+ if(!hasControl(page[0]))return;
+ const root=info(page[0]),rootRect=isScore?localRect(root):stockParent(page[0]);
+ const cream=css('TanLight'),effects=[],captionHits=[];
+ const frame=isScore?rootRect:stockParent(loadoutFooter),titleRect=[frame[0],frame[1],frame[2],rootRect[1]-frame[1]];
+ const frameRoot=isScore?null:findBlock(tree(characterFile),'character_info');
+ const paint=page.map((l,i)=>({l,i}));
+ if(isScore){const move=(id,target,after=false)=>{const index=paint.findIndex(v=>v.l[2]===id);if(index<0)return;const [layer]=paint.splice(index,1);const at=paint.findIndex(v=>v.l[2]===target);paint.splice(Math.max(0,at+(after?1:0)),0,layer)};move('ShadedBar','MainBG');move('ServerTimeLeftInsetBG','TimerBG',true)}
+ if(isPicker){const focus=classButtonOrder.findIndex(([who])=>who===classFocusRole()),first=paint.findIndex(v=>v.l[3]==='classButton');
+  const sorted=paint.slice(first,first+9).map((v,i)=>({...v,d:Math.abs(i-focus)})).sort((a,b)=>b.d-a.d);paint.splice(first,9,...sorted)
+ }
+ paint.forEach(({l,i})=>{
+  if(!hasControl(l)||effectivePreviewHidden(l))return;
+  if(l[3]==='presetButton'&&effectivePreviewHidden(stockPages.Equipment.find(v=>v[3]==='presets')))return;
+  const b=info(l),kind=l[3],g=(k,d)=>val(b,k,d);
+  if(kind==='emblem'&&!decorationVisible(l))return;
+  if(!['slotStyle','itemStyle','card','stat','presetButton'].includes(kind)&&!visibleControl(b))return;
+  if(kind==='stat'&&!statNodes(l[2]).some(visibleControl))return;
+  const parent=stockParent(l);
+  let [x,y,w,h]=localRect(b,parent);
+  const sample=typeof l[4]==='function'?l[4]():l[4];
+  switch(kind){
+   case 'frame':{
+    [x,y,w,h]=rootRect;break
+   }
+   case 'background':{
+    [x,y,w,h]=rootRect;if(decorationVisible(l))box(x,y,w,h,css(g('bgcolor_override')));
+    if(!isScore&&val(frameRoot,'settitlebarvisible')!=='0')box(...titleRect,css(val(frameRoot,'titlebarbgcolor_override')));
+    const carat=findBlock(tree(l[1]),'CaratLabel');
+    if(visibleControl(carat))hudLabel(carat,val(carat,'labelText'),localRect(carat,rootRect));
+    break
+   }
+   case 'title':[x,y,w,h]=titleRect;drawTitle(titleRect);return;
+   case 'sheet':{
+    const tabs=paintCharacterTabs(frame),rect=unionBox(tabs.map(({rect:[x,y,w,h]})=>({x,y,w,h})));[x,y,w,h]=[rect.x,rect.y,rect.w,rect.h];break
+   }
+   case 'tabStyle':return;
+   case 'chrome': {
+    const header=l[2]==='BackgroundHeader';
+    if(header){
+     // The child content panel covers the part of the stock header below the title.
+     ctx.save();ctx.beginPath();ctx.rect(...titleRect);ctx.clip();panelImage(b,[x,y,w,h]);ctx.restore();
+      const endY=Math.min(y+h,titleRect[1]+titleRect[3]);y=Math.max(y,titleRect[1]);h=endY-y
+    }else panelImage(b,[x,y,w,h]);
+    break
+   }
+   case 'panel':
+    if(g('paintbackground','1')!=='0'&&g('bgcolor_override'))box(x,y,w,h,css(g('bgcolor_override')));
+    if(g('paintborder','1')!=='0')drawBorder(g('border'),[x,y,w,h]);
+    break;
+   case 'fill':box(x,y,w,h,css(g('fillcolor')));break;
+   case 'image':case 'emblem':panelImage(b,[x,y,w,h]);break;
+   case 'prompt':
+    y=parent[1]+px(val(root,'selectlabely_default'));
+    hudLabel(b,stockText(g('labelText'),sample),[x,y,w,h],cream);break;
+   case 'label':{
+    const shadow=findBlock(tree(l[1]),l[2]+'Dropshadow');
+    if(visibleControl(shadow))hudLabel(shadow,sample,localRect(shadow,parent));
+    const caption=stockText(g('labelText',sample),sample).replace(/%loadoutclass%/gi,db.names[role]);
+    hudLabel(b,caption,[x,y,w,h],cream);break
+   }
+   case 'button':case 'toggle':drawButton(b,[x,y,w,h],sample);break;
+   case 'search':box(x,y,w,h,css(g('bgcolor_override')));break;
+   case 'model':portrait(sampleImage(l,art[classPortraitKey(role)]),x,y,w,h);break;
+   case 'classes':return;
+   case 'classButton': {
+    const n=l[6],j=classButtonOrder.findIndex(([who])=>who===n),focus=classButtonOrder.findIndex(([who])=>who===classFocusRole());
+    const v=k=>px(val(root,k)),gap=v('class_xdelta'),cw=v('class_wide_min'),ch=v('class_tall_min');
+    const zoom=classTileZoom(Math.abs(j-focus)*(cw+gap),root);
+    w=cw+(v('class_wide_max')-cw)*zoom;h=ch+(v('class_tall_max')-ch)*zoom;
+    x=parent[0]+(parent[2]-(9*cw+8*gap))/2+j*(cw+gap)+(cw-w)/2;y=parent[1]+v('class_ypos')+(ch-h)/2;
+    [x,y,w,h]=previewRect(l,[x,y,w,h]);sprite(n===classFocusRole()?classActiveMaterial(l,b):materialKey(g('inactiveimage')),[x,y,w,h]);break
+   }
+   case 'shortcut': {
+    sprite(materialKey(g(tab===scene&&sel===i?'activeimage':'inactiveimage')),[x,y,w,h]);
+    const label=findBlock(tree(classPickerFile),l[2].replace('Button','Label'));
+    if(visibleControl(label)){
+     const lw=px(val(label,'wide'));
+     const rect=[x+(w-lw)/2+px(val(label,'xpos')),y+h+px(val(label,'ypos')),lw,px(val(label,'tall'))];
+     hudLabel(label,stockText(val(label,'labelText'),sample),rect);if(!cleanView)captionHits.push([i,rect])
+    }
+    break
+   }
+   case 'slots':return;
+   case 'card': {
+    const k=l[6],row=k%4,weapon=k<4&&weaponsByClass[role][row];if(k<4&&!weapon)return;
+    const g=k=>val(root,k),style=b;
+    w=px(val(style,'wide'));h=px(val(style,'tall'));
+    x=parent[0]+parent[2]/2+px(g(k<4?'item_xpos_offcenter_a':'item_xpos_offcenter_b'));y=parent[1]+px(g('item_ypos'))+row*px(g('item_ydelta'));
+    [x,y,w,h]=previewRect(l,[x,y,w,h]);if(val(style,'paintborder')!=='0')drawInventoryBorder([x,y,w,h]);
+    box(x,y,w,h,css(val(style,'bgcolor_override'),'#52463d'));
+    const sampleOverride=equipmentDesignPreview&&S.stockSamples?.[sampleId(l)];
+    if(weapon||sampleOverride)itemImage(style,weapon,x,y,w,l);
+    const font=inventoryCaptionFont(style),size=fontHeight(font,11),caption=weapon?preview.inventory?.[weapon]?.name||sampleName(k):sampleName(k);
+    if(val(style,'model_only')!=='1')text(caption,x+w/2,weapon||sampleOverride?y+px(val(style,'text_ypos'))+size/2:y+h/2,size,weapon?cream:css(val(style,'noitem_textcolor')),w,'center',font);break
+   }
+   case 'items': {
+    const style=findBlock(b,'modelpanels_selection_kv'),cw=px(val(style,'wide')),ch=px(val(style,'tall'));
+    const dx=cw+px(g('item_backpack_xdelta')),dy=ch+px(g('item_backpack_ydelta'));
+    const samples=[weaponsByClass[role][0],...sampleAlternates[role]],columns=6;
+    w=(Math.min(samples.length,columns)-1)*dx+cw;h=Math.floor((samples.length-1)/columns)*dy+ch;
+    x=parent[0]+parent[2]/2+px(g('item_backpack_offcenter_x'));y=parent[1]+px(g('item_ypos'));
+    samples.forEach((weapon,j)=>{
+     const a=x+j%columns*dx,c=y+Math.floor(j/columns)*dy;
+     if(val(style,'paintborder','1')!=='0')drawInventoryBorder([a,c,cw,ch]);
+     itemImage(style,weapon,a,c,cw);
+     if(!j){
+      const label=findBlock(tree(UI+'econ/itemmodelpanel.res'),'equippedlabel');
+      if(visibleControl(label)){
+       const rect=[a+px(val(style,'inset_eq_x')),c+px(val(style,'inset_eq_y')),px(val(label,'wide')),px(val(label,'tall'))];
+       box(...rect,css(val(label,'bgcolor_override')));
+       hudLabel(label,stockText(val(label,'labelText'),'Equipped'),rect)
+      }
+     }
+    });break
+   }
+   case 'presets':[x,y,w,h]=presetStripRect();break;
+   case 'presetButton':{
+    const strip=stockPages.Equipment.find(v=>v[3]==='presets');
+    if(!hasControl(strip)||!visibleControl(info(strip)))return;
+    [x,y,w,h]=presetButtonRect(l);
+    const loaded=l[6]===presetPreview,fg=css(loaded?'Econ.Button.PresetDefaultColorFg':'Button.TextColor');
+    box(x,y,w,h,css(loaded?'Econ.Button.PresetDefaultColorBg':'Button.BgColor'));
+    hudLabel(b,sample,[x,y,w,h],fg);break
+   }
+   case 'statistics':h=Math.min(h,50);break;
+   case 'stat': {
+    const id=l[2],nodes=statNodes(id),rect=statRect(id);
+    ctx.save();ctx.beginPath();ctx.rect(...rootRect);ctx.clip();ctx.beginPath();ctx.rect(...parent);ctx.clip();
+    for(const [j,node] of nodes.entries())if(visibleControl(node))hudLabel(node,j?sample:stockText(val(node,'labelText'),l[0]),localRect(node,parent));ctx.restore();
+    [x,y,w,h]=rect; // stock labels overlap vertically; target the actual centered row text
+    if(h>12){y+=(h-10)/2;h=10}
+    break
+   }
+   case 'players': {
+    const blue=l[2].startsWith('Blue'),own=blue===(team==='BLU');
+    const unit=k=>Math.max(0,px(val(root,k))),row=px(g('linespacing')),gap=px(g('linegap'));
+    const widths=scoreColumns.flatMap(([k])=>k==='nemesis_width'?[unit(k),unit(k)]:[unit(k)]);
+    const [medal,avatar,space,streak,streakIcon,dom,nem,points,cls,ping]=widths;
+    const nameWidth=Math.max(0,w-widths.reduce((a,b)=>a+b,0)-space-10);
+    const cols=[['medal',medal],['avatar',avatar],['spacer',space],['name',nameWidth],['killstreak',streak],['killstreak_icon',streakIcon],['domination',dom],['nemesis',nem],['score',points],['class',cls],['ping',ping]];
+    const font='ScoreboardSmall',size=fontHeight(font,10),fg=css(blue?'TeamBlue':'TeamRed');
+    for(let j=-1;j<teamSize;j++){
+     const cy=y+row/2+(j+1)*row+(j>=0?gap:0);
+     if(cy+row/2>y+h)break;
+     const n=1+(role-1+j+9)%9,color=j<0?cream:fg;
+     let tx=x+5;
+     for(const [key,cw] of cols){
+      if(cw>0){
+       const end=tx+cw,labels={name:'Name',score:'Score',ping:'Ping'},values={name:db.names[n],score:String(35-j*3),ping:String(25+j*4),killstreak:j%3===0?'3':'',killstreak_icon:j%3===0?'◆':'',domination:j%4===0?'D':'',nemesis:j%5===0?'N':''};
+       if(key==='class'&&j>=0&&own){const d=Math.min(cw,row);sprite('hud/leaderboard_class_'+className(n),[end-d,cy-d/2,d,d])}
+       else if(key==='avatar'&&j>=0){box(tx+2,cy-Math.min(row,cw)/2,Math.max(1,Math.min(row,cw)-2),Math.min(row,cw),'#6b6158')}
+       else if(key==='medal'&&j===0)text('◆',tx+cw/2,cy,size,cream,cw,'center',font);
+       else if(j<0?labels[key]:values[key])text(j<0?labels[key]:values[key],key==='name'?tx:end,cy,size,color,cw,key==='name'?'left':'right',font)
+      }
+      tx+=cw
+     }
+    }
+    break
+   }
+   case 'slotStyle':case 'itemStyle':case 'promptPosition':return
+  }
+  if(!cleanView&&w>0&&h>0)effects.push([scene,i,x,y,w,h,tab===scene&&sel===i])
+ });
+ if(!isPicker&&!isScore&&scene!=='Equipment')drawTitle(titleRect);
+ if(isScore){
+  const image=findBlock(tree(score),'ClassImage');
+  if(image)sprite(classImage(role,team==='RED'?'red':'blue'),localRect(image,rootRect))
+ }
+ effects.forEach(args=>hit(...args));
+ for(const [i,rect] of captionHits){const h=hits.find(v=>v.kind===scene&&v.i===i);if(h)h.caption=rect}
+}
+
+
+
+// Source and chat scheme editors preserve #base and target the owning resource.
+const sourceSchemeFile='resource/sourcescheme.res',sourceSchemeBaseFile='resource/sourceschemebase.res',chatSchemeFile='resource/chatscheme.res';
+const editorSchemes=[[SCHEME,'Client HUD'],[sourceSchemeFile,'Source / menus'],[sourceSchemeBaseFile,'Source base'],[chatSchemeFile,'Chat']];
+let activeEditorScheme=SCHEME,extendedFontRow='',extendedFontVariant='',minmodeSample=false,minmodeControl='health';
+function schemeChooser(){
+ left.append(field('Scheme',select(editorSchemes,activeEditorScheme,v=>{activeEditorScheme=v;filter='';extendedFontRow='';extendedFontVariant='';render()})));
+}
+function schemeResourceChain(f){
+ // SourceScheme inherits its stock base; show the owners rather than flattening it.
+ return f===sourceSchemeFile&&tree(f).entries.some(n=>n.type==='base'&&n.path.toLowerCase()==='sourceschemebase.res')?[sourceSchemeBaseFile,f]:[f]
+}
+function nativeSchemePairs(f){
+ const rows=new Map();
+ for(const file of schemeResourceChain(f)){
+  for(const group of ['Colors','BaseSettings']){
+   const b=findBlock(tree(file),group);
+   for(const e of b?.entries||[]){
+    if(e.type==='pair'&&windowsSchemePairs(b,e.key).at(-1)===e)rows.set(group+'/'+e.key.toLowerCase(),{file,group,block:b,key:e.key,value:e.value})
+   }
+  }
+ }
+ return [...rows.values()]
+}
+function schemeRgba(f,v,rows=nativeSchemePairs(f)){
+ for(let i=0;i<12;i++){
+  const a=String(v).trim();
+  if(/^\d+\s+\d+\s+\d+(?:\s+\d+)?$/.test(a)){
+   const vals=a.split(/\s+/).map(Number);if(vals.some(n=>n>255))return null;
+   return [...vals.slice(0,3),vals[3]??255]
+  }
+  const r=rows.find(p=>p.group==='Colors'&&p.key.toLowerCase()===a.toLowerCase())||rows.find(p=>p.key.toLowerCase()===a.toLowerCase());
+  if(!r)return null;v=r.value
+ }
+ return null
+}
+function replaceSchemeColor(f,group,key,rgba){
+ if(!editorSchemes.some(([p])=>p===f)||!['Colors','BaseSettings'].includes(group)||!Array.isArray(rgba)||rgba.length!==4||!rgba.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Invalid scheme color.');
+ const b=findBlock(tree(f),group);
+ if(!b||!windowsSchemePairs(b,key).length)throw Error('Missing native scheme setting.');
+ writeSchemePair(f,b,key,rgba.join(' '))
+}
+function extendedSchemePalette(){
+ if(activeEditorScheme===SCHEME)return false;
+ const f=activeEditorScheme,rows=nativeSchemePairs(f),colors=rows.map(r=>({...r,rgba:schemeRgba(f,r.value,rows)})).filter(r=>r.rgba);
+ const label=editorSchemes.find(([p])=>p===f)[1];
+ right.append(el('h2',label+' colors'),fileLabel(f),hint('Colors and aliases are native. Editing an alias replaces that setting with a literal; inherited entries are edited in their named base file. Other consumers of that base may also change.'),btn('Inspect scheme resource',()=>openRes(f,'Colors'),'wide'),btn('Revert selected scheme file',()=>resetResource(f),'wide'));
+ if(f===sourceSchemeFile&&schemeResourceChain(f).length>1)right.append(btn('Inspect inherited Source base',()=>openRes(sourceSchemeBaseFile,'Colors'),'wide'));
+ const find=input('',()=>{});find.placeholder='Search '+colors.length+' colors';find.value=filter;
+ const fieldset=el('div',null,'fields');
+ const fill=()=>{
+  fieldset.replaceChildren();
+  for(const r of colors.filter(o=>(o.key+' '+o.group+' '+o.value).toLowerCase().includes(filter.toLowerCase()))){
+   const hex='#'+r.rgba.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join(''),a=r.rgba[3];
+   const set=(color,alpha)=>change(()=>replaceSchemeColor(r.file,r.group,r.key,[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).concat(alpha)));
+   const n=input(hex,x=>set(x,a),'color'),alpha=input(a,x=>set(hex,x),'number',0,255);
+   n.setAttribute('aria-label',r.key+' color');alpha.setAttribute('aria-label',r.key+' alpha');
+   const control=field(r.key+(r.file!==f?' (base)':''),add(el('span',null,'pick'),n,alpha));
+   control.title=r.file+' / '+r.group+' / '+r.value;fieldset.append(control)
+  }
+ };
+ find.oninput=()=>{filter=find.value;fill()};fill();detail.append(find,fieldset);
+ return true
+}
+function windowsSchemeBlock(b){
+ const c=String(b.condition||'').trim();if(!c)return true;
+ const m=c.match(/^\[(!?)\$(WIN32|WINDOWS|X360|PS3|LINUX|OSX|POSIX)\]$/i);if(!m)return false;
+ const win=['WIN32','WINDOWS'].includes(m[2].toUpperCase());return m[1]?!win:win
+}
+const windowsSchemePairs=(b,k)=>b?.entries.filter(e=>e.type==='pair'&&e.key.toLowerCase()===k.toLowerCase()&&windowsSchemeBlock(e))||[];
+function writeSchemePair(f,b,k,v){
+ v=String(v);if(!clean(k)||!clean(v,512))throw Error('Use a single value without quotes or backslashes.');
+ const t=file(f),e=windowsSchemePairs(b,k).at(-1);
+ const a=e?t.slice(0,e.start)+'"'+v+'"'+t.slice(e.end):t.slice(0,b.close)+'\n\t\t"'+k+'"\t"'+v+'"\t[$WIN32]\n\t'+t.slice(b.close);
+ parseKv(a);S.files[f]=a
+}
+function nativeSchemeFonts(f){
+ const rows=new Map();
+ for(const file of schemeResourceChain(f)){
+  const fonts=findBlock(tree(file),'Fonts');
+  for(const g of childBlocks(fonts).filter(windowsSchemeBlock)){
+   for(const b of childBlocks(g).filter(windowsSchemeBlock)){
+    const id=g.name+'/'+b.name,key=id.toLowerCase();
+    rows.set(key,{id,file,group:g.name,variant:b.name,b,condition:b.condition||g.condition||'',base:rows.get(key)||null})
+   }
+  }
+ }
+ return [...rows.values()]
+}
+function nativeFontValue(row,key){
+ const v=windowsSchemePairs(row?.b,key).at(-1)?.value??'';
+ return v!==''?v:row?.base?nativeFontValue(row.base,key):''
+}
+function extendedSchemeTypography(){
+ if(activeEditorScheme===SCHEME)return false;
+ const f=activeEditorScheme,rows=nativeSchemeFonts(f),groups=[...new Set(rows.map(r=>r.group))];
+ right.append(el('h2',editorSchemes.find(([p])=>p===f)[1]+' typography'),fileLabel(f),btn('Inspect all raw font variants',()=>openRes(f,'Fonts'),'wide'),hint('Native Windows variants and inherited entries. Platform-specific edit targets preserve other conditional alternatives; shared unconditional fields still affect all platforms. Client HUD supports custom font import; these schemes use installed or registered families.'));
+ if(!groups.length){detail.append(hint('No Windows font entries in this resource.'));return true}
+ const group=groups.includes(extendedFontRow)?extendedFontRow:groups[0],choices=rows.filter(r=>r.group===group),entry=choices.find(r=>r.variant===extendedFontVariant)||choices[0];
+ const q=input('',()=>{});q.placeholder='Search fonts';
+ const listEl=el('div',null,'list');
+ const show=()=>{listEl.replaceChildren();for(const name of groups.filter(o=>o.toLowerCase().includes(q.value.toLowerCase())))listEl.append(btn(name,()=>{extendedFontRow=name;extendedFontVariant='';render()},name===group?'active':''))};
+ q.oninput=show;show();left.append(title('Font styles'),q,listEl);
+ right.append(field('Resolution variant',select(choices.map(r=>[r.variant,r.variant+(nativeFontValue(r,'yres')?' · '+nativeFontValue(r,'yres'):'')+(r.file!==f?' (base)':'')]),entry.variant,v=>{extendedFontRow=group;extendedFontVariant=v;render()})),fileLabel(entry.file+' / '+entry.id));
+ const keys=['name','tall','weight','antialias','outline','dropshadow','blur','additive'];
+ for(const key of keys){
+  const v=nativeFontValue(entry,key);
+  const c=input(v,x=>change(()=>writeSchemePair(entry.file,entry.b,key,x)));
+  right.append(field(key==='name'?'Family':key,c))
+ }
+ right.append(btn('Inspect this font group',()=>openRes(entry.file,entry.group),'wide'));
+ const preview=el('div',f===chatSchemeFile?'Scout: Incoming! · Medic: Charge ready':'Community servers · Settings · Console','fontdemo');
+ preview.style.fontFamily=(nativeFontValue(entry,'name')||'Arial')+', sans-serif';
+ preview.style.fontSize=clamp(px(nativeFontValue(entry,'tall'))*1.6||20,15,68)+'px';
+ preview.style.fontWeight=String(px(nativeFontValue(entry,'weight'))||400);
+ detail.append(el('h2',group),preview,hint('Sample typography; actual engine fonts and resolution rules are evaluated in TF2.'));
+ return true
+}
+
+// Geometry presets write the game's existing position keys, not editor-only state.
+const layoutPresets=['Default','Centered','Classic'];
+const hudLayoutTargets=[[pfile,'HudPlayerHealth'],[LAY,'HudWeaponAmmo']];
+function layoutPresetValues(name,minimal=false){
+ const key=String(name).toLowerCase();
+ if(key==='default')return hudLayoutTargets.map(([f,id])=>{
+  const b=findBlock(parseKv(db.files[f]),id),suffix=minimal?'_minmode':'';
+  return ['xpos','ypos'].map(k=>val(b,k+suffix,val(b,k)))
+ });
+ if(key==='centered')return minimal?[['c-200','r88'],['c+48','r36']]:[['c-220','r115'],['c+50','r55']];
+ if(key==='classic')return minimal?[['c-165','c+30'],['c+32','c+70']]:[['c-178','c+30'],['c+34','c+64']];
+ throw Error('Unknown HUD layout preset.')
+}
+function applyHudLayoutPreset(name,minimal=false){
+ const values=layoutPresetValues(name,minimal),suffix=minimal?'_minmode':'';
+ hudLayoutTargets.forEach(([f,id],i)=>{
+  const b=findBlock(tree(f),id);
+  if(!b)throw Error('Missing native HUD panel '+id);
+  patch(f,b,{['xpos'+suffix]:values[i][0],['ypos'+suffix]:values[i][1]})
+ })
+}
+function nativeMinmodeRows(kind){
+ const files=kind==='ammo'?[LAY,afile]:kind==='main'?[LAY]:kind==='class'?[UI+'hudplayerclass.res']:kind==='match'?[UI+'hudmatchstatus.res',UI+'hudobjectivekothtimepanel.res']:kind==='meter'?Object.keys(db.files).filter(f=>/^resource\/ui\/(?:huditemeffectmeter.*|hudmediccharge|huddemomanpipes|huddemomancharge|hudbowcharge)\.res$/.test(f)):[pfile];
+ return files.flatMap(f=>blocks(tree(f)).filter(({b})=>(kind!=='ammo'||f!==LAY||b.name==='HudWeaponAmmo')&&b.entries.some(e=>e.type==='pair'&&/_minmode$/i.test(e.key)&&pcs(b,e.key).includes(e))).map(({b})=>({f,b,keys:[...new Set(b.entries.filter(e=>e.type==='pair'&&/_minmode$/i.test(e.key)&&pcs(b,e.key).includes(e)).map(e=>e.key))]})))
+}
+function hudLayoutRects(minimal=false){
+ const get=(b,k,d='')=>val(b,k+(minimal?'_minmode':''),val(b,k,d));
+ const rect=(b,parent=[0,0,W,H])=>{const [x,y,w,h]=parent,bw=num(get(b,'wide','100'),w),bh=num(get(b,'tall','30'),h);return [x+num(get(b,'xpos','0'),w,bw),y+num(get(b,'ypos','0'),h,bh),bw,bh]};
+ const parent=rect(findBlock(tree(LAY),'HudPlayerStatus')),hp=rect(findBlock(tree(pfile),'HudPlayerHealth'),parent),ammo=rect(findBlock(tree(LAY),'HudWeaponAmmo'));
+ return [rect(findBlock(tree(pfile),'PlayerStatusHealthValue'),hp),rect(findBlock(tree(afile),'AmmoInClip'),ammo)]
+}
+function addNativeLayoutModeButtons(){
+ const entries=[['NORMAL HUD','cl_hud_minmode 0'],['MINIMAL HUD','cl_hud_minmode 1']];
+ const missing=entries.filter(([,cmd])=>!S.buttons.some(b=>buttonPageOf(b)==='Menu'&&b.action===custom&&b.cmd.trim()===cmd));
+ if(S.buttons.length+missing.length>32)throw Error('Remove a custom button before adding these options.');
+ const occupied=S.buttons.filter(b=>buttonPageOf(b)==='Menu'&&b.show);
+ for(const [label,cmd] of missing){let y=388;while(y>=48&&occupied.some(b=>b.x<54&&b.x+b.w>-54&&b.y<y+24&&b.y+b.h>y))y-=28;
+  if(y<48)throw Error('Make room on the Main Menu before adding mode buttons.');
+  const b={...newButton(custom,-54,y),label,cmd,scene:'Menu'};S.buttons.push(b);occupied.push(b)
+ }
+}
+function layoutPresetPanel(){
+ const section=el('div',null,'fields');
+ section.append(title('Native health / ammo layouts'),hint('Presets change health and ammo geometry only; styling, warning effects and live values stay intact. Classic places the numbers nearer the center. Minimal mode uses native cl_hud_minmode keys; it is a separate in-game cvar.'));
+ section.append(field('Edit layout mode',select([['normal','Normal'],['minimal','Minimal (cl_hud_minmode)']],minmodeSample?'minimal':'normal',v=>{minmodeSample=v==='minimal';render()})));
+ section.append(row(...layoutPresets.map(name=>btn(name,()=>change(()=>applyHudLayoutPreset(name,minmodeSample),(minmodeSample?'Minimal ':'')+name+' HUD geometry applied.')))));
+ section.append(btn('Add Normal / Minimal mode buttons to Main Menu',()=>change(addNativeLayoutModeButtons,'Native mode buttons added; move or remove them on the Main Menu.')),hint('Optional native commands cl_hud_minmode 0/1; use Reload HUD if needed. No first-run script or game configuration overwrite.'));
+ const sample=el('div');sample.setAttribute('aria-label',(minmodeSample?'Minimal':'Normal')+' health and ammo schematic');sample.style.position='relative';sample.style.aspectRatio=String(W/H);sample.style.background='#252d35';sample.style.borderRadius='4px';sample.style.overflow='hidden';sample.style.maxWidth='320px';
+ hudLayoutRects(minmodeSample).forEach(([x,y,w,h],i)=>{
+  const mark=el('span',i?'6 / 32':'125');mark.style.position='absolute';mark.style.left=(x/W*100)+'%';mark.style.top=(y/H*100)+'%';mark.style.width=(w/W*100)+'%';mark.style.height=Math.max(h/H*100,5)+'%';mark.style.color='#fff';mark.style.fontSize='10px';mark.style.textAlign='center';mark.style.background=i?'#655b45':'#6d403c';sample.append(mark)
+ });
+ section.append(sample,hint('Small diagram previews the selected mode positions; the main canvas remains the normal-mode HUD.'));
+ if(minmodeSample){
+  section.append(field('Minimal fields',select([['health','Health'],['ammo','Ammo'],['main','Main HUD layout'],['class','Class portrait'],['match','Match and objective'],['meter','Weapon and class meters']],minmodeControl,v=>{minmodeControl=v;render()})));
+  const entries=nativeMinmodeRows(minmodeControl);
+  for(const {f,b,keys} of entries){
+   const group=el('details');group.append(el('summary',b.name),fileLabel(f),props(f,b,keys));
+   section.append(group)
+  }
+ }
+ detail.append(section)
+}
+
+// Native Screens: select an installed resource, then edit individual existing VGUI value tokens.
+const visualGroups=[
+ ['Inventory & equipment',/^(econ\/(backpack|itemmodelpanel|itemselection|itemcriteria|inspection|paintkit)|backpack|charinfoarmory|iteminspection)/],
+ ['Crafting, trade & store',/^(crafting|econ\/(store\/|collectioncrafting|trading|craft|confirmapply|dynamicrecipe|recipe|itempickup)|store|armory)/],
+ ['Team, class & character',/^(teammenu|classselection|classmenu|hudarenateammenu)/],
+ ['Build, disguise & taunt',/^(build_menu\/hudmenu|destroy_menu\/hudmenu|disguise_menu\/hudmenu|hudmenutauntselection)/],
+ ['Matchmaking, friends & party',/^(mainmenuoverride|matchmaking|dashboardparty|steamfriend|ingamequeuestatus|party|lobby|casualwelcome)/],
+ ['Alerts & confirmations',/^(hudalert|.*notification|econ\/confirmdialog|confirmabandon|messageboxdialog|genericconfirm|confirmquit)/],
+ ['Stats, ranks & options',/^(statsummary|casualrankpanel|pvprankpanel|pvpcasualrankpanel|tfadvancedoptionsdialog|statpanel_base)/],
+ ['Loading, map info & MOTD',/^(loadingdialog|intromenu|mapinfomenu|textwindow)/],
+ ['Target ID, chat & buildings',/^(targetid|hud_obj_|basechat|chatfilters|chatpopup|huddamageaccount|hudhealthaccount|disguisestatus|buildingstatus)/],
+ ['Match status, spectating & results',/^(hudmatch|spectator|freezepanel|winpanel|respawn|hudtournament|hudstopwatch|selectplayerdialog_duel)/],
+ ['Objectives, Arena & PASS Time',/^(hudobjective|objective|hudbosshealth|controlpoint|hudaren|hudpasstime|robotdestruction|tfhudrobotdestr|flagstatus|flagcallout|huditemeffectmeter_kartcharge)/],
+ ['MvM, upgrades & training',/^(mvm|hudmannvsmachine|hudupgrade|.*wavestatus|revivedialog|training|hudtraining)/]
+];
+const vrCatalogCache=new WeakMap();
+const visualPretty={
+ 'mainmenuoverride':'Main menu',
+ 'econ/backpackpanel':'Backpack', 'classselection':'Class selection','teammenu':'Team selection','hudarenateammenu':'Arena team selection','hudmenutauntselection':'Taunt selection','build_menu/hudmenuengybuild':'Engineer build menu','destroy_menu/hudmenuengydestroy':'Engineer destroy menu','disguise_menu/hudmenuspydisguise':'Spy disguise menu','statsummary':'Stats summary','loadingdialog':'Loading dialog','econ/store/v2/storepanel':'Mann Co. Store','targetid':'Target ID','freezepanel_basic':'Freeze cam','hudmatchstatus':'Match status','hudmatchsummary':'Post-match summary','matchmakingdashboardplaylist':'Matchmaking playlist','matchmakingdashboardcasualcriteria':'Casual map selection','hudobjectiveplayerdestruction':'Player Destruction','hudobjectiverobotdestruction':'Robot Destruction','hudbosshealth':'Boss health','hudpasstimeballstatus':'PASS Time ball status','hudupgradepanel':'MvM upgrades','wavestatuspanel':'MvM wave status','spectator':'Spectator panel','tfadvancedoptionsdialog':'Advanced options','econ/inspectionpanel':'Item inspection','hudobjectiveflagpanel':'CTF flags','econ/collectioncraftingdialog':'Trade-up','steamfriendpanel':'Friends','dashboardpartymember':'Party member'
+};
+function visualResourceCatalog(files){
+ if(files&&vrCatalogCache.has(files))return vrCatalogCache.get(files);
+ const entries=[];
+ for(const file of Object.keys(files||{})){
+  if(!file.startsWith('resource/')||!file.endsWith('.res'))continue;
+  const stem=file.replace(/^resource\/(?:ui\/)?/,'').slice(0,-4),controller=/(?:_sc|_360)(?:$|\/)/.test(stem),normal=stem.replace(/_(?:sc|360)(?=\/|$)/g,'');
+  const group=visualGroups.find(([,test])=>test.test(normal));if(!group&&!file.startsWith('resource/ui/'))continue;
+  entries.push({file,group:controller?'Controller variants':group?.[0]||'Other native UI',label:(visualPretty[normal]||normal)+(controller?(stem.includes('_360')?' (Xbox 360)':' (controller)'):'')})
+ }
+ entries.sort((a,b)=>a.label.localeCompare(b.label)||a.file.localeCompare(b.file));if(files)vrCatalogCache.set(files,entries);return entries
+}
+const visualGeomKeys=/^(xpos|ypos|zpos|wide|tall)$/i,visualBoolean=/^(visible|enabled|paintbackground|paintborder|scaleimage|tileimage|wrap|centerwrap|proportional)$/i;
+const visualFieldBase=k=>k.replace(/_(minmode|lodef)$/i,'');
+const visualEditable=k=>(k=visualFieldBase(k),visualGeomKeys.test(k)||visualBoolean.test(k)||vrSoundField(k)||/^(labeltext|label|text|font|delta_item_font(?:_big)?|(?:positive|negative)color|text_[xy]|delta_item_(?:x|start_y|end_y)|textalignment|textinset[xy]|image|icon|teambg_[23]|border|border_(default|armed|depressed)|[a-z0-9_]*(?:fgcolor|bgcolor|drawcolor|textcolor)(?:_override)?|alpha)$/i.test(k));
+function visualResourceModel(text){
+ const controls=[];
+ function visit(node,prefix='',names=[],parent=null,inherited=[]){
+  node.entries.forEach((b,i)=>{
+   if(b.type!=='block')return;
+   const id=prefix?prefix+'.'+i:String(i),path=[...names,b.name],guards=[...inherited,...(b.condition?[b.condition]:[])];
+   const pairs=b.entries.map((p,index)=>({...p,index})).filter(p=>p.type==='pair');
+   const fields=pairs.filter(p=>visualEditable(p.key));
+   const controlType=pairs.find(p=>p.key.toLowerCase()==='controlname')?.value;
+   const isControl=fields.length>0;
+   if(isControl)controls.push({id,path,name:b.name,controlType:controlType||'Resource block',fields,guards,parent,node:b});
+   visit(b,id,path,isControl?id:parent,guards);
+  })
+ }
+ visit(parseKv(text));return controls;
+}
+function visualResourcePatch(text,blockId,fieldIndex,value){
+ const block=visualResourceModel(text).find(b=>b.id===blockId),f=block?.fields.find(p=>p.index===fieldIndex);
+ if(!f)throw Error('Pick an editable native field.');
+ if(typeof value!=='string'||value.length>512||/[\x00-\x1f\x7f]/.test(value))throw Error('Use a single-line native value (up to 512 characters).');
+ if(visualBoolean.test(visualFieldBase(f.key))&&!/^[01]$/.test(value))throw Error('Use 0 or 1 for this switch.');
+ if(vrSoundField(f.key)&&value&&!/^[a-zA-Z0-9_/-]+\.(?:wav|mp3)$/i.test(value))throw Error('Use a relative sound file path or leave blank.');
+ if(/^alpha$/i.test(f.key)&&(!/^\d{1,3}$/.test(value)||+value>255))throw Error('Alpha must be 0–255.');
+ if(visualGeomKeys.test(visualFieldBase(f.key))&&!/^[-+a-zA-Z0-9. ]{1,48}$/.test(value))throw Error('Use a native VGUI coordinate or dimension.');
+ if(value===f.value)return text;
+ if(!Number.isInteger(f.start)||!Number.isInteger(f.end))throw Error('Missing native token offsets.');
+ const changed=text.slice(0,f.start)+'"'+value.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"'+text.slice(f.end);
+ parseKv(changed);return changed;
+}
+
+const vrTextureId=/^studio_visual\/img_[0-9a-f]{16}$/;
+const vrMaterialField=k=>/^(?:image|teambg_[23])$/i.test(visualFieldBase(k)); // "icon" may be an engine registry identifier, not a texture path.
+function visualTextureId(value){
+ const normalized=String(value).toLowerCase().replaceAll('\\','/').replace(/^\.\.\/vgui\//,'').replace(/\.vmt$/,'');
+ return vrTextureId.test(normalized)?normalized:null
+}
+function visualTextureRefs(files){
+ const refs=new Set();
+ for(const [path,source] of Object.entries(files||{})){
+  if(typeof source!=='string'||!path.endsWith('.res')||!(/studio_visual/i.test(source)))continue;
+  const walk=node=>{for(const entry of node.entries){
+   if(entry.type==='block')walk(entry);
+   else if(entry.type==='pair'){
+    const id=visualTextureId(entry.value);
+    if(id)refs.add(id)
+   }
+  }};
+  walk(parseKv(source));
+ }
+ return refs
+}
+function visualUploadSources(){return Object.values(S.visualUploads||{})}
+function checkVisualUploads(p){
+ if(!Object.hasOwn(p,'visualUploads'))p.visualUploads={};
+ const map=p.visualUploads;
+ if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length>120)throw Error('Invalid native screen artwork.');
+ let total=0;
+ for(const [id,src] of Object.entries(map)){
+  if(!vrTextureId.test(id)||!validSrc(src))throw Error('Invalid native screen image.');
+  total+=src.length
+ }
+ if(total>32000000)throw Error('Use smaller native screen images (32 MB design limit).');
+ const refs=visualTextureRefs(p.files);
+ for(const id of refs)if(!Object.hasOwn(map,id))throw Error('Missing native screen image: '+id);
+ // Source editor, reset and undo can remove the last use of a material.
+ p.visualUploads=Object.fromEntries(Object.entries(map).filter(([id])=>refs.has(id)));
+}
+function vrImageId(src){
+ let a=2166136261,b=3335557771;
+ for(let i=0;i<src.length;i++){a=Math.imul(a^src.charCodeAt(i),16777619);b=Math.imul(b^src.charCodeAt(i),2246822519)}
+ const part=n=>(n>>>0).toString(16).padStart(8,'0');
+ return 'studio_visual/img_'+part(a)+part(b)
+}
+function exportVisualUploads(files){
+ const refs=visualTextureRefs(files);
+ for(const id of refs){
+  const src=S.visualUploads?.[id],img=src&&decals.get(src);
+  if(!validSrc(src)||!img)throw Error('Missing or loading native screen artwork: '+id);
+  const cv=el('canvas'),power=n=>Number.isInteger(n)&&n>=1&&n<=512&&(n&(n-1))===0;
+  cv.width=img.width;cv.height=img.height;
+  if(!power(cv.width)||!power(cv.height))throw Error('Invalid native screen image dimensions.');
+  const c=cv.getContext('2d');c.drawImage(img,0,0);
+  const key='vgui/'+id;
+  files['materials/'+key+'.vtf']=encodePixels(c,cv.width,cv.height);
+  files['materials/'+key+'.vmt']='"UnlitGeneric"\n{\n "$basetexture" "'+key+'"\n "$translucent" "1"\n "$ignorez" "1"\n "$vertexcolor" "1"\n "$vertexalpha" "1"\n}\n';
+ }
+}
+function vrApplyUpload(path,source,control,field,png){
+ if(!vrMaterialField(field.key)||!validSrc(png))throw Error('Select a native image field and supported artwork.');
+ const id=vrImageId(png),existing=S.visualUploads?.[id];
+ if(existing&&existing!==png)throw Error('Native image identifier collision. Choose a different image.');
+ S.visualUploads={...S.visualUploads,[id]:png};
+ vrWrite(path,[[control.id,field.index,id]],source);
+}
+function vrStockField(path,control,field){
+ const original=visualResourceModel(db.files[path]).find(b=>b.id===control.id&&b.path.join('\0')===control.path.join('\0'));
+ return original?.fields.find(f=>f.index===field.index&&f.key===field.key&&f.condition===field.condition)
+}
+
+
+const vrSoundField=k=>/^sound_(?:armed|depressed|released)$/i.test(k);
+const vrSoundName=/^ui\/studio_sound_[0-9a-f]{16}\.wav$/;
+function visualSoundRefs(files){
+ const refs=new Set();
+ for(const [path,source] of Object.entries(files||{})){
+  if(typeof source!=='string'||!path.endsWith('.res')||!/studio_sound_/i.test(source))continue;
+  const walk=node=>{for(const entry of node.entries){
+   if(entry.type==='block')walk(entry);
+   else if(entry.type==='pair'&&vrSoundField(entry.key)&&vrSoundName.test(entry.value.toLowerCase()))refs.add(entry.value.toLowerCase())
+  }};
+  walk(parseKv(source))
+ }
+ return refs
+}
+function visualSoundData(src){
+ if(typeof src!=='string'||src.length>1000000||!/^data:audio\/wav;base64,[A-Za-z0-9+/=]+$/.test(src))throw Error('Use a short PCM WAV file.');
+ const data=Uint8Array.from(atob(src.slice(22)),c=>c.charCodeAt(0));
+ const maxBytes=700000;if(data.length<44||data.length>maxBytes)throw Error('Invalid WAV size.');
+ const v=new DataView(data.buffer),tag=i=>String.fromCharCode(...data.slice(i,i+4));
+ if(tag(0)!=='RIFF'||tag(8)!=='WAVE'||v.getUint32(4,true)!==data.length-8)throw Error('Use a RIFF/WAVE PCM file.');
+ let format=null,pcmSize=null;
+ for(let pos=12;pos<data.length;){
+  if(pos+8>data.length)throw Error('Invalid WAV chunk.');
+  const id=tag(pos),len=v.getUint32(pos+4,true);pos+=8;
+  if(pos+len>data.length)throw Error('Invalid WAV chunk.');
+  if(id==='fmt '){
+   if(format||!(len===16||len===18)||len===18&&v.getUint16(pos+16,true)!==0||v.getUint16(pos,true)!==1)throw Error('Use uncompressed 8/16-bit PCM WAV.');
+   const ch=v.getUint16(pos+2,true),rate=v.getUint32(pos+4,true),byteRate=v.getUint32(pos+8,true),align=v.getUint16(pos+12,true),depth=v.getUint16(pos+14,true);
+   if(![1,2].includes(ch)||![11025,22050,44100].includes(rate)||![8,16].includes(depth)||align!==ch*depth/8||byteRate!==rate*align)throw Error('Use mono/stereo PCM, 8/16 bit at 11.025/22.05/44.1 kHz.');
+   format={align,byteRate}
+  }else if(id==='data'){
+   if(pcmSize!==null)throw Error('Use one PCM data chunk.');
+   pcmSize=len
+  }
+  pos+=len+(len%2);
+  if(pos>data.length)throw Error('Missing WAV chunk padding.')
+ }
+ if(!format||!pcmSize||pcmSize%format.align||pcmSize>format.byteRate*3)throw Error('Use a PCM sound no longer than 3 seconds.');
+ return data
+}
+function checkVisualSounds(p){
+ if(!Object.hasOwn(p,'visualSounds'))p.visualSounds={};
+ if(!p.visualSounds||typeof p.visualSounds!=='object'||Array.isArray(p.visualSounds)||Object.keys(p.visualSounds).length>48)throw Error('Too many native button sounds.');
+ let total=0;
+ for(const [id,src] of Object.entries(p.visualSounds)){
+  if(!vrSoundName.test(id))throw Error('Invalid native button sound path.');
+  total+=visualSoundData(src).length
+ }
+ if(total>12000000)throw Error('Use smaller button sound files (12 MB limit).');
+ const refs=visualSoundRefs(p.files);
+ for(const id of refs)if(!Object.hasOwn(p.visualSounds,id))throw Error('Missing button sound: '+id);
+ p.visualSounds=Object.fromEntries(Object.entries(p.visualSounds).filter(([id])=>refs.has(id)))
+}
+function exportVisualSounds(files){
+ for(const id of visualSoundRefs(files)){
+  const src=S.visualSounds?.[id];if(!src)throw Error('Missing button sound: '+id);
+  files['sound/'+id]=visualSoundData(src)
+ }
+}
+function vrApplySound(path,source,control,field,src){
+ if(!vrSoundField(field.key))throw Error('Select a native button sound field.');
+ visualSoundData(src);const id='ui/studio_sound_'+vrImageId(src).slice(-16)+'.wav',existing=S.visualSounds?.[id];
+ if(existing&&existing!==src)throw Error('Sound identifier collision.');
+ S.visualSounds={...S.visualSounds,[id]:src};vrWrite(path,[[control.id,field.index,id]],source)
+}
+function chooseVisualSound(accept){
+ const picker=el('input');picker.type='file';picker.accept='.wav,audio/wav,audio/x-wav';const design=S;
+ picker.onchange=async()=>{
+  const f=picker.files[0];if(!f)return;
+  try{
+   if(f.size>700000)throw Error('Use a PCM WAV under 700 KB and 3 seconds.');
+   const data=new Uint8Array(await f.arrayBuffer());let binary='';
+   for(let i=0;i<data.length;i+=8192)binary+=String.fromCharCode(...data.subarray(i,i+8192));
+   const src='data:audio/wav;base64,'+btoa(binary);visualSoundData(src);
+   if(S===design)accept(src)
+  }catch(e){warn(e)}
+ };picker.click()
+}
+
+const vrState={group:'Inventory & equipment',file:'resource/ui/econ/backpackpanel.res',id:'',filter:''};
+function vrValue(b,k){const ps=b.fields.filter(p=>p.key.toLowerCase()===k);return ps.findLast(p=>!p.condition)?.value??''}
+function vrGeometry(b,parent){
+ // Nonstandard expressions, sibling pins and runtime positions are editable but not guessed.
+ const val=k=>vrValue(b,k).trim();
+ if(b.node.entries.some(p=>p.type==='pair'&&p.key.toLowerCase()==='pin_to_sibling'&&p.value))return null;
+ const [x,y,w,h]=parent,dimensions=[val('wide'),val('tall')],coords=[val('xpos')||'0',val('ypos')||'0'];
+ const dim=(s,total)=>/^[-+]?\d*\.?\d+$/.test(s)?+s:/^f(?:\d+(?:\.\d+)?)?$/.test(s)?total-(+s.slice(1)||0):/^p(?:\d*\.?\d+)$/.test(s)?total*+s.slice(1):null;
+ let ww=dim(dimensions[0],w),hh=dim(dimensions[1],h);
+ if(/^o\d*\.?\d+$/.test(dimensions[0])&&hh!=null)ww=hh*+dimensions[0].slice(1);
+ if(/^o\d*\.?\d+$/.test(dimensions[1])&&ww!=null)hh=ww*+dimensions[1].slice(1);
+ if(ww==null||hh==null||ww<=0||hh<=0||!coords.every(s=>/^(?:[+-]?\d*\.?\d+|[rc](?:[+-]?\d*\.?\d+)?|(?:rs|cs|p)[+-]?\d*\.?\d+(?:[+-]\d*\.?\d+)?)$/.test(s)))return null;
+ return [x+num(coords[0],w,ww),y+num(coords[1],h,hh),ww,hh];
+}
+function vrColor(value,fallback){return value?css(value,fallback):fallback}
+function vrWrite(path,patches,source){
+ if(!Object.hasOwn(db.files,path)||file(path)!==source)throw Error('This resource changed. Reopen the control before applying.');
+ let out=source;for(const [id,index,value] of patches)out=visualResourcePatch(out,id,index,value);
+ if(out===db.files[path])delete S.files[path];else S.files[path]=out;
+ checkVisualUploads(S);checkVisualSounds(S);
+}
+function mountVisualResources(host){
+ host.replaceChildren();const catalogue=visualResourceCatalog(db.files),groupNames=[...visualGroups.map(x=>x[0]),'Controller variants','Other native UI'].filter(g=>catalogue.some(x=>x.group===g));
+ if(!groupNames.length){host.append(hint('No supported native resources in this build.'));return}
+ const s=vrState;if(!groupNames.includes(s.group))s.group=groupNames[0];
+ const choices=catalogue.filter(x=>x.group===s.group);if(!choices.some(x=>x.file===s.file))s.file=choices[0].file;
+ const source=file(s.file),refresh=()=>mountVisualResources(host),allowSwitch=()=>{if(!leave())return false;draft=false;return true};
+ const group=select(groupNames,s.group,x=>{if(!allowSwitch()){group.value=s.group;return}s.group=x;s.id='';s.filter='';refresh()});
+ const pick=select(choices.map(x=>[x.file,x.label]),s.file,x=>{if(!allowSwitch()){pick.value=s.file;return}s.file=x;s.id='';s.filter='';refresh()});
+ const header=row(field('Screen family',group),field('Native resource',pick));
+ host.append(title('Native screens'),header,fileLabel(s.file));
+ const rawButton=btn('Open native source',()=>{if(!allowSwitch())return;res=s.file;blockId=0;go('Resources')});
+ let model;try{model=visualResourceModel(source)}catch(e){host.append(hint('Unsupported native syntax. Source is unchanged: '+e.message),rawButton);return}
+ host.append(row(rawButton,btn('Revert this file',()=>resetResource(s.file))),hint('Source layout, not a game screenshot. _minmode and _lodef fields edit the native variants; diagram shows normal fields. TF2 supplies inherited controls, inventory, live state, animations and final placement. A dashed rectangle is conditional or hidden at rest.'));
+ const bases=parseKv(source).entries.filter(e=>e.type==='base').map(b=>b.path);
+ const openBase=raw=>{const relative=s.file.slice(0,s.file.lastIndexOf('/')+1)+raw.replaceAll('\\','/').toLowerCase(),parts=[];for(const part of relative.split('/')){if(!part||part==='.')continue;if(part==='..')parts.pop();else parts.push(part)}const path=parts.join('/');if(!Object.hasOwn(db.files,path))return;const entry=catalogue.find(x=>x.file===path);host.append(btn('Open base: '+raw,()=>{if(!allowSwitch())return;if(entry){s.group=entry.group;s.file=entry.file;s.id='';s.filter='';refresh()}else{res=path;blockId=0;go('Resources')}}))};
+ if(bases.length)host.append(hint('Inherits: '+bases.join(', ')+'. Only values declared in this file are shown.'));
+ bases.forEach(openBase);
+ if(!model.length){host.append(hint('This resource has no locally defined visual controls. Open its base or native source.'));return}
+ if(!model.some(b=>b.id===s.id))s.id=(model.find(b=>b.fields.some(p=>p.key.toLowerCase()==='labeltext'))||model[0]).id;
+ const current=model.find(b=>b.id===s.id),layout=el('div');Object.assign(layout.style,{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,290px),1fr))',gap:'12px',alignItems:'start'});
+ const diagramPane=el('div'),editor=el('div');layout.append(diagramPane,editor);host.append(layout);
+ const [pw,ph]=S.screen.split('x').map(Number),vw=Math.max(1,pw/ph*480),vh=480;
+ const stage=el('div');stage.setAttribute('aria-label','Native resource geometry');stage.setAttribute('role','group');
+ Object.assign(stage.style,{position:'relative',overflow:'hidden',aspectRatio:vw+' / '+vh,background:'#191a1c',border:'1px solid #6c6b6b',width:'100%'});
+ diagramPane.append(stage);
+ const rects=new Map();let rectCount=0;
+ for(const b of model){
+  // If the parent declares size but cannot be resolved, neither can its child's screen position.
+  const parent=b.parent?rects.get(b.parent):[0,0,vw,vh];
+  const r=parent&&vrGeometry(b,parent);rects.set(b.id,r);if(!r)continue;
+  const [x,y,w,h]=r;if(x+w<=0||x>=vw||y+h<=0||y>=vh)continue;rectCount++;
+  const active=b.id===s.id,box=el('button');box.type='button';box.title=b.path.join(' / ');box.setAttribute('aria-label',box.title);box.tabIndex=-1;
+  const hidden=vrValue(b,'visible')==='0'||b.guards.length>0,fg=vrColor(vrValue(b,'fgcolor_override')||vrValue(b,'fgcolor'),'#f7f3e5');
+  Object.assign(box.style,{position:'absolute',display:'flex',alignItems:'center',justifyContent:'center',left:100*x/vw+'%',top:100*y/vh+'%',width:100*w/vw+'%',height:100*h/vh+'%',minWidth:'0',minHeight:'0',padding:'0',margin:'0',borderRadius:'0',overflow:'hidden',color:fg,background:vrColor(vrValue(b,'bgcolor_override')||vrValue(b,'bgcolor'),'transparent'),border:(active?'2px':'1px')+' '+(hidden?'dashed ':'solid ')+(active?'#ffcd48':'#8798aa80'),fontSize:'clamp(7px, 0.8vw, 11px)',touchAction:'none'});
+  const src=vrValue(b,'image'),pic=src&&stockImage(materialKey(src)),ownSrc=src&&S.visualUploads?.[visualTextureId(src)];if(ownSrc||pic?.src){const img=el('img');img.src=ownSrc||pic.src;img.alt='';Object.assign(img.style,{width:'100%',height:'100%',objectFit:'contain',pointerEvents:'none'});box.append(img)}
+  const caption=vrValue(b,'labeltext')||vrValue(b,'text');if(caption)box.append(document.createTextNode(stockText(caption,caption)));
+  let dragged=false;
+  // Only translate explicit, unconditional coordinates with a reversible native anchor.
+  const movable=['xpos','ypos'].map(k=>b.fields.findLast(f=>f.key.toLowerCase()===k&&!f.condition));
+  if(!b.guards.length&&movable.every(f=>f&&/^(?:[+-]?\d+|[cr](?:[+-]?\d+)?)$/i.test(f.value))){
+   box.style.cursor='move';box.onpointerdown=e=>{
+    if(e.button!==0||draft||!stage.clientWidth||!stage.clientHeight)return;
+    const sx=e.clientX,sy=e.clientY;let dx=0,dy=0;dragged=false;
+    box.setPointerCapture(e.pointerId);
+    box.onpointermove=ev=>{
+     dx=Math.round((ev.clientX-sx)*vw/stage.clientWidth);dy=Math.round((ev.clientY-sy)*vh/stage.clientHeight);
+     if(!dragged&&Math.abs(ev.clientX-sx)+Math.abs(ev.clientY-sy)<4)return;
+     dragged=true;box.style.left=100*(x+dx)/vw+'%';box.style.top=100*(y+dy)/vh+'%';
+    };
+    const stop=()=>{box.onpointermove=box.onpointerup=box.onpointercancel=null};
+    box.onpointercancel=()=>{stop();box.style.left=100*x/vw+'%';box.style.top=100*y/vh+'%';dragged=false};
+    box.onpointerup=()=>{stop();if(!dragged||(!dx&&!dy))return;s.id=b.id;
+     const offsets=[dx,dy],patches=movable.map((f,i)=>{const a=/^[cr]/i.test(f.value)?f.value[0].toLowerCase():'',n=Number(a?f.value.slice(1):f.value)||0;return [b.id,f.index,a+String(n+(a==='r'?-1:1)*offsets[i])]});
+     change(()=>vrWrite(s.file,patches,source),'Moved native control');
+    }
+   }
+  }
+  box.onclick=()=>{if(dragged||!allowSwitch())return;s.id=b.id;refresh()};stage.append(box);
+ }
+ diagramPane.append(hint(rectCount+' visible diagram bounds / '+model.length+' source controls. Drag a rectangle with explicit positions to move it. Missing sizes and unresolved pins stay in the control list.'));
+ const search=input(s.filter,()=>{});search.placeholder='Filter controls by name or path';search.setAttribute('aria-label','Filter native controls');
+ const list=el('select');list.size=9;list.setAttribute('aria-label','Native control');list.style.width='100%';
+ const fill=()=>{list.replaceChildren();const q=s.filter.trim().toLowerCase();for(const b of model){if(q&&!b.path.join('/').toLowerCase().includes(q))continue;const o=new Option(b.path.slice(1).join(' / ')||b.name,b.id);o.title=b.path.join(' / ');if(b.guards.length)o.textContent+=' '+b.guards.join(' ');list.add(o)}list.value=s.id};
+ search.oninput=()=>{s.filter=search.value;fill()};list.onchange=()=>{if(!allowSwitch()){list.value=s.id;return}s.id=list.value;refresh()};fill();diagramPane.append(field('Find control',search),list);
+ editor.append(title(current.name),hint(current.controlType+' · '+current.path.join(' / ')+(current.guards.length?' · '+current.guards.join(' '):'')));
+ const fieldGrid=grid(),updates=new Map();const update=(f,v)=>{if(v===f.value)updates.delete(f.index);else updates.set(f.index,v);draft=updates.size>0;if(draft)noticeStudio('Native fields edited. Apply control edits to save.',true)};
+ for(const f of current.fields){
+  const k=f.key,control=visualBoolean.test(visualFieldBase(k))&&/^[01]$/.test(f.value)?select([['1','1 · On'],['0','0 · Off']],f.value,v=>update(f,v)):input(f.value,v=>update(f,v));
+  control.setAttribute('aria-label',k+(f.condition?' '+f.condition:''));control.oninput=()=>update(f,control.value);const label=field(k+(f.condition?' '+f.condition:''),control);fieldGrid.append(label);
+  if(vrSoundField(k)){
+   const path=s.file,block=current,original=vrStockField(path,block,f);
+   label.append(btn('Upload button sound',()=>{
+    if(draft){noticeStudio('Apply or discard your native field edits first.',true);return}
+    chooseVisualSound(src=>{
+     if(s.file!==path||s.id!==block.id||file(path)!==source||draft){noticeStudio('Native control changed. Choose the sound again.',true);return}
+     change(()=>vrApplySound(path,source,block,f,src),'Native button sound replaced')
+    })
+   }));
+   if(original&&original.value!==f.value)label.append(btn('Restore stock sound',()=>{if(draft){noticeStudio('Apply or discard your native field edits first.',true);return}change(()=>vrWrite(path,[[block.id,f.index,original.value]],source),'Stock sound restored')}));
+   const src=S.visualSounds?.[f.value.toLowerCase()];if(src){const audio=el('audio');audio.src=src;audio.controls=true;audio.preload='none';audio.style.maxWidth='100%';label.append(audio)}
+  }
+  if(vrMaterialField(k)){
+   const path=s.file,block=current,original=vrStockField(path,block,f);
+   label.append(btn('Upload image',()=>{
+    if(draft){noticeStudio('Apply or discard your native field edits first.',true);return}
+    chooseControlPng(png=>{
+     if(s.file!==path||s.id!==block.id||file(path)!==source||draft){noticeStudio('Native control changed. Choose the image again.',true);return}
+     change(()=>vrApplyUpload(path,source,block,f,png),'Native image replaced')
+    })
+   }));
+   if(original&&original.value!==f.value)label.append(btn('Restore stock image',()=>{if(draft){noticeStudio('Apply or discard your native field edits first.',true);return}change(()=>vrWrite(path,[[block.id,f.index,original.value]],source),'Stock image restored')}));
+  }
+ }
+ editor.append(hint('Image uploads replace an existing native material field with your own PNG/JPEG/WebP (max 512 px, power-of-two). Button sound uploads accept your own PCM WAV up to 3 seconds. Runtime icons and item models remain game-owned.'),fieldGrid,btn('Apply control edits',()=>{const patches=[...updates].filter(([i,v])=>v!==current.fields.find(f=>f.index===i)?.value).map(([i,v])=>[current.id,i,v]);if(!patches.length){noticeStudio('No field changes.');return}change(()=>{draft=false;vrWrite(s.file,patches,source)},'Native resource updated')}),btn('Discard control edits',()=>{draft=false;refresh()}));
+}
+
+
+// Localized presentation strings only: no item schema, gameplay state or command edits.
+const localizationSources=globalThis.__studioAssetPack.localization;
+const localizationCache=new Map();
+let localizationFile='resource/tf_english.txt',localizationCategory='tips',localizationQuery='',localizationSelected='';
+const decodeLocalization=s=>s.replace(/\\(["\\nrt])/g,(_,x)=>({n:'\n',r:'\r',t:'\t'}[x]||x));
+const encodeLocalization=s=>s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n').replaceAll('\r','\\r').replaceAll('\t','\\t');
+const localizationPlaceholders=s=>(s.match(/%[A-Za-z][0-9]+|%(?:[0-9]+\$)?[-+0 #]*\d*(?:\.\d+)?[sdifuxocegpn](?![A-Za-z0-9_])|%[+\-A-Za-z0-9_]+(?: [A-Za-z0-9_+\-]+)*%|%%/g)||[]).sort();
+function localizationCategoryOf(token,raw,f){
+ if(/^(?:Tip|ClassTips)_/i.test(token)&&!/_(?:count|icon)$/i.test(token))return 'tips';
+ if(/(?:^chat_|^filter_|^game_player_|^TF_Chat|^TF_CHAT)/i.test(token)||f.includes('/chat_'))return 'chat';
+ if(/^(?:TF_Weapon_|TF_Item_|ItemTypeDesc|ItemName|TF_Quality|TF_Unique)|^(?:normal|unique|vintage|strange|rarity[0-9]+|genuine|unusual|community|selfmade|haunted|collectors|decoratedweapon)$/i.test(token))return 'items';
+ return 'other'
+}
+function localizationEntries(f){
+ if(localizationCache.has(f))return localizationCache.get(f);
+ const src=localizationSources[f],out=new Map(),dup=new Set();
+ if(typeof src!=='string')return out;
+ // Preserve original comments, conditional lines, ordering and CRLF by replacing only quoted token values.
+ const re=/^[ \t]*"([^"\r\n]+)"[ \t]+"((?:\\.|[^"\\\r\n])*)"([ \t]*(?:\/\/[^\r\n]*)?)(?=\r?$)/gm;
+ // Exclude metadata, count/texture constants and ambiguous duplicate keys. Runtime uses case-insensitive localization.
+ for(const m of src.matchAll(re)){
+  const key=m[1],id=key.toLowerCase(),raw=m[2];
+  if(id==='language'||id==='tokens'||!/^[A-Za-z0-9_.\-]+$/.test(key)||/(?:_count|_icon)$/i.test(key)||/^[\d.\-]+$/.test(raw)||/\.(?:vmt|vtf|mdl|wav|res)$/i.test(raw))continue;
+  if(out.has(id)||dup.has(id)){out.delete(id);dup.add(id);continue}
+  const start=m.index+m[0].length-m[3].length-1-raw.length;
+  out.set(id,{key,id,raw,start,end:start+raw.length,text:decodeLocalization(raw),category:localizationCategoryOf(key,raw,f)})
+ }
+ localizationCache.set(f,out);return out
+}
+function localizationValid(entry,v){
+ if(typeof v!=='string'||v.length>16384||/\x00/.test(v)||/\r(?!\n)/.test(v)||(typeof v.isWellFormed==='function'&&!v.isWellFormed()))throw Error('Invalid localized text.');
+ const codes=s=>(s.match(/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/g)||[]).join('');
+ if(codes(v)!==codes(entry.text))throw Error('Keep original game text formatting control codes.');
+ if(JSON.stringify(localizationPlaceholders(entry.text))!==JSON.stringify(localizationPlaceholders(v)))throw Error('Keep all original format placeholders ('+localizationPlaceholders(entry.text).join(', ')+').');
+}
+function checkLocalization(p){
+ if(!Object.hasOwn(p,'localization'))p.localization={};
+ if(!p.localization||typeof p.localization!=='object'||Array.isArray(p.localization))throw Error('Invalid localization overrides.');
+ let total=0;
+ for(const [f,map] of Object.entries(p.localization)){
+  if(!Object.hasOwn(localizationSources,f)||!map||typeof map!=='object'||Array.isArray(map))throw Error('Unsupported localization resource.');
+  const entries=localizationEntries(f);
+  for(const [id,v] of Object.entries(map)){
+   const entry=entries.get(id);if(!entry||id!==id.toLowerCase())throw Error('Unknown localization token.');
+   localizationValid(entry,v);if(++total>5000)throw Error('Too many localization edits.');
+  }
+ }
+}
+function setLocalization(f,id,value){
+ const e=localizationEntries(f).get(id);if(!e)throw Error('Unknown localization token.');
+ localizationValid(e,value);
+ const map={...(S.localization?.[f]||{})};
+ if(value===e.text)delete map[id];else map[id]=value;
+ S.localization={...(S.localization||{})};
+ if(Object.keys(map).length)S.localization[f]=map;else delete S.localization[f];
+}
+function utf16Localization(s){
+ const out=new Uint8Array(2+s.length*2),v=new DataView(out.buffer);v.setUint16(0,0xfeff,true);
+ for(let i=0;i<s.length;i++)v.setUint16(2+i*2,s.charCodeAt(i),true);return out
+}
+function exportLocalization(files){
+ checkLocalization(S);
+ for(const [f,edits] of Object.entries(S.localization)){
+  if(!Object.keys(edits).length)continue;
+  const entries=localizationEntries(f);
+  const patches=Object.entries(edits).map(([id,v])=>({e:entries.get(id),v:encodeLocalization(v.replaceAll('\r\n','\n'))})).sort((a,b)=>b.e.start-a.e.start);
+  let src=localizationSources[f];for(const {e,v} of patches)src=src.slice(0,e.start)+v+src.slice(e.end);
+  files[f]=utf16Localization(src)
+ }
+}
+function localizationText(token,fallback){
+ if(typeof token!=='string')return fallback;
+ const id=token.replace(/^#/,'').toLowerCase();
+ for(const f of ['resource/tf_english.txt','resource/chat_english.txt'])if(Object.hasOwn(S.localization?.[f]||{},id))return S.localization[f][id];
+ return fallback
+}
+function mountLocalization(host){
+ const heading=el('h2','Text & language'),intro=hint('Edit stock text tokens by language. Export writes only changed language files (UTF-16LE with BOM), keeping every other stock token. It does not change item definitions, gameplay or commands. Restart TF2 to test; other languages remain unchanged. The editor preview is English.');
+ const choices=Object.keys(localizationSources).map(f=>[f,f.replace('resource/','').replace('.txt','')]);
+ const allowSwitch=()=>{if(!leave())return false;draft=false;return true};
+ const chooser=select(choices,localizationFile,f=>{if(!allowSwitch()){chooser.value=localizationFile;return}localizationFile=f;localizationCategory=f.includes('/chat_')?'chat':'tips';localizationSelected='';mountLocalization(host)});chooser.setAttribute('aria-label','Localization resource');
+ const category=select([['tips','Loading and class tips'],['chat','Chat and player notifications'],['items','Item names, descriptions and quality'],['other','Other labels'],['all','All text tokens']],localizationCategory,c=>{if(!allowSwitch()){category.value=localizationCategory;return}localizationCategory=c;localizationSelected='';mountLocalization(host)});category.setAttribute('aria-label','Text category');
+ const query=el('input');query.type='search';query.value=localizationQuery;query.placeholder='Find token or text';query.setAttribute('aria-label','Find localization token');
+ const entries=localizationEntries(localizationFile);
+ const count=el('div',null,'hint'),results=el('div',null,'list'),edit=el('div',null,'fields');
+ const body=el('div',null,'grid');body.style.gridTemplateColumns='minmax(220px,1fr) minmax(280px,2fr)';body.style.alignItems='start';
+ results.style.maxHeight='60vh';results.style.overflowY='auto';body.append(results,edit);
+ const showEdit=()=>{
+  edit.replaceChildren();
+  const e=entries.get(localizationSelected);if(!e){edit.append(hint('Select a text token. Search by its internal name or stock text.'));return}
+  const stored=S.localization?.[localizationFile]?.[e.id]??e.text;
+  const t=el('textarea');t.value=stored;t.rows=7;t.style.width='100%';t.spellcheck=true;t.setAttribute('aria-label','Localized replacement text');t.oninput=()=>{draft=true;noticeStudio('Unapplied text. Apply or discard before continuing.',true)};
+  const status=hint('');const slots=localizationPlaceholders(e.text);
+  const apply=()=>{try{localizationValid(e,t.value);draft=false;change(()=>setLocalization(localizationFile,e.id,t.value),'Localized text saved')}catch(err){status.textContent=err.message}}
+  const restore=()=>{if(allowSwitch())change(()=>setLocalization(localizationFile,e.id,e.text),'Restored stock text')};
+  edit.append(title(e.key),fileLabel(localizationFile),hint('Original stock text:'),el('pre',e.text),field('Replacement',t),hint(slots.length?'Required format placeholders: '+slots.join(', '):'No runtime format placeholders.'),row(btn('Apply text',apply),btn('Restore stock text',restore),btn('Discard text edits',()=>{draft=false;showEdit();noticeStudio('Unapplied text discarded')})),status);
+ };
+ const refresh=()=>{
+  results.replaceChildren();let matches=[...entries.values()].filter(e=>(localizationCategory==='all'||e.category===localizationCategory)&&(!localizationQuery||[e.key,e.text,S.localization?.[localizationFile]?.[e.id]||''].join(' ').toLowerCase().includes(localizationQuery.toLowerCase())));
+  count.textContent=matches.length+' tokens; '+Object.keys(S.localization?.[localizationFile]||{}).length+' edited'+(matches.length>200?' (first 200 shown; narrow your search)':'');
+  if(!matches.some(e=>e.id===localizationSelected))localizationSelected=matches[0]?.id||'';
+  for(const e of matches.slice(0,200)){const changed=Object.hasOwn(S.localization?.[localizationFile]||{},e.id);const b=btn((changed?'* ':'')+e.key,()=>{if(!allowSwitch())return;localizationSelected=e.id;refresh()},e.id===localizationSelected?'active':'');b.title=e.text;results.append(b)}
+  showEdit();
+ };
+ query.oninput=()=>{if(!allowSwitch()){query.value=localizationQuery;return}localizationQuery=query.value;refresh()};
+ host.replaceChildren(heading,intro,row(field('Resource',chooser),field('Category',category)),query,count,body);refresh()
+}
+
+function drawMenu(cleanView){
+ if(scene==='Pause'){drawGame(true);showGraphics('Pause')}else{
+   if(usesShowcaseMap())cover(art.stage,-W*.62,-H*.89,W*2.24,H*2.24);else box(0,0,W,H,'#252421');
+   if(!S.showPlayers||isStock())showGraphics('Menu');
+ const active=tab==='Players'&&!cleanView;
+   if(S.showPlayers)for(const i of [1,3,0,4,2]){
+  const rear=i===1||i===3,sz=rear?106:124,x=W/2+[-186,-78,0,78,186][i]-sz/2,y=rear?97:220;
+  const n=S.slots[i];
+  if(n){
+   box(x-2,y-2,sz+4,sz+4,'#141311');cover(art[n],x,y,sz,sz);box(x,y+sz-21,sz,21,'#141313ed');text(db.names[n].toUpperCase(),x+sz/2,y+sz-10,13,'#fff2e3');
+  }else if(active){box(x,y,sz,sz,'#161617b0');text('+',x+sz/2,y+sz/2,24)}
+  if(!cleanView&&(n||active))hit('Players',i,x,y,sz,sz,active&&i===sel);
+ }
+   if(S.showPlayers&&!isStock())showGraphics('Menu');}
+ menu.forEach((l,i)=>{
+  if(!nativeHere(i)||i===8&&!(tab==='Menu & pause'&&sel===8))return;
+  const b=info(l);if(!visibleControl(b)&&i<6)return;
+  const rect=pos(l),[x,y,w,h]=rect;
+  if(i===8){
+   box(...rect,css(val(b,'bgcolor_override')));
+   const header=findBlock(b,'MOTD_HeaderContainer');
+   if(visibleControl(header))box(...localRect(header,rect),css(val(header,'bgcolor_override')));
+   const title=findBlock(b,'MOTD_TitleLabel');
+   if(visibleControl(title))hudLabel(title,'TF2 Blog',localRect(title,rect));
+   for(const name of ['MOTD_CloseButton','MOTD_URLButton']){
+    const button=findBlock(b,name);if(visibleControl(button))drawButton(button,localRect(button,rect),'Read more')
+   }
+  }else if(!i){
+   const button=findBlock(b,'MOTD_ShowButtonPanel_SB');
+   if(visibleControl(button))drawButton(button,localRect(button,rect))
+  }else drawButton(b,rect,l[4]);
+  if(!cleanView)hit('Menu & pause',i,x,y,w,h,tab==='Menu & pause'&&sel===i)
+ });
+ S.buttons.forEach((b,i)=>{
+  if(!b.show||!here(b))return; b=buttonAppearance(b);
+  const x=b.x+W/2,y=b.y,over=!cleanView&&hover===i;
+  box(x,y,b.w,b.h,css(rgb(over?b.hover:b.bg,b.alpha)));
+  if(b.edge){const e=b.edge;ctx.lineWidth=e;ctx.strokeStyle=css(rgb(b.border,b.edgeAlpha));ctx.strokeRect(x+e/2,y+e/2,b.w-e,b.h-e)}
+  const ip=iconPos(b);if(hasIcon(b))paintIcon(ctx,b,x+ip.x,y+ip.y,ip.size);
+  if(b.display!=='icon')text(b.label,ip.inset?x+ip.inset:x+b.w/2,y+b.h/2,fontHeight(b.font,16)*.88,css(rgb(over?b.over:b.fg,b.textAlpha)),Math.max(1,b.w-4-b.edge*2-ip.inset),ip.inset?'left':'center');
+  if(!cleanView)hit('Buttons',i,x,y,b.w,b.h,tab==='Buttons'&&sel===i)
+ });
+}
+function draw(cleanView=false){
+ if(!db||!art.stage||specialEditorTabs.includes(tab))return;
+ const [w,h]=S.screen.split('x').map(Number);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ $('preview').style.setProperty?.('--aspect',w/h);W=w*480/h;scale=h/480;hits=[];ctx.setTransform(scale,0,0,scale,0,0);box(0,0,W,H,'#151616');
+ const match=scene==='Gameplay';
+ if(match)drawGame(cleanView);else if(stockPages[scene])drawStockPage(cleanView);else{drawMenu(cleanView);previewPopup()}
+ if(!cleanView){drawGrid();if(pageSelection!==null)drawPageSelectionOutlines();else if(tab==='Layers')selectedOutline();drawAlignment();drawHandles()}
+ if(!cleanView&&guide){box(W/2,0,.5,H,'#ffda5e99');box(0,H/2,W,.5,'#ffda5e99');line(12,12,W-24,H-24,'#ffffff66')}
+ $('units').textContent=Math.round(W)+' × 480 units';
+ $('desc').textContent=match?'Sample '+(mode==='KOTH'?'King of the Hill':mode==='CTF'?'Capture the Flag':'timed round')+' · '+team+' '+db.names[role]+' · Static HUD with sample match data':stockPages[scene]?editableScreens[scene]:pause?'Pause preview over a sample match. Linked controls are shared.':!S.showPlayers?'Player displays off. TF2 supplies its normal menu background; the editor uses a neutral sample.':usesShowcaseMap()?'Class portraits show showcase slots. TF2 renders live equipped models.':'Stock model preview without the custom showcase map.';
+}
+const left=$('layers'),right=$('inspect'),detail=$('detail');
+function range(obj,k,label,min=0,max=100,suffix='%'){
+ const out=el('span',label+'  '+obj[k]+suffix);
+ const prev=snapshot(),r=input(obj[k],()=>{remember(prev);render()},'range',min,max);
+ r.oninput=()=>{obj[k]=+r.value;out.textContent=label+'  '+r.value+suffix;draw()};
+ return add(el('label'),out,r)
+}
+function color(obj,k,t){
+ const c=input(obj[k],v=>change(()=>obj[k]=v),'color');
+ const v=input(obj[k],v=>change(()=>{if(!/^#[a-f0-9]{6}$/i.test(v))throw Error('Use #RRGGBB.');obj[k]=v}));
+ return add(el('label',t),add(el('div',null,'pick'),c,v));
+}
+function chooseLayer(i){
+ pageSelection=null;sel=i;
+ if(tab==='Loadout'&&list()[i]?.[3]==='classButton')role=list()[i][6];
+ if(tab==='Gameplay'){
+  if(game[i][4])role=game[i][4];
+  if(i===13)mode='KOTH';else if(i===18||i===14)mode='CTF';else if(i===5)mode='Round';
+ }
+ if(tab==='Menu & pause'&&!nativeHere(i))scene=i===6||i===7?'Pause':'Menu';
+ render();
+}
+function indexList(items,fn,selected=sel){
+ const parent=el('div',null,'list');
+ items.forEach((v,i)=>{const a=btn('',e=>tab==='Buttons'&&fn===chooseLayer?selectObject(i,e.shiftKey):fn(i),i===selected||tab==='Buttons'&&extraSelection.includes(S.buttons[i])?'active':'');if(v instanceof Node)a.append(v);else a.textContent=v;parent.append(a)});
+ return parent
+}
+function buttonPage(){
+ const b=S.buttons[sel];
+ if(!b){right.append(hint('Add a button to assign a command.'));return}
+ const edit=(k,v)=>change(()=>b[k]=v);
+ if(b.x < -W/2||b.x+b.w>W/2||b.y+b.h>480)right.append(hint('This button crosses the screen edge. Move it inside before export.'));
+ const search=input('',()=>{});search.placeholder='Find a command';
+ const choose=select(commands.map((a,i)=>[i,a[0]]),b.action,v=>change(()=>{b.action=+v;if(+v!==custom&&(commands.some(a=>a[0].toUpperCase()===b.label)))b.label=commands[+v][0].toUpperCase()}));
+ search.oninput=()=>{for(const opt of choose.options)opt.hidden=!commands[+opt.value].join(' ').toLowerCase().includes(search.value.toLowerCase())};
+ const name=input(b.label,v=>{if(clean(v,48))edit('label',v);else{render();warn('Use 1 to 48 characters without quotes.')}});
+ const code=el('div',null,'file sample');
+ function update(){try{code.textContent=action(b)}catch(e){code.textContent=e.message}}
+ update();
+ add(right,el('h2','Button'),field('Name',name));popupEditor(b);if(!b.popup){add(right,field('Action',search),choose,hint(commands[b.action][2]));
+ if(b.action===custom){const cmd=input(b.cmd,v=>edit('cmd',v));cmd.placeholder='e.g. my_queue_alias';right.append(field('Console command or alias',cmd))}
+ right.append(code)}iconControls(b,edit);
+ const number=(l,k,min,max)=>field(l,input(b[k],v=>edit(k,v),'number',min,max));
+ right.append(title('Placement'),grid(number('X from center','x',-1200,1200),number('Y from top','y',0,479),number('Width','w',24,1200),number('Height','h',12,200)),
+ field('Typeface',select(fonts(),b.font,v=>edit('font',v))),title('Appearance'),
+ grid(color(b,'bg','Fill'),color(b,'fg','Text'),color(b,'hover','Hover fill'),color(b,'over','Hover text')),
+ range(b,'alpha','Fill opacity'),range(b,'textAlpha','Text opacity'),grid(color(b,'border','Border'),number('Thickness','edge',0,5)),range(b,'edgeAlpha','Border opacity'),
+ row(btn(b.show?'Hide':'Show',()=>edit('show',!b.show)),btn('Duplicate',()=>change(()=>{if(S.buttons.length>=32)throw Error('Maximum 32 buttons.');sel=S.buttons.length;S.buttons.push({...cloneButton(b),y:Math.max(0,b.y-b.h-6)})}))),
+ btn('Remove button',()=>change(()=>{S.buttons.splice(sel,1);sel=Math.max(0,sel-1)}),'wide danger'));
+ const over=btn('Preview hover',()=>{hover=hover===sel?-1:sel;draw();over.classList.toggle('active',hover===sel)});
+ detail.append(row(over,btn('Arrange along bottom',()=>change(()=>{
+  const a=S.buttons.filter(x=>x.show&&here(x)),width=a.reduce((n,x)=>n+x.w,0)+6*(a.length-1);
+  if(width>W-12)throw Error('These buttons are too wide for one row.');
+  let x=-Math.round(width/2);for(const v of a){v.x=x;v.y=468-v.h;x+=v.w+6}
+ })),btn('Center selected',()=>edit('x',-Math.round(b.w/2)))));
+ detail.append(hint('Drag buttons on the canvas. Their actions run only in TF2. Set border thickness above zero to show the border.'));
+ const tools=el('div',null,'actions');for(const [i,a] of commands.entries()){const n=btn('',()=>{choose.value=i;choose.onchange()});n.append(el('strong',a[0]),el('span',a[2]));tools.append(n)}
+ const q=input('',()=>{});q.placeholder='Search actions and descriptions';q.oninput=()=>[...tools.children].forEach((e,i)=>e.hidden=!commands[i].join(' ').toLowerCase().includes(q.value.toLowerCase()));
+ if(!b.popup)detail.append(el('h2','Command library'),q,tools);
+}
+function players(){
+ left.append(modeChoice());
+ left.append(title('Podium positions'),indexList(positions,chooseLayer));
+ right.append(el('h2',positions[sel]),hint('Choose a class or clear this position.'),indexList(db.names.map((n,i)=>{
+ const r=el('div',null,'person');if(i)r.append(art[i].cloneNode());r.append(document.createTextNode(n||'Empty'));return r}),i=>change(()=>S.slots[sel]=i),S.slots[sel]));
+ const bar=el('div',null,'roster');
+ positions.forEach((p,i)=>bar.append(field(p,select(db.names.map((n,j)=>[j,n||'Empty']),S.slots[i],v=>change(()=>{sel=i;S.slots[i]=+v})))));
+ detail.append(bar,row(btn('Swap left',()=>swap(-1)),btn('Swap right',()=>swap(1)),btn('Shuffle',()=>change(()=>{const ids=[1,2,3,4,5,6,7,8,9];S.slots=S.slots.map(()=>ids.splice(Math.floor(Math.random()*ids.length),1)[0])})),btn('Reset lineup',()=>change(()=>S.slots=[...defaults]))),hint(!S.showPlayers?'Player displays are disabled. The exported HUD does not start or include the custom showcase map. Your positions are retained.':isStock()?'Stock mode uses the original class models and weapons without the showcase map.':'The live stage samples your equipped gear at startup. Repeated classes share their preset.'));
+ function swap(d){change(()=>{let j=(sel+d+5)%5;[S.slots[sel],S.slots[j]]=[S.slots[j],S.slots[sel]];sel=j})}
+}
+function background(){
+ left.append(modeChoice());
+ left.append(title('Scene'),indexList(['Default menu / showcase','Custom background','Photo overlay'],i=>{if(i&&!S.image){requested=i;$('photo').click()}else change(()=>S.mode=['stage','photo','overlay'][i])},['stage','photo','overlay'].indexOf(S.mode)));
+ const upload=btn(S.image?'Replace image':'Choose image',()=>{requested=S.mode==='overlay'?2:1;$('photo').click()},'wide');
+ right.append(el('h2','Menu background'),hint('PNG, JPEG or WebP. The image stays on this device.'),upload);
+ if(S.image){
+  right.append(field('Fill mode',select([['cover','Fill and crop'],['contain','Fit inside'],['stretch','Stretch'],['center','Original size'],['tile','Tile']],S.fit,v=>change(()=>S.fit=v))),range(S,'panX','Horizontal focus'),range(S,'panY','Vertical focus'),range(S,'dim','Darken'),color(S,'matte','Empty space'));
+  if(S.mode==='overlay')right.append(range(S,'opacity','Image opacity'));
+  right.append(btn('Remove image',()=>change(()=>{S.mode='stage';S.image=''}),'wide danger'))
+ }
+ detail.append(el('h2','How the background works'),hint('A custom background is exported independently of player displays. Off leaves normal TF2 menu startup without the custom map. Stock models also need no map. Equipped showcase uses the custom stage; photo overlay blends over it.'),hint('Set the target resolution before exporting. The exporter bakes the crop into a TF2 texture.'));
+}
+function fonts(){return [...new Set(['HudFont_body',...childBlocks(findBlock(tree(SCHEME),'Fonts')).map(b=>b.name)])]}
+function props(f,b,keys){
+ const fields=el('div',null,'grid');
+ for(const k of keys){
+  const v=val(b,k,k==='fgcolor_override'?val(b,'fgcolor'):''),fn=x=>change(()=>patch(f,b,{[k]:x}));
+  const c=k==='visible'?select([['1','Visible'],['0','Hidden']],v||'1',fn):k==='font'?select([...new Set([v,...fonts()])],v,fn):input(v,fn);
+  const name=({xpos:'X',ypos:'Y',wide:'Width',tall:'Height',visible:'Visibility',font:'Font',labeltext:'Text',zpos:'Depth',
+   bgcolor_override:'Background color',fgcolor_override:'Text color',defaultFgColor_override:'Text color',
+   defaultBgColor_override:'Button fill',armedBgColor_override:'Hover fill',armedFgColor_override:'Hover text',
+   infocus_bgcolor_override:'Focused fill',outoffocus_bgcolor_override:'Unfocused fill',titlebarfgcolor_override:'Title color',
+   titlebarbgcolor_override:'Title bar fill',class_ypos:'Class row Y',class_xdelta:'Class gap',class_wide_min:'Rest width',class_tall_min:'Rest height',
+   class_wide_max:'Hover width',class_tall_max:'Hover height',item_ypos:'First row Y',item_ydelta:'Row spacing',item_backpack_offcenter_x:'Grid X from center',item_backpack_xdelta:'Column gap',item_backpack_ydelta:'Row gap',item_xpos_offcenter_a:'Left X from center',
+   item_xpos_offcenter_b:'Right X from center',selectlabely_default:'Default Y',selectlabely_onchanges:'Pending changes Y'})[k]||k;
+  if(/color(?:_override)?$/i.test(k)||k.startsWith('color_')){
+   const picker=input(asHex(v),x=>fn(rgb(x,schemeAlpha(v)/255*100)),'color');
+   picker.setAttribute('aria-label',name+' picker');fields.append(field(name,add(el('span',null,'pick'),picker,c)))
+  }else fields.append(field(name,c))
+ }
+ return fields
+}
+function inspectLayer(){
+ const gameTab=tab==='Gameplay',data=list(),l=data[sel],f=l[1];
+ if(!hasControl(l))return missingControl(l);
+ const b=info(l);
+ const fixed=gameTab&&['cross','damage'].includes(l[3]);
+ const runtime=gameTab&&['target','timer'].includes(l[3]);
+ right.append(el('h2',(gameTab?gameNames:stockNames)[sel]),fileLabel(l[2]),
+  props(f,b,fixed?['visible']:l[3]==='target'?['ypos','tall']:['xpos','ypos','wide','tall','zpos',...(runtime||gameBackgroundLayer(l)||l[3]==='meterBg'?[]:['visible'])]));
+ if(!gameTab&&![0,3,5,8].includes(sel))right.append(props(f,b,['labeltext','font']),field('Fill',input(asHex(val(b,'defaultBgColor_override','#000000')),v=>change(()=>patch(f,b,{defaultBgColor_override:rgb(v)})),'color')));
+ right.append(hint('Use c-40 for 40 units left of center, r60 for 60 from the far edge and f0 for full size.'),btn('Inspect resource',()=>openRes(f,l[2]),'wide'));
+ if(gameTab){
+  if(gameBackgroundLayer(l))inspectGameBackground(l);else inspectParentBackground(l);
+  if(l[3]==='meterBg')inspectDecoration(l);
+  inspectMeterLayer(l);
+  const preview=(fn)=>v=>{fn(v);render();autosave()};
+  const controls=row(field('Class',select(db.names.slice(1).map((s,i)=>[i+1,s]),role,preview(n=>{role=+n;sel=0}))),
+   field('Team',select(['RED','BLU'],team,preview(v=>team=v))),
+   field('Mode',select([['CTF','Capture the Flag'],['Round','Timed round'],['KOTH','King of the Hill']],mode,preview(v=>{mode=v;sel=v==='CTF'?18:v==='KOTH'?13:5}))),
+   field('Health',select(['Full','Low','Overheal'],healthState,preview(v=>healthState=v))));
+  if(mode==='CTF')controls.append(field('Teams',select([[6,'6v6'],[12,'12v12']],teamSize,preview(v=>teamSize=+v))));
+  detail.append(controls);layoutPresetPanel();
+  const fields={
+   health:[[pfile,'PlayerStatusHealthValue','Health number'],[pfile,'PlayerStatusMaxHealthValue','Maximum health']],
+   ammo:[[afile,'AmmoInClip','Clip'],[afile,'AmmoInReserve','Reserve'],[afile,'AmmoNoClip','Ammo without clip']],
+   timer:[[f,'TimePanelValue','Timer number']],
+   medic:[[medicFile,'ChargeLabel','Charge label'],[medicFile,'ChargeMeter','Charge bar']],
+   meter:[[f,'ItemEffectMeterLabel','Meter label'],[f,'ItemEffectMeter','Meter bar']],
+   metal:[[UI+'hudaccountpanel.res','AccountValue','Metal count']],
+   shield:[[UI+'huddemomancharge.res','ChargeMeter','Charge bar']],
+   bow:[[UI+'hudbowcharge.res','ChargeMeter','Charge bar']],
+   disguise:[[UI+'disguisestatuspanel.res','DisguiseNameLabel','Name'],[UI+'disguisestatuspanel.res','WeaponNameLabel','Weapon']],
+   pipes:[[pipesFile,'NumPipesLabel','Stickybomb number']],
+   koth:[[kothFile,'BlueTimer','BLU timer'],[kothFile,'RedTimer','RED timer']],
+   flag:[[flagFile,'BlueScore','BLU score'],[flagFile,'RedScore','RED score'],[flagFile,'PlayingTo','Playing to']]
+  };
+  for(const [id,n,name] of (meterKinds.includes(l[3])?[]:fields[l[3]]||[])){
+   const a=findBlock(tree(id),n);
+   if(a)right.append(title(name),props(id,a,n.endsWith('Timer')||n.endsWith('Meter')?layoutKeys:labelKeys));
+  }
+  if(l[3]==='health')right.append(title('Health effects'),props(f,b,['HealthBonusPosAdj','HealthDeathWarning','HealthDeathWarningColor']));
+  if(l[3]==='teams'){
+   const style=findBlock(b,'playerpanels_kv');
+   right.append(title('Team spacing'),props(f,b,['team1_base_x','team2_base_x','max_size','6v6_gap','12v12_gap','team1_max_expand','team2_max_expand']));
+   if(style)right.append(title('Player colors'),props(f,style,['color_portrait_bg_blue','color_portrait_bg_red','color_bar_health_high','color_bar_health_med','color_bar_health_low']))
+  }
+  if(l[3]==='feed')right.append(title('Notices'),props(f,b,['MaxDeathNotices','LineHeight','LineSpacing','RightJustify','TextFont','TeamBlue','TeamRed','IconColor','BaseBackgroundColor']));
+  if(l[3]==='target')detail.append(hint('Drag vertically. TF2 centers the panel and fits its width to the player name.'));
+  else if(l[3]==='cross')detail.append(hint('Preview uses TF2’s default.vtf at scale 32. The active weapon and crosshair settings control the in-game reticle.'));
+  else if(meterKinds.includes(l[3]))detail.append(hint('Choose the weapon/item variant in Properties. Preview values are samples; TF2 supplies actual charge and counts.'));
+  else if(fixed)detail.append(hint('TF2 positions damage numbers over the target.'));
+  else detail.append(hint('Drag visible panels to move them. TF2 controls live values and when panels appear.'));
+ }else{
+  if(sel===1)right.append(btn('Open Loadout preview',()=>switchPage('Loadout'),'wide'));
+  if(sharedStock(sel))right.append(hint('Shared by both menus. TF2 uses the same control in both states.'));
+ }
+ detail.append(fileLabel(f),btn('Revert this file',()=>resetResource(f),'tiny'))
+}
+function resetResource(f){if(Object.hasOwn(S.files,f)&&confirm('Discard all changes to '+f+'?'))change(()=>{delete S.files[f];S.gameBackgrounds={...S.gameBackgrounds};for(const l of gameBackgroundLayers())if(l[1]===f)delete S.gameBackgrounds[l[2]];S.decorationBackups=Object.fromEntries(Object.entries(S.decorationBackups||{}).filter(([id])=>!id.startsWith(f+'|')));draft=false;blockId=0})}
+function schemeAlpha(v){return clamp(Math.round(255*+(css(v,'rgba(0,0,0,1)').split(',').at(-1).slice(0,-1))),0,255)}
+function scheme(){
+ schemeChooser();if(extendedSchemePalette())return;
+ const values=[];
+ for(const group of ['Colors','BaseSettings']){
+  const block=findBlock(tree(SCHEME),group);
+  for(const entry of block?.entries||[]){
+   if(entry.type==='pair'&&/^\d+\s+\d+\s+\d+(?:\s+\d+)?$/.test(entry.value.trim())&&pcs(block,entry.key).at(-1)===entry)values.push({...entry,block})
+  }
+ }
+ left.append(title('Shared palette'),hint('Pick a color and set its alpha from 0 (transparent) to 255 (opaque).'),btn('Fonts and borders',()=>openRes(SCHEME,'Fonts'),'wide'));
+ right.append(el('h2','Color scheme'),hint('Named colors affect controls that reference them. Literal colors and baked textures keep their own colors. Restart TF2 to load scheme edits.'),fileLabel(SCHEME),btn('Revert scheme file',()=>resetResource(SCHEME),'wide'));
+ const find=input('',()=>{});find.placeholder='Search '+values.length+' colors';find.value=filter;
+ const fieldset=el('div',null,'fields');
+ const common=['TanLight','TanDark','HudWhite','HudOffWhite','HudBlack','TeamRed','TeamBlue','HUDRedTeamSolid','HUDBlueTeamSolid','HudProgressBarActive','HudTimerProgressActive'];
+ const ordered=[...common.map(k=>values.find(v=>v.key===k)).filter(Boolean),...values.filter(v=>!common.includes(v.key))];
+ const fill=()=>{fieldset.replaceChildren();for(const e of ordered.filter(v=>v.key.toLowerCase().includes(filter.toLowerCase()))){
+   const set=(hex,a)=>change(()=>patch(SCHEME,e.block,{[e.key]:rgb(hex,a/255*100)}));
+   const a=schemeAlpha(e.value),n=input(asHex(e.value),v=>set(v,a),'color'),alpha=input(a,v=>set(asHex(e.value),v),'number',0,255);
+   n.setAttribute('aria-label',e.key+' color');alpha.setAttribute('aria-label',e.key+' alpha');alpha.title='Alpha (0–255)';
+   fieldset.append(field(e.key,add(el('span',null,'pick'),n,alpha)))
+ }};
+ find.oninput=()=>{filter=find.value;fill()};fill();detail.append(find,fieldset);
+}
+function openRes(f,id){
+ if(!leave())return;tab='Resources';res=f;draft=false;filter='';blockId=0;
+ if(id&&!db.bad.includes(f))blockId=Math.max(0,blocks(tree(f)).findIndex(x=>x.b.name===id));
+ render()
+}
+function blocks(t,parent='',out=[]){for(const b of childBlocks(t)){const path=parent?parent+' / '+b.name:b.name;out.push({b,path});blocks(b,path,out)}return out}
+function resources(){
+ const query=input('',()=>{});query.placeholder='Search files';query.value=filter;
+ const files=Object.keys(db.files).sort(),names=el('div',null,'list');
+ const show=()=>{names.replaceChildren();const match=files.filter(f=>f.includes(filter.toLowerCase()));names.append(hint(match.length+' files'));for(const f of match){
+ const item=btn((S.files[f]?'● ':'')+f.replace(/^resource\/ui\//,''),()=>{if(leave()){draft=false;res=f;blockId=0;render()}},res===f?'active':'');item.title=f;names.append(item)
+ }};
+ query.oninput=()=>{filter=query.value;show()};show();left.append(query,names);
+ const all=db.bad.includes(res)?[]:blocks(tree(res));blockId=Math.min(blockId,Math.max(0,all.length-1));const current=all[blockId];
+ right.append(el('h2','Control properties'),fileLabel(res));
+ if(current){
+  const q=input('',()=>{});q.placeholder='Filter controls';const choose=select(all.map((e,i)=>[i,e.path]),blockId,v=>{if(leave()){blockId=+v;draft=false;render()}else render()});
+  q.oninput=()=>{for(const o of choose.options)o.hidden=!o.text.toLowerCase().includes(q.value.toLowerCase())};
+  right.append(q,choose,fileLabel(current.path));
+  const b=current.b;
+  const keys=[...new Set(b.entries.filter(e=>e.type==='pair'&&pcs(b,e.key).includes(e)).map(e=>e.key))];
+  for(const k of keys)right.append(field(k,input(val(b,k),v=>change(()=>patch(res,b,{[k]:v})))));
+  const k=input('',()=>{}),v=input('',()=>{});right.append(title('New property'),field('Key',k),field('Value',v),btn('Set property',()=>change(()=>patch(res,b,{[k.value]:v.value})),'wide'));
+ }else right.append(hint('Edit this file in the source area.'));
+ const raw=el('textarea');raw.id='rawArea';raw.spellcheck=false;raw.value=file(res);raw.oninput=()=>{draft=true;noticeStudio('Unapplied source. Apply or discard before continuing.',true);for(const c of right.querySelectorAll('input,select,button'))c.disabled=true;for(const c of $('stack').querySelectorAll('.mini'))c.disabled=true};
+ const apply=()=>change(()=>{if(!raw.value.trim())throw Error('Empty file.');if(all.length)parseKv(raw.value);S.files[res]=raw.value;for(const l of requiredControls())if(l[1]===res)info(l);if(res===SCHEME&&(!findBlock(tree(res),'Colors')||!findBlock(tree(res),'Fonts')))throw Error('Keep the Colors and Fonts blocks.');draft=false},'Source applied');
+ detail.append(fileLabel(res),hint('Source edits override the stock resource. The canvas only models common controls. Check the result in TF2.'),row(btn('Apply source',apply),btn('Discard draft',()=>{draft=false;render()}),btn('Revert file',()=>resetResource(res))),raw);
+ if(current){raw.setSelectionRange(current.b.start,current.b.start);raw.scrollTop=Math.max(0,(raw.value.slice(0,current.b.start).split('\n').length-3)*20)}
+}
+function render(){
+ normalizePage();
+ prepareImages();loadPhoto();syncFont();hover=-1;
+ $('spacing').value=S.step;
+ for(const k of ['grid','snap']){$(k).className=S[k]?'active':'';$(k).setAttribute('aria-pressed',String(S[k]))}
+ for(const n of [left,right,detail,$('nav'),$('options')])n.replaceChildren();
+ $('title').textContent=tab==='Menu & pause'?stockNames[sel]:tab==='Layers'?(activeArt()?.name||'Artwork'):tab==='Colors'?'Color Scheme':pageNames[tab]||tab;$('size').value=S.screen;
+ $('undo').disabled=!historyBack.length;$('redo').disabled=!future.length;
+ if(tab==='Layers'){if(!activeArt())sel=S.graphics.findLastIndex(g=>g.scene===scene)}else if(sel<0||sel>=({Buttons:S.buttons.length,Players:5,Gameplay:game.length,'Menu & pause':menu.length}[tab]||stockPages[tab]?.length||1))sel=0;
+ drawPages();
+ if(pageSelection!==null)inspectPageSelection();else if(tab==='Layers')layersPanel();else if(tab==='Buttons')buttonPage();else if(tab==='Players')players();else if(tab==='Background')background();else if(tab==='Colors')scheme();else if(tab==='Typography')fontPage();else if(tab==='Resources')resources();else if(tab==='Screens')mountVisualResources(detail);else if(tab==='Text')mountLocalization(detail);else if(stockPages[tab])inspectStockPage();else inspectLayer();workspace();applyDockLayout();$('count').textContent=pageNames[scene]+' / '+[...$('stack').children].filter(n=>n.category!=='folder').length+' layers';
+ draw();if(dirty)autosave();
+}
+function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*480/r.height]}
+let extraSelection=[],smart=true;
+
+let pageSelection=null;
+const samePageRef=(a,b)=>a&&b&&a.t===b.t&&(a.o?b.o===a.o:a.i===b.i);
+function pageRef(t,i,o=null){
+ if(t==='Layers'){o=o||S.graphics[i];i=S.graphics.indexOf(o);if(i<0||o.scene!==scene||o.locked)return null}
+ else if(t==='Buttons'){o=o||S.buttons[i];i=S.buttons.indexOf(o);if(i<0||!here(o))return null}
+ else if(t==='Gameplay'){if(scene!=='Gameplay'||!game[i]||!hasControl(game[i]))return null}
+ else if(stockPages[t]){if(scene!==t||!stockPages[t][i]||!hasControl(stockPages[t][i]))return null}
+ else if(t==='Menu & pause'){if(!['Menu','Pause'].includes(scene)||!nativeHere(i)||!menu[i]||!hasControl(menu[i]))return null}
+ else if(t==='Players'){if(scene!=='Menu'||i<0||i>=positions.length)return null}
+ else if(t==='Background'){if(scene!=='Menu'||i!==0)return null}
+ else return null;
+ return {t,i,o,scene}
+}
+function pageSelected(){
+ if(pageSelection!==null)return pageSelection.filter(r=>r.scene===scene).map(r=>pageRef(r.t,r.i,r.o)).filter(Boolean);
+ const primary=pageRef(tab,sel);
+ if(!primary)return [];
+ if(arranging()&&selected().length)return selected().map(o=>pageRef(tab,objects().indexOf(o),o)).filter(Boolean);
+ return [primary]
+}
+function allPageRefs(){return [...$('stack').children].map(r=>r.layerRef).filter(Boolean).map(r=>pageRef(r.t,r.i,r.o)).filter(Boolean)}
+function pageLayerSelected(t,i){
+ if(pageSelection===null)return tab===t&&(i===sel||arranging()&&extraSelection.includes(objects()[i]));
+ const r=pageRef(t,i);return !!r&&pageSelected().some(v=>samePageRef(v,r))
+}
+function clearPageSelection(){pageSelection=null;extraSelection=[]}
+function setPageSelection(refs){
+ const next=[];for(const r of refs){const v=pageRef(r.t,r.i,r.o);if(v&&!next.some(a=>samePageRef(a,v)))next.push(v)}
+ clearPageSelection();
+ if(next.length===1){tab=next[0].t;chooseLayer(next[0].i);return}
+ if(next.length&&['Layers','Buttons'].includes(next[0].t)&&next.every(r=>r.t===next[0].t)){
+  tab=next[0].t;sel=next[0].i;
+  if(next.every(r=>eligible(r.o))){extraSelection=next.slice(1).map(r=>r.o);render();return}
+ }
+ pageSelection=next;if(next.length){tab=next[0].t;sel=next[0].i}
+ render()
+}
+function togglePageLayer(t,i){
+ if(!leave())return;draft=false;
+ const r=pageRef(t,i);if(!r)return;
+ const rows=pageSelected();
+ setPageSelection(rows.some(v=>samePageRef(v,r))?rows.filter(v=>!samePageRef(v,r)):[r,...rows])
+}
+function extendPageLayer(t,i){
+ if(!leave())return;draft=false;
+ const r=pageRef(t,i),items=allPageRefs();if(!r)return;
+ const a=items.findIndex(v=>samePageRef(v,pageSelected()[0])),b=items.findIndex(v=>samePageRef(v,r));
+ if(a<0||b<0){setPageSelection([r]);return}
+ setPageSelection([r,...items.slice(Math.min(a,b),Math.max(a,b)+1)])
+}
+function selectPageAll(){if(!leave())return;draft=false;const refs=allPageRefs(),primary=pageSelected()[0];setPageSelection(primary?[primary,...refs]:refs)}
+function pageRefName(r){
+ return r.t==='Layers'?r.o.name:r.t==='Buttons'?r.o.label:r.t==='Gameplay'?gameNames[r.i]:r.t==='Menu & pause'?stockNames[r.i]:stockPages[r.t]?stockPages[r.t][r.i][0]:r.t==='Players'?positions[r.i]:'Background'
+}
+function drawPageSelectionOutlines(){
+ for(const r of pageSelected())if(r.t==='Layers'&&r.o.visible){const b=visual(r.o);line(b.x,b.y,b.w,b.h,'#80e4db')}
+}
+function inspectPageSelection(){
+ const refs=pageSelected();right.append(el('h2',refs.length?refs.length+' layers selected':'No layers selected'));
+ right.append(hint('Ctrl / Cmd-click toggles individual layers. Ctrl / Cmd+A selects the active page, including collapsed folders. Shift-click selects a range.'));
+ if(refs.length){
+  const group=capturePageMoveGroup(refs);right.append(hint('Drag a selected layer to move compatible native/art layers together. '+group.items.length+' compatible; '+group.skipped.length+' fixed, hidden or protected. Game-controlled shared geometry is edited separately.'));
+  const list=el('div',null,'list');for(const r of refs.slice(0,12))list.append(btn(pageRefName(r),()=>showItem(r.t,r.i)));
+  right.append(list);if(refs.length>12)right.append(hint('+'+(refs.length-12)+' more selected layers'));
+  right.append(btn('Deselect all',()=>setPageSelection([]),'wide'))
+ }
+}
+function pageSelectionShortcut(e){
+ if(!(e.ctrlKey||e.metaKey)||e.altKey||e.key.toLowerCase()!=='a'||moving||dockGesture||draft||advancedEditorTab(tab)||$('iconDialog').open||$('manual').open)return false;
+ const target=e.target;
+ if(/INPUT|TEXTAREA|SELECT/.test(target?.tagName||'')||target?.isContentEditable||target?.closest?.('[contenteditable="true"]'))return false;
+ e.preventDefault();selectPageAll();return true
+}
+
+const arranging=()=>pageSelection===null&&(tab==='Buttons'||tab==='Layers');
+const objects=()=>tab==='Buttons'?S.buttons:S.graphics;
+const eligible=o=>o&&(tab==='Buttons'?o.show&&here(o):o.visible&&!o.locked&&o.scene===scene);
+function selected(){
+ if(!arranging()||!eligible(objects()[sel]))return [];
+ return [objects()[sel],...extraSelection.filter(v=>objects().includes(v)&&eligible(v)&&v!==objects()[sel])]
+}
+function selectObject(i,extend){
+ pageSelection=null;
+ const items=objects(),o=items[i],group=selected();
+ if(extend&&eligible(o)&&group.length){
+  const next=group.includes(o)&&group.length>1?group.filter(v=>v!==o):[o,...group.filter(v=>v!==o)];
+  sel=items.indexOf(next[0]);extraSelection=next.slice(1)
+ }else{sel=i;extraSelection=[]}
+ render()
+}
+function visual(o){
+ const t=(o.angle||0)*Math.PI/180,c=Math.abs(Math.cos(t)),s=Math.abs(Math.sin(t));
+ const w=c*o.w+s*o.h,h=s*o.w+c*o.h;
+ return {x:W/2+o.x+(o.w-w)/2,y:o.y+(o.h-h)/2,w,h}
+}
+function unionBox(rects){
+ const x=Math.min(...rects.map(r=>r.x)),y=Math.min(...rects.map(r=>r.y));
+ return {x,y,w:Math.max(...rects.map(r=>r.x+r.w))-x,h:Math.max(...rects.map(r=>r.y+r.h))-y}
+}
+function limits(o,k){
+ if(tab==='Layers')return k==='x'?[-2048,2048]:[-1000,1000];
+ return k==='x'?[Math.ceil(-W/2),Math.max(Math.ceil(-W/2),Math.floor(W/2-o.w))]:[0,Math.max(0,H-o.h)]
+}
+function moveGroup(group,k,d){
+ const lo=Math.max(...group.map(({o,start})=>limits(o,k)[0]-start[k])),hi=Math.min(...group.map(({o,start})=>limits(o,k)[1]-start[k]));
+ for(const {o,start} of group)o[k]=start[k]+clamp(Math.round(d),lo,hi)
+}
+const captureGroup=()=>selected().map(o=>({o,start:{x:o.x,y:o.y}}));
+function arrange(k,op,canvasTarget=false){
+ const group=selected(),dim=k==='x'?'w':'h';
+ if(!group.length)return;
+ const onCanvas=canvasTarget||group.length===1;
+ const frame=onCanvas?{x:0,y:0,w:W,h:H}:visual(group[0]);
+ const set=(o,d)=>o[k]=clamp(o[k]+Math.round(d),...limits(o,k));
+ change(()=>{
+  if(op==='space'){
+   const sorted=group.map(o=>({o,r:visual(o)})).sort((a,b)=>a.r[k]-b.r[k]);
+   const last=sorted.at(-1).r,first=sorted[0].r;
+   const gap=(last[k]+last[dim]-first[k]-sorted.reduce((n,a)=>n+a.r[dim],0))/(sorted.length-1);
+   let pos=first[k];
+   sorted.forEach(({o,r},i)=>{if(i&&i<sorted.length-1)set(o,pos-r[k]);pos+=r[dim]+gap})
+  }else if(op==='size'){
+   for(const o of group){o[dim]=group[0][dim];set(o,0)}
+  }else if(onCanvas){
+   const b=unionBox(group.map(visual));moveGroup(captureGroup(),k,(frame[dim]-b[dim])*op-b[k])
+  }else for(const o of group.slice(1)){
+   const r=visual(o);set(o,frame[k]-r[k]+(frame[dim]-r[dim])*op)
+  }
+ },'Selection arranged')
+}
+function arrangePanel(){
+ if(!arranging()&&!['Gameplay','Menu & pause'].includes(tab)&&!stockPages[tab])return;
+ const strip=el('div',null,'arrange');
+ const toggle=btn('Smart guides',()=>{smart=!smart;render();autosave()},smart?'active':'');
+ toggle.setAttribute('aria-pressed',String(smart));toggle.title='Snap to visible centers and edges. Alt temporarily disables all snapping.';
+ strip.append(toggle);
+ if(arranging()){
+  const group=selected(),n=group.length;
+  const tool=(name,k,op,required=1,screen=false)=>{
+   const a=btn(name,()=>arrange(k,op,screen));a.disabled=n<required;
+   a.title=op==='space'?'Equal gaps between the outermost objects':op==='size'?'Match the last picked object':screen||n===1?'Align selection to canvas':'Align to the last picked object';
+   strip.append(a)
+  };
+  strip.append(el('span',n+' selected'));
+  for(const [k,names] of [['x',['Left','Center X','Right']],['y',['Top','Center Y','Bottom']]])
+   names.forEach((v,i)=>tool(v,k,i/2));
+  if(n>1){
+   tool('Match width','x','size',2);tool('Match height','y','size',2);
+   tool('Space X','x','space',3);tool('Space Y','y','space',3);
+   tool('Canvas X','x',.5,1,true);tool('Canvas Y','y',.5,1,true);
+   strip.append(btn('Clear group',()=>{extraSelection=[];render()}))
+  }
+  strip.append(btn('Select all',selectPageAll));
+  strip.append(hint(n>1?'Yellow is the reference. Shift-click to change the selection. Space X or Y evens the gaps between three or more objects.':'Align to the canvas or Shift-click objects in the list or preview to align them together.'))
+ }
+ $('options').append(strip)
+}
+function referenceBoxes(m){
+ const gameView=tab==='Gameplay'||tab==='Layers'&&scene==='Gameplay';
+ const refs=[{x:0,y:0,w:W,h:H}];
+ for(const g of S.graphics)if(g.visible&&g.scene===scene&&!m.group.some(a=>a.o===g)&&!m.pageGroup?.refs.some(r=>r.o===g))refs.push(visual(g));
+ for(const b of hits)if(b.kind!=='Players'&&!(b.kind===tab&&b.i===sel)&&!(b.kind==='Buttons'&&m.group.some(a=>a.o===S.buttons[b.i]))&&!m.pageGroup?.refs.some(r=>r.t===b.kind&&r.i===b.i))refs.push(b);
+ return refs
+}
+function magnetic(m,k,delta,fallback,free,resize=false){
+ if(!smart||free)return fallback;
+ const dim=k==='x'?'w':'h',r=m.frame;
+ let best=clamp(5*W/canvas.getBoundingClientRect().width,2,6),choice=null;
+ for(const ref of m.refs)for(const p of resize?[resize==='start'?0:1]:[.5,0,1])for(const q of p===.5?[.5]:[0,1]){
+  const target=ref[k]+q*ref[dim],diff=target-(r[k]+p*r[dim]+delta);
+  if(Math.abs(diff)<best){best=Math.abs(diff);choice={k,target,ref,p,value:delta+diff}}
+ }
+
+ if(!resize&&arranging()){
+  const other=k==='x'?'y':'x',cross=k==='x'?'h':'w';
+  const low=r[other]+m.delta[other],high=low+r[cross],pos=r[k]+delta;
+  let before=-Infinity,after=Infinity;
+  for(const ref of m.refs.slice(1)){
+   if(ref[other]>=high||ref[other]+ref[cross]<=low)continue;
+   if(ref[k]+ref[dim]<=pos+best)before=Math.max(before,ref[k]+ref[dim]);
+   if(ref[k]>=pos+r[dim]-best)after=Math.min(after,ref[k])
+  }
+  const gap=(after-before-r[dim])/2,offset=before+gap-pos;
+  if(gap>0&&Math.abs(offset)<best)choice={k,before,after,gap,value:delta+offset}
+ }
+ if(!choice)return fallback;
+ m.lines.push(choice);return choice.value
+}
+function drawAlignment(){
+ if(arranging()){
+  for(const o of selected().slice(1)){const r=visual(o);line(r.x,r.y,r.w,r.h,'#80e4db')}
+ }
+ if(!moving?.lines?.length)return;
+ const m=moving,r=m.pageGroup&&m.result?{...m.frame,x:m.frame.x+m.result.dx,y:m.frame.y+m.result.dy}:m.a.resize&&m.object?visual(m.object):m.group.length?unionBox(m.group.map(v=>visual(v.o))):hits.find(b=>b.kind===tab&&b.i===sel);
+ if(!r)return;
+ ctx.save();ctx.strokeStyle='#72f8ed';ctx.lineWidth=1.5/scale;
+ for(const {k,target,ref,p,gap,before,after} of m.lines){
+  const vertical=k==='x',dim=vertical?'w':'h';
+
+  if(gap){
+   if(Math.abs(r[k]-before-gap)>1)continue;
+   const mid=vertical?r.y+r.h/2:r.x+r.w/2;
+   for(const [a,b] of [[before,r[k]],[r[k]+r[dim],after]]){
+    const value=String(Math.round(b-a)),center=(a+b)/2;
+    ctx.beginPath();ctx.moveTo(vertical?a:mid,vertical?mid:a);ctx.lineTo(vertical?b:mid,vertical?mid:b);ctx.stroke();
+    const x=vertical?center:mid+15,y=vertical?mid-10:center;
+    box(x-12,y-7,24,14,'#102321');text(value,x,y,11,'#72f8ed',22)
+   }
+   continue
+  }
+  if(Math.abs(r[k]+p*r[dim]-target)>1)continue;
+  const span=unionBox([ref,r]);
+  const a=vertical?span.y:span.x,b=a+(vertical?span.h:span.w);
+  ctx.beginPath();ctx.moveTo(vertical?target:a-9,vertical?a-9:target);ctx.lineTo(vertical?target:b+9,vertical?b+9:target);ctx.stroke();
+  for(const v of [a,b])box((vertical?target:v)-1.5,(vertical?v:target)-1.5,3,3,'#72f8ed')
+ }
+ ctx.restore()
+}
+function transformBox(){
+ if(pageSelection!==null)return;
+ if(tab==='Layers'&&eligible(activeArt()))return bounds(activeArt());
+ const layer=stockPages[tab]?.[sel];
+ // The stock header extends behind the opaque body; use its full numeric size, not clipped canvas bounds, to resize.
+ if(layer?.[2]==='BackgroundHeader')return;
+ if(nativeSharedMoveLayer(layer)&&!['card','presets','presetButton'].includes(layer[3]))return;
+ const keys=layer?.[5];
+ if(tab==='Buttons'||tab==='Menu & pause'||tab==='Gameplay'&&(gameBackgroundLayer(game[sel])||game[sel]?.[3]==='meterBg')||previewGeometryLayer(layer)||keys?.includes('xpos')&&keys.includes('wide'))return hits.find(h=>h.kind===tab&&h.i===sel)
+}
+function handles(){
+ const r=transformBox();if(!r)return [];
+ const size=clamp(4.5*W/canvas.getBoundingClientRect().width,2,6);
+ return ['nw','ne','se','sw','n','s','e','w'].map(dir=>({
+  dir,size,r,x:r.x+r.w*(dir.includes('w')?0:dir.includes('e')?1:.5),
+  y:r.y+r.h*(dir.includes('n')?0:dir.includes('s')?1:.5)
+ }))
+}
+function drawHandles(){
+ for(const {x,y,size} of handles()){
+  box(x-size,y-size,size*2,size*2,'#141414');box(x-size+.8,y-size+.8,size*2-1.6,size*2-1.6,'#ffda69')
+ }
+}
+function resizeHit(x,y){
+ for(const a of handles())if(Math.abs(x-a.x)<=a.size+1&&Math.abs(y-a.y)<=a.size+1)return {...a.r,resize:a.dir}
+}
+function resizeActive(m,dx,dy,e){
+ const {a,object:o}=m,d=a.resize,west=d.includes('w'),north=d.includes('n'),horizontal=west||d.includes('e'),vertical=north||d.includes('s');
+ const layer=tab==='Layers',customButton=tab==='Buttons',minW=layer?2:customButton?24:4,minH=layer?2:customButton?12:4;
+ const maxW=layer?2048:Math.max(minW,Math.floor(west?a.x+a.w:W-a.x+.001)),maxH=layer?1000:Math.max(minH,Math.floor(north?a.y+a.h:H-a.y));
+ const limitH=customButton?Math.min(200,maxH):maxH;
+ let w=a.w,h=a.h;
+ if(e.shiftKey&&horizontal&&vertical){
+  const u=(west?-dx:dx)/a.w,v=(north?-dy:dy)/a.h;
+  const factor=clamp(1+(Math.abs(u)>Math.abs(v)?u:v),Math.max(minW/a.w,minH/a.h),Math.min(maxW/a.w,limitH/a.h));
+  w=Math.round(a.w*factor);h=Math.round(a.h*factor)
+ }else{
+  const side=(k,n,delta,reverse)=>{const sign=reverse?-1:1;
+   return Math.round(n+sign*magnetic(m,k,delta,sign*(snap(n+sign*delta,e.altKey)-n),e.altKey||!!o?.angle,reverse?'start':'end'))};
+  if(horizontal)w=clamp(side('x',a.w,dx,west),minW,maxW);
+  if(vertical)h=clamp(side('y',a.h,dy,north),minH,limitH)
+ }
+ const x=a.x+(west?a.w-w:0),y=a.y+(north?a.h-h:0);
+ if(o){o.w=w;o.h=h;o.x=clamp(Math.round(x-W/2),...limits(o,'x'));o.y=clamp(Math.round(y),...limits(o,'y'))}
+ else{
+  const l=list()[sel],b=info(l),values={};
+  if(nativeSharedMoveLayer(l)){
+   S.files={...m.prev.files};resizeNativeSharedLayer(l,w,h);return
+  }
+  if(previewGeometryLayer(l)){
+   const prior=(!m.equipmentNative&&m.prev.stockGeometry?.[previewGeometryId(l)])||{dx:0,dy:0,dw:0,dh:0};
+   setPreviewGeometry(l,{dx:prior.dx+Math.round(x-a.x),dy:prior.dy+Math.round(y-a.y),dw:prior.dw+Math.round(w-a.w),dh:prior.dh+Math.round(h-a.h)});
+   return
+  }
+  if(horizontal)values.wide=w;if(vertical)values.tall=h;
+  const [ox,oy,pw,ph]=controlParent(l);
+  if(west||horizontal&&val(b,'xpos').startsWith('cs'))values.xpos=anchor(x-ox,pw,w,val(b,'xpos'));
+  if(north||vertical&&val(b,'ypos').startsWith('cs'))values.ypos=anchor(y-oy,ph,h,val(b,'ypos'));
+  patch(l[1],b,values)
+ }
+}
+
+// Native/mixed multi-layer translation. One captured baseline, one shared delta.
+// Generated runtime positions are not editable by pretending they are RES xpos/ypos.
+function groupMoveAnchor(raw,delta){
+ raw=String(raw||'0').trim();delta=Math.round(delta);
+ const factor=raw.match(/^(cs|rs|p)([+-]?[\d.]+)([+-][\d.]+)?$/);
+ if(factor){const offset=px(factor[3])+delta;return factor[1]+factor[2]+(offset?(offset>0?'+':'')+offset:'')}
+ const relative=raw.match(/^([crf])([+-]?[\d.]*)$/);
+ if(relative)return relative[1]+(px(relative[2])+(relative[1]==='c'?delta:-delta));
+ return String(px(raw)+delta)
+}
+function groupMoveOwner(ref,l){
+ if(ref.t==='Gameplay'){
+  const owner=l[3]==='meterBg'?l[5]:l[3]==='healthBg'?0:l[3]==='ammoBg'?2:-1;
+  if(owner>=0)return {t:'Gameplay',i:owner};
+ }
+ if(ref.t==='Scoreboard'){
+  if(l[3]==='stat')return {t:ref.t,i:stockPages.Scoreboard.findIndex(v=>v[3]==='statistics')};
+  if(l[3]!=='frame')return {t:ref.t,i:0};
+ }
+ if(ref.t==='Equipment'&&l[3]==='presetButton')return {t:ref.t,i:stockPages.Equipment.findIndex(v=>v[3]==='presets')};
+ return null
+}
+function capturePageMoveGroup(refs=pageSelected()){
+ const items=[],skipped=[],seen=new Set(),baseline={files:{...S.files},stockGeometry:{...S.stockGeometry}},candidates=[];
+ const rectFor=(r,l)=>{
+  const h=hits.find(v=>v.kind===r.t&&v.i===r.i);
+  if(h)return {x:h.x,y:h.y,w:h.w,h:h.h};
+  if(r.t==='Layers'&&r.o.visible)return visual(r.o);
+  if(r.t==='Buttons'&&r.o.show)return visual(r.o);
+  return null
+ };
+ for(const source of refs){
+  const r=pageRef(source.t,source.i,source.o);if(!r){skipped.push(source);continue}
+  const l=r.t==='Gameplay'?game[r.i]:r.t==='Menu & pause'?menu[r.i]:stockPages[r.t]?.[r.i],rect=rectFor(r,l);
+  if(!rect){skipped.push(r);continue}
+  if(['Layers','Buttons'].includes(r.t)){
+   if(r.o.visible===false||r.o.show===false||r.o.locked){skipped.push(r);continue}
+   candidates.push({r,rect,type:'object',key:r.o,start:{x:r.o.x,y:r.o.y}});continue
+  }
+  if(!l||!hasControl(l)){skipped.push(r);continue}
+  if(previewGeometryLayer(l)){
+   if(!previewEditingAllowed()){if(['presetButton','presets'].includes(l[3])){candidates.push({r,l,rect,type:'presetNative',key:'presetNative:'+l[3]+':'+(l[6]??'strip')});continue}skipped.push(r);continue}
+   const id=previewGeometryId(l),v=previewOffsets(l);
+   candidates.push({r,l,rect,type:'preview',key:'preview:'+id,id,start:{...v}});continue
+  }
+  if(r.t==='Gameplay'&&['cross','damage'].includes(l[3])){skipped.push(r);continue}
+  if(l[3]==='stat'){
+   const nodes=[l[2]+'Label',l[2]].map(id=>({id,b:findBlock(statsPanel(),id)})).filter(v=>v.b),[ax,ay,aw,ah]=statParent(),[fx,fy,fw,fh]=localRect(findBlock(tree(score),'scores'));
+   candidates.push({r,l,rect,type:'stat',key:'stat:'+l[2],nodes:nodes.map(({id,b})=>({id,rawX:val(b,'xpos','0'),rawY:val(b,'ypos','0')})),bounds:[Math.max(ax,fx,0),Math.max(ay,fy,0),Math.min(ax+aw,fx+fw,W),Math.min(ay+ah,fy+fh,H)]});continue
+  }
+  const axes=r.t==='Gameplay'&&l[3]==='target'?['ypos']:stockPages[r.t]?(l[5]||[]).filter(k=>['xpos','ypos'].includes(k)):['xpos','ypos'];
+  if(!axes.length){skipped.push(r);continue}
+  const b=info(l),get=k=>l[3]==='meter'?meterRootValue(l,k)||'0':val(b,k,'0');candidates.push({r,l,rect,type:'native',key:l[1]+'|'+l[2],axes,rawX:get('xpos'),rawY:get('ypos')});
+ }
+ for(const c of candidates){
+  if(seen.has(c.key)){skipped.push(c.r);continue}seen.add(c.key);
+  // Selected descendants follow their selected parent once via VGUI or preview geometry.
+  let owner=c.l&&groupMoveOwner(c.r,c.l),inherited=false;
+  while(owner){const p=candidates.find(v=>samePageRef(v.r,owner));if(p){inherited=true;break}const l=owner.t==='Gameplay'?game[owner.i]:stockPages[owner.t]?.[owner.i];owner=l&&groupMoveOwner(owner,l)}
+  if(inherited){items.push({...c,type:'inherited'});continue}
+  items.push(c)
+ }
+ const moving=items.filter(c=>c.type!=='inherited');
+ const frame=moving.length?unionBox(moving.map(c=>c.rect)):null;
+ return {items,skipped,frame,refs:items.map(c=>c.r),baseline};
+}
+function moveNativePageGroup(group,dx,dy){
+ // Always apply from pointer-down state, including resource-text offsets.
+ S.files={...group.baseline.files};S.stockGeometry={...group.baseline.stockGeometry};
+ const items=group.items.filter(c=>c.type!=='inherited'),lo=[-Infinity,-Infinity],hi=[Infinity,Infinity];
+ const restrict=(axis,a,b)=>{lo[axis]=Math.max(lo[axis],Math.min(0,a));hi[axis]=Math.min(hi[axis],Math.max(0,b))};
+ for(const c of items){
+  if(c.type==='object'){
+   const o=c.r.o,x=c.start.x,y=c.start.y;
+   if(c.r.t==='Buttons'){restrict(0,Math.ceil(-W/2)-x,Math.floor(W/2-o.w)-x);restrict(1,-y,H-o.h-y)}
+   else{restrict(0,-2048-x,2048-x);restrict(1,-1000-y,1000-y)}
+  }else if(c.type==='stat'){
+   const [x,y,r,b]=c.bounds;restrict(0,x-c.rect.x,r-c.rect.x-c.rect.w);restrict(1,y-c.rect.y,b-c.rect.y-c.rect.h)
+  }else if(c.type==='native'){if(!c.axes.includes('xpos'))restrict(0,0,0);if(!c.axes.includes('ypos'))restrict(1,0,0)
+  }else if(c.type==='preview'){
+   restrict(0,-2048-c.start.dx,2048-c.start.dx);restrict(1,-2048-c.start.dy,2048-c.start.dy)
+  }
+ }
+ dx=clamp(Math.round(dx),lo[0],hi[0]);dy=clamp(Math.round(dy),lo[1],hi[1]);
+ for(const c of items){
+  if(c.type==='object'){c.r.o.x=c.start.x+dx;c.r.o.y=c.start.y+dy}
+  else if(c.type==='preview')setPreviewGeometry(c.l,{...c.start,dx:c.start.dx+dx,dy:c.start.dy+dy});
+  else if(c.type==='presetNative')moveNativePreset(c.l,dx,dy);
+  else if(c.type==='stat'){for(const n of c.nodes){const values={};if(dx)values.xpos=groupMoveAnchor(n.rawX,dx);if(dy)values.ypos=groupMoveAnchor(n.rawY,dy);if(Object.keys(values).length)patch(score,findBlock(statsPanel(),n.id),values)}}
+  else if(c.type==='native'){
+   const values={};if(dx&&c.axes.includes('xpos'))values.xpos=groupMoveAnchor(c.rawX,dx);if(dy&&c.axes.includes('ypos'))values.ypos=groupMoveAnchor(c.rawY,dy);
+   if(Object.keys(values).length)patch(c.l[1],info(c.l),values)
+  }
+ }
+ return {dx,dy,moved:items.length,skipped:group.skipped.length}
+}
+
+
+const popup=$('popup');
+function dismiss(){popup.hidden=true;popup.replaceChildren()}
+function selectOnly(a){
+ if(stockPages[a.kind]){const l=stockPages[a.kind][a.i];return !nativeSharedMoveLayer(l)&&!previewGeometryLayer(l)&&l[3]!=='stat'&&!l[5].includes('xpos')}
+ return a.kind==='Gameplay'&&['cross','damage'].includes(game[a.i][3])
+}
+function hitUnder(x,y,multi=false){
+ const handle=resizeHit(x,y);if(handle)return handle;
+ if(tab==='Layers'&&!multi&&!picked(x,y)&&scene==='Gameplay')return;
+ if(tab==='Layers'&&picked(x,y))return picked(x,y)
+ const candidates=hits.filter(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h||a.caption&&x>=a.caption[0]&&x<=a.caption[0]+a.caption[2]&&y>=a.caption[1]&&y<=a.caption[1]+a.caption[3]);
+ if(stockPages[scene])return candidates.at(-1);
+ const hit=candidates.find(a=>a.kind===tab&&a.i===sel)||candidates.at(-1);
+ if(tab==='Layers'&&!multi)return hit;
+ const target=scene;
+ const g=picked(x,y,target);
+ return hit?.kind==='Players'&&tab!=='Players'&&g?g:hit||g
+}
+function endMove(e,cancel=false){
+ const m=moving;if(!m||e?.pointerId!=null&&m.id!==e.pointerId)return;
+ moving=null;
+ if(canvas.hasPointerCapture?.(m.id))canvas.releasePointerCapture(m.id);
+ if(cancel){S=m.prev;if(m.pageGroup)pageSelection=m.pageGroup.selection.map(r=>pageRef(r.t,r.i)).filter(Boolean);if(m.equipmentNative)equipmentDesignPreview=false}
+ else if(m.kind==='Players'&&e?.clientX!=null){
+  const [x,y]=point(e),a=hits.find(v=>v.kind==='Players'&&x>=v.x&&x<v.x+v.w&&y>=v.y&&y<v.y+v.h);
+  if(a&&a.i!==sel){[S.slots[a.i],S.slots[sel]]=[S.slots[sel],S.slots[a.i]];sel=a.i;m.changed=true}
+ }else if(!cancel&&!m.changed&&m.kind==='Loadout'&&list()[sel]?.[3]==='classButton')role=list()[sel][6];
+ if(!cancel&&m.changed){remember(m.prev);noticeStudio(m.pageGroup?`${m.result?.moved||0} movable layers updated; ${m.result?.skipped||0} fixed/hidden layers skipped`:m.kind==='Players'?'Positions swapped':m.a.resize?'Size updated':'Position updated')}
+ canvas.style.cursor='default';render()
+}
+canvas.onpointerdown=e=>{
+ if(draft||e.button!==0||e.isPrimary===false||advancedEditorTab(tab))return;
+ if(moving)endMove(null);
+ dismiss();
+ const [x,y]=point(e),a=hitUnder(x,y,!!(e.ctrlKey||e.metaKey||pageSelection!==null));if(!a)return;
+ e.preventDefault();
+ if(e.ctrlKey||e.metaKey){togglePageLayer(a.kind,a.i);return}
+ if(e.shiftKey&&(pageSelection!==null||!arranging()||tab!==a.kind)){extendPageLayer(a.kind,a.i);return}
+ if(pageSelection!==null&&pageLayerSelected(a.kind,a.i)&&pageSelected().length>1){
+  const selection=pageSelected(),pageGroup=capturePageMoveGroup(selection);pageGroup.selection=selection;
+  if(!pageGroup.frame){noticeStudio('Selected layers are fixed, hidden or protected; select movable native controls.',true);return}
+  moving={id:e.pointerId,x,y,a,kind:tab,prev:snapshot(),group:[],pageGroup,frame:pageGroup.frame,lines:[]};moving.refs=referenceBoxes(moving);
+  try{canvas.setPointerCapture(e.pointerId)}catch{}canvas.style.cursor='grabbing';draw();return
+ }
+ if(pageSelection!==null)clearPageSelection();
+ if(selectOnly(a)){
+  showItem(a.kind,a.i);return
+ }
+ if(tab===a.kind&&arranging()&&e.shiftKey){selectObject(a.i,true);return}
+ const preserve=tab===a.kind&&arranging()&&selected().includes(objects()[a.i]);
+ if(!preserve){extraSelection=[];sel=a.i}
+ tab=a.kind;if(tab==='Layers')scene=S.graphics[sel].scene;hover=-1;
+ const object=arranging()?objects()[a.i]:null;
+ const start=object?[W/2+object.x,object.y]:tab==='Players'||stockPages[tab]?[a.x,a.y]:pos(list()[sel]);
+ moving={id:e.pointerId,x,y,start,a,kind:tab,prev:snapshot(),object,group:object?captureGroup():[],lines:[],equipmentNative:scene==='Equipment'&&!equipmentDesignPreview};
+ moving.frame=a.resize||!object?a:unionBox(moving.group.map(v=>visual(v.o)));
+ moving.refs=referenceBoxes(moving);
+ try{canvas.setPointerCapture(e.pointerId)}catch{}
+ canvas.style.cursor=a.resize?a.resize+'-resize':'grabbing';draw()
+};
+function movePointer(e){
+ const [x,y]=point(e),m=moving;
+ if(!m){
+  const a=hitUnder(x,y),v=a?.kind==='Buttons'?a.i:-1;if(v!==hover){hover=v;draw()}
+  const selectable=a&&selectOnly(a);
+  canvas.style.cursor=a?.resize?a.resize+'-resize':selectable?'pointer':a?'grab':'default';return
+ }
+ if(m.id!==e.pointerId)return;
+ if(e.buttons===0&&e.type==='pointermove'){endMove(e);return}
+ const {a,start,object}=m;
+ let dx=x-m.x,dy=y-m.y;
+ const axis=e.shiftKey&&!a.resize?(Math.abs(dx)>Math.abs(dy)?'y':'x'):null;
+ if(axis==='x'||!m.pageGroup&&m.kind==='Gameplay'&&game[sel][3]==='target')dx=0;if(axis==='y')dy=0;
+ m.delta={x:dx,y:dy};
+ if(!m.changed&&Math.abs(dx)+Math.abs(dy)<1)return;
+ if(!m.pageGroup&&m.kind==='Players'){draw();text(db.names[S.slots[sel]]||'Empty',x,y-12,16,'#ffde6e');return}
+ try{
+  const free=e.altKey;m.lines=[];
+  if(m.pageGroup){const f=m.frame;const gx=axis==='x'?0:magnetic(m,'x',dx,snap(f.x+dx,free)-f.x,free);const gy=axis==='y'?0:magnetic(m,'y',dy,snap(f.y+dy,free)-f.y,free);const result=moveNativePageGroup(m.pageGroup,gx,gy);m.result=result;m.changed=!!(result.dx||result.dy);draw();return}
+  if(a.resize){resizeActive(m,dx,dy,e)}else{
+   const half=W/2;
+   const bx=axis==='x'?a.x-half:Math.round(a.x-half+magnetic(m,'x',dx,snap(a.x-half+dx,free)-a.x+half,free));
+   const by=axis==='y'?a.y:Math.round(a.y+magnetic(m,'y',dy,snap(a.y+dy,free)-a.y,free));
+   const sx=clamp(bx,Math.ceil(-half),Math.max(Math.ceil(-half),Math.floor(half-a.w)));
+   const sy=clamp(by,0,Math.max(0,480-a.h));
+   if(object){moveGroup(m.group,'x',bx+half-a.x);moveGroup(m.group,'y',by-a.y)}
+   else{
+    const l=list()[sel],b=info(l);
+    if(nativeSharedMoveLayer(l)){
+     S.files={...m.prev.files};m.changed=moveNativeSharedLayer(l,Math.round(sx+half-a.x),Math.round(sy-a.y));draw();return;
+    }else if(previewGeometryLayer(l)){
+     const prior=(!m.equipmentNative&&m.prev.stockGeometry?.[previewGeometryId(l)])||{dx:0,dy:0,dw:0,dh:0};
+     setPreviewGeometry(l,{dx:prior.dx+Math.round(sx+half-a.x),dy:prior.dy+Math.round(sy-a.y),dw:prior.dw,dh:prior.dh});
+    }else if(l[3]==='stat'){
+     S.files={...m.prev.files};
+     moveStat(l[2],Math.round(sx+half-a.x),Math.round(sy-a.y));
+    }else{
+    const [ox,oy,pw,ph]=controlParent(l);
+    const values={};
+    if(dx&&axis!=='x')values.xpos=anchor(start[0]+sx+half-a.x-ox,pw,0,val(b,'xpos'));
+    if(dy&&axis!=='y')values.ypos=anchor(start[1]+sy-a.y-oy,ph,0,val(b,'ypos'));
+    S.files={...m.prev.files};
+    if(Object.keys(values).length)patch(l[1],info(l),values)
+    }
+   }
+  }
+  m.changed=true;draw()
+ }catch(err){endMove(e,true);warn(err)}
+}
+canvas.onpointermove=movePointer;
+canvas.onpointerup=e=>endMove(e);
+canvas.onpointercancel=e=>endMove(e,true);
+canvas.onlostpointercapture=e=>{if(moving&&moving.id===e.pointerId&&!canvas.hasPointerCapture?.(e.pointerId))endMove(e)};
+canvas.onpointerleave=()=>{if(!moving){hover=-1;draw()}};
+window.addEventListener('pointermove',e=>{if(moving&&e.target!==canvas)movePointer(e)});
+window.addEventListener('pointerup',e=>endMove(e));
+window.addEventListener('blur',()=>{dismiss();endMove(null)});
+window.addEventListener('pointerdown',e=>{if(!popup.hidden&&!popup.contains(e.target))dismiss()},true);
+window.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){dismiss();if(moving)endMove(null,true);else if(pageSelection!==null||extraSelection.length){clearPageSelection();render()}return}
+ if(moving||draft||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.target?.isContentEditable||$('iconDialog').open)return;
+ if(e.key==='Delete'&&deleteSafeSelected()){e.preventDefault();return}
+ if(!arranging()||!selected().length)return;
+ if(e.key==='Escape'){extraSelection=[];render();return}
+ if(tab==='Layers'){
+ if(e.key==='Delete'){e.preventDefault();const group=selected();if(group.length>1)change(()=>{S.graphics=S.graphics.filter(g=>!group.includes(g));clearPageSelection();sel=S.graphics.findLastIndex(g=>g.scene===scene)},'Selected artwork deleted');else deleteArt()}
+ if(e.ctrlKey&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateArt()}
+ }
+ const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowDown:[0,1],ArrowUp:[0,-1]}[e.key];
+ if(delta){e.preventDefault();change(()=>{const n=e.shiftKey?10:e.altKey?1:S.snap?S.step:1;const g=captureGroup();moveGroup(g,'x',delta[0]*n);moveGroup(g,'y',delta[1]*n)})}
+});
+canvas.oncontextmenu=e=>{
+ e.preventDefault();if(draft)return;
+ if(moving)endMove(null);
+ const [x,y]=point(e),a=hitUnder(x,y);
+ dismiss();
+ const item=actionRow;
+ if(a){
+  if(tab==='Layers'&&a.kind===tab&&selected().length>1&&selected().includes(S.graphics[a.i])){item('Merge selected',mergeLayers,'layer-group');positionPopup(e);return}
+  if(pageSelection!==null&&pageLayerSelected(a.kind,a.i)&&selectedSafeLayerMenu()){positionPopup(e);return}
+  clearPageSelection();tab=a.kind;sel=a.i;render();
+  if(tab==='Players'){
+   popup.append(title(positions[sel]));
+   db.names.forEach((v,i)=>item((S.slots[sel]===i?'✓ ':'')+(v||'Empty'),()=>change(()=>S.slots[sel]=i)));
+   item('Use stock team',()=>change(()=>{S.gear='stock';S.showPlayers=true}))
+  }else if(tab==='Layers'){
+   const g=activeArt();
+   popup.append(title(g.name));
+   item('Duplicate',duplicateArt);item('Copy layer',()=>{clipArt={...g}});item('Move to front',()=>shiftArt(100));item('Move to back',()=>shiftArt(-100));
+   if(g.type!=='Text')item('Choose image…',uploadArt);
+   item('Lock layer',()=>change(()=>g.locked=true));item('Hide',()=>change(()=>g.visible=false));item('Delete',deleteArt)
+  }else if(tab==='Buttons'){
+   const b=S.buttons[sel];popup.append(title(b.label));item('Choose icon…',()=>pickIcon(b));
+   item('Duplicate',()=>change(()=>{if(S.buttons.length>=32)throw Error('Button limit reached');sel=S.buttons.push({...cloneButton(b),y:clamp(b.y-b.h-8,0,480-b.h)})-1}));
+   item('Center horizontally',()=>change(()=>b.x=-Math.round(b.w/2)));
+   item('Hide button',()=>change(()=>b.show=false));item('Delete button',()=>change(()=>S.buttons.splice(sel,1)))
+  }else{
+   const l=list()[sel];popup.append(title(l[0]));
+   item('Inspect resource',()=>openRes(l[1],l[2]));
+   if(previewHideable(l)||decorativeLayer(l))safeLayerMenu(l,item);
+   else if(!stockPages[scene]&&!['target','timer'].includes(l[3]))item('Hide control',()=>change(()=>patch(l[1],info(l),{visible:0})))
+  }
+  popup.append(el('hr'))
+ }
+ if(['Menu','Pause'].includes(scene))item(menuHeaderIndex()>=0?'Edit header':'Add header',editMenuHeader);
+ if(['Menu','Pause'].includes(scene))item('Add button here',()=>change(()=>{if(S.buttons.length>=32)throw Error('Button limit reached');tab='Buttons';sel=S.buttons.push({...newButton(2,clamp(snap(x-W/2-54),Math.ceil(-W/2),Math.floor(W/2-108)),clamp(snap(y-12),0,456)),scene})-1}));
+ if(artTargets.includes(scene)){
+  item('Add rectangle',()=>addGraphic('Rectangle',x,y));item('Add ellipse',()=>addGraphic('Ellipse',x,y));item('Add text',()=>addGraphic('Text',x,y));
+  if(clipArt)item('Paste layer',()=>addGraphic(clipArt.type,x,y,clipArt));
+ }
+ item(S.snap?'Disable snapping':'Enable snapping',()=>change(()=>S.snap=!S.snap));
+ positionPopup(e)
+};
+function positionPopup(e){
+ popup.hidden=false;popup.style.left=clamp(e.clientX,4,innerWidth-popup.offsetWidth-6)+'px';popup.style.top=clamp(e.clientY,4,innerHeight-popup.offsetHeight-6)+'px';popup.scrollTop=0
+};
+$('grid').onclick=()=>change(()=>S.grid=!S.grid);
+$('snap').onclick=()=>change(()=>S.snap=!S.snap);
+$('spacing').onchange=e=>change(()=>S.step=+e.target.value);
+
+// Editor workspace state is separate from the HUD project, undo history and compiled files.
+const dockLayoutKey='tf2.hud.studio.workspace.v1',dockPanelIds=['propDock','stackDock','libraryDock'];
+const dockPanelNames={propDock:'Properties',stackDock:'Layers',libraryDock:'Library'};
+const dockLayoutDefaults=()=>({version:1,leftWidth:290,rightWidth:380,panels:{
+ propDock:{dock:'right',order:0,w:380,h:365,x:80,y:55},
+ stackDock:{dock:'right',order:1,w:380,h:505,x:130,y:90},
+ libraryDock:{dock:'left',order:0,w:290,h:700,x:45,y:45}
+}});
+function normalizeDockLayout(raw){
+ const out=dockLayoutDefaults();
+ if(!raw||typeof raw!=='object'||raw.version!==1)return out;
+ const int=(v,lo,hi,d)=>Number.isFinite(v)?clamp(Math.round(v),lo,hi):d;
+ for(const k of ['leftWidth','rightWidth'])out[k]=int(raw[k],210,680,out[k]);
+ for(const id of dockPanelIds){
+  const dst=out.panels[id],src=raw.panels?.[id];if(!src||typeof src!=='object')continue;
+  if(['left','right','float'].includes(src.dock))dst.dock=src.dock;
+  for(const [k,min,max] of [['order',0,2],['w',210,900],['h',140,1400],['x',0,4000],['y',0,4000]])dst[k]=int(src[k],min,max,dst[k])
+ }
+ for(const side of ['left','right','float'])dockPanelIds.filter(id=>out.panels[id].dock===side).sort((a,b)=>out.panels[a].order-out.panels[b].order).forEach((id,i)=>out.panels[id].order=i);
+ return out
+}
+function loadDockLayout(){
+ try{return normalizeDockLayout(JSON.parse(localStorage.getItem(dockLayoutKey)||'null'))}catch{return dockLayoutDefaults()}
+}
+let dockLayout=loadDockLayout(),dockGesture=null,dockReady=false;
+function saveDockLayout(){try{localStorage.setItem(dockLayoutKey,JSON.stringify(dockLayout))}catch{}}
+function resetDockLayout(){dockLayout=dockLayoutDefaults();applyDockLayout();saveDockLayout()}
+const sidePanelIds=side=>dockPanelIds.filter(id=>dockLayout.panels[id].dock===side).sort((a,b)=>dockLayout.panels[a].order-dockLayout.panels[b].order);
+function updatePanelDock(id,side,order,save=true){
+ if(!dockPanelIds.includes(id)||!['left','right','float'].includes(side))return false;
+ const others=sidePanelIds(side).filter(k=>k!==id),index=Number.isFinite(order)?clamp(Math.round(order),0,others.length):others.length;
+ dockLayout.panels[id].dock=side;others.splice(index,0,id);others.forEach((k,i)=>dockLayout.panels[k].order=i);
+ for(const other of ['left','right','float'].filter(v=>v!==side))sidePanelIds(other).forEach((k,i)=>dockLayout.panels[k].order=i);
+ applyDockLayout();if(save)saveDockLayout();return true
+}
+function updatePanelSize(id,w,h,save=true){
+ if(!dockPanelIds.includes(id))return false;
+ const p=dockLayout.panels[id];
+ if(Number.isFinite(w)){
+  p.w=clamp(Math.round(w),210,900);
+  if(p.dock!=='float')dockLayout[p.dock+'Width']=clamp(p.w,210,680)
+ }
+ if(Number.isFinite(h))p.h=clamp(Math.round(h),140,1400);
+ applyDockLayout();if(save)saveDockLayout();return true
+}
+function applyDockLayout(){
+ if(!dockReady)return;
+ const root=$('workspace'),r=root.getBoundingClientRect();
+ const mobile=innerWidth<=740;
+ root.classList.toggle('stock-workspace',!!stockPages[scene]);
+ const sideOf=id=>mobile&&dockLayout.panels[id].dock==='float'?'right':dockLayout.panels[id].dock;
+ const visible=side=>dockPanelIds.some(id=>sideOf(id)===side&&!$(id).hidden);
+ const left=visible('left'),right=visible('right'),limit=Math.max(210,r.width-260);
+ let lw=left?Math.min(dockLayout.leftWidth,limit):0,rw=right?Math.min(dockLayout.rightWidth,limit):0;
+ if(left&&right&&lw+rw>limit){
+  const factor=limit/(lw+rw);lw=Math.max(175,Math.round(lw*factor));rw=Math.max(175,Math.round(rw*factor))
+ }
+ root.style.setProperty('--left-dock',lw+'px');root.style.setProperty('--right-dock',rw+'px');
+ $('leftDock').hidden=!left;$('dock').hidden=!right;$('floatDock').hidden=!visible('float');
+ for(const [side,hostId] of [['left','leftDock'],['right','dock'],['float','floatDock']]){
+  const host=$(hostId),ids=dockPanelIds.filter(id=>sideOf(id)===side).sort((a,b)=>dockLayout.panels[a].order-dockLayout.panels[b].order);
+  ids.forEach((id,i)=>{
+   const panel=$(id),p=dockLayout.panels[id];
+   if(host.children[i]!==panel)host.insertBefore(panel,host.children[i]||null);
+   panel.dataset.dock=side;panel.querySelector('.dock-picker').value=p.dock;
+   if(side==='float'){
+    const w=clamp(p.w,Math.min(210,r.width),Math.max(1,r.width-8)),h=clamp(p.h,Math.min(140,r.height),Math.max(1,r.height-8));
+    panel.style.width=w+'px';panel.style.height=h+'px';panel.style.left=clamp(p.x,0,Math.max(0,r.width-w))+'px';panel.style.top=clamp(p.y,0,Math.max(0,r.height-h))+'px';
+    panel.style.flexBasis='auto';panel.style.zIndex=String(2+p.order)
+   }else{
+    panel.style.width='';panel.style.height='';panel.style.left='';panel.style.top='';panel.style.zIndex='';
+    panel.style.flexBasis=p.h+'px'
+   }
+  })
+ }
+}
+function beginDockGesture(e,id,kind){
+ if(dockGesture||moving||e.button!==0||e.isPrimary===false||innerWidth<=740)return;
+ const panel=$(id),pr=panel.getBoundingClientRect(),root=$('workspace'),rr=root.getBoundingClientRect();
+ e.preventDefault();e.stopPropagation();
+ const before=JSON.parse(JSON.stringify(dockLayout));
+ dockGesture={id,kind,pointer:e.pointerId,x:e.clientX,y:e.clientY,pr,rr,before,started:false};
+ if(kind==='height'){
+  const side=dockLayout.panels[id].dock;
+  if(side!=='float'){
+   const ids=sidePanelIds(side).filter(k=>!$(k).hidden),i=ids.indexOf(id);
+   dockGesture.peer=ids[i+1]||null;
+   dockGesture.sizes=Object.fromEntries(ids.map(k=>[k,$(k).getBoundingClientRect().height]))
+  }
+ }
+}
+function dockTarget(g,e){
+ const r=$('workspace').getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+ if(y<0||y>r.height||x<0||x>r.width)return null;
+ const l=$('leftDock'),right=$('dock');
+ const edge=Math.min(105,r.width/5);
+ const leftWidth=l.hidden?0:l.getBoundingClientRect().width,rightWidth=right.hidden?0:right.getBoundingClientRect().width;
+ if(x<=Math.max(edge,leftWidth))return 'left';
+ if(x>=r.width-Math.max(edge,rightWidth))return 'right';
+ return null
+}
+function moveDockGesture(e){
+ const g=dockGesture;if(!g||e.pointerId!==g.pointer)return;
+ const dx=e.clientX-g.x,dy=e.clientY-g.y;
+ if(!g.started&&Math.abs(dx)+Math.abs(dy)<5)return;
+ g.started=true;e.preventDefault();
+ const root=$('workspace'),p=dockLayout.panels[g.id],r=root.getBoundingClientRect();
+ if(g.kind==='move'){
+  if(p.dock!=='float'||!g.lifted){
+   p.w=clamp(Math.round(g.pr.width),210,900);p.h=clamp(Math.round(g.pr.height),140,1400);
+   updatePanelDock(g.id,'float',99,false);g.lifted=true
+  }
+  p.x=Math.round(clamp(g.pr.left-g.rr.left+dx,0,Math.max(0,r.width-Math.min(p.w,r.width-8))));
+  p.y=Math.round(clamp(g.pr.top-g.rr.top+dy,0,Math.max(0,r.height-Math.min(p.h,r.height-8))));
+  root.dataset.dropSide=dockTarget(g,e)||'float';applyDockLayout()
+ }else if(g.kind==='width'){
+  const side=g.before.panels[g.id].dock,sign=side==='right'?-1:1;
+  updatePanelSize(g.id,g.pr.width+dx*sign,null,false)
+ }else if(g.kind==='height'){
+  if(g.sizes){
+   for(const [id,h] of Object.entries(g.sizes))dockLayout.panels[id].h=clamp(Math.round(h),140,1400);
+   const max=g.peer?g.sizes[g.id]+g.sizes[g.peer]-140:Math.max(140,r.height);
+   const h=clamp(Math.round(g.pr.height+dy),140,max);p.h=h;
+   if(g.peer)dockLayout.panels[g.peer].h=clamp(Math.round(g.sizes[g.peer]+g.sizes[g.id]-h),140,1400);
+   applyDockLayout()
+  }else updatePanelSize(g.id,null,g.pr.height+dy,false)
+ }
+}
+function finishDockGesture(e,cancel=false){
+ const g=dockGesture;if(!g||e?.pointerId!=null&&e.pointerId!==g.pointer)return;
+ dockGesture=null;delete $('workspace').dataset.dropSide;
+ if(cancel){dockLayout=normalizeDockLayout(g.before);applyDockLayout();return}
+ if(!g.started)return;
+ if(g.kind==='move'&&e){
+  const side=dockTarget(g,e);
+  if(side){
+   const ids=sidePanelIds(side).filter(id=>id!==g.id&&!$(id).hidden);
+   const i=ids.findIndex(id=>{const r=$(id).getBoundingClientRect();return e.clientY<r.top+r.height/2});
+   const beforeId=i<0?null:ids[i],all=sidePanelIds(side).filter(id=>id!==g.id);
+   updatePanelDock(g.id,side,beforeId?all.indexOf(beforeId):all.length,false)
+  }
+ }
+ applyDockLayout();saveDockLayout()
+}
+function initDockLayout(){
+ const root=$('workspace');if(!root?.querySelector||dockReady)return;
+ dockReady=true;root.classList.add('dock-ready');
+ for(const id of dockPanelIds){
+  const panel=$(id),head=panel.querySelector('.panelHead');
+  panel.classList.add('workspacePanel');head.classList.add('dock-grip');
+  head.title='Drag '+dockPanelNames[id]+' panel to move or dock it';
+  head.onpointerdown=e=>{if(!e.target.closest('button,input,select,textarea'))beginDockGesture(e,id,'move')};
+  const move=el('span','⋮⋮','dock-drag-icon');move.setAttribute('aria-hidden','true');head.prepend(move);
+  const picker=select([['left','Dock left'],['right','Dock right'],['float','Float panel']],dockLayout.panels[id].dock,v=>updatePanelDock(id,v));
+  picker.className='dock-picker';picker.title='Move '+dockPanelNames[id]+' panel';picker.setAttribute('aria-label','Move '+dockPanelNames[id]+' panel');head.append(picker);
+  for(const [kind,label] of [['width','Resize width'],['height','Resize height']]){
+   const grip=el('div',null,'dock-resize-'+kind);grip.title=label+' (drag or use arrow keys)';grip.tabIndex=0;
+   grip.setAttribute('role','separator');grip.setAttribute('aria-label',label+' of '+dockPanelNames[id]);grip.setAttribute('aria-orientation',kind==='width'?'vertical':'horizontal');
+   grip.onpointerdown=e=>beginDockGesture(e,id,kind);
+   grip.onkeydown=e=>{
+    const d=kind==='width'?({ArrowLeft:-20,ArrowRight:20}[e.key]):({ArrowUp:-20,ArrowDown:20}[e.key]);if(!d)return;
+    e.preventDefault();const p=dockLayout.panels[id],r=panel.getBoundingClientRect();
+    updatePanelSize(id,kind==='width'?r.width+d:null,kind==='height'?r.height+d:null)
+   };panel.append(grip)
+  }
+ }
+ $('resetWorkspace').onclick=resetDockLayout;
+ window.addEventListener('pointermove',moveDockGesture);window.addEventListener('pointerup',e=>finishDockGesture(e));
+ window.addEventListener('pointercancel',e=>finishDockGesture(e,true));window.addEventListener('blur',()=>finishDockGesture(null,true));
+ window.addEventListener('keydown',e=>{if(e.key==='Escape'&&dockGesture){e.preventDefault();finishDockGesture(null,true)}});
+ window.addEventListener('resize',()=>{if(dockGesture)finishDockGesture(null,true);applyDockLayout()});
+ applyDockLayout()
+}
+
+const stockNames=['News mailbox','Loadout','Mann Co. Store','Settings','Play','Quit TF2','Resume game','Disconnect','News article'];
+const gameNames=['Health cross','Class portrait','Weapon ammo','Chat','Kill feed','Round timer','Shared item meter (base)','Medic ÜberCharge','Sticky count / shield recharge','Sticky launch charge','Engineer buildings','Spy disguise','Bow charge','King of the Hill timers','Team status','Damage numbers','Crosshair','Target ID','CTF objectives','Engineer metal','Health background','Ammo background','Class portrait background',...genericMeterDefs.map(v=>v[1]),...meterBackgroundDefs.map(l=>l[0])];
+function showItem(t,i,extend=false){
+ if(!leave())return;
+ draft=false;
+ if(tab===t&&arranging()&&extend&&(t!=='Layers'||S.graphics[i].scene===scene)){selectObject(i,true);return}
+ clearPageSelection();tab=t;filter='';$('inspect').scrollTop=0;
+ if(t==='Layers')scene=S.graphics[i].scene;
+ chooseLayer(i)
+}
+// Layer groups organize the editor only; the rows retain their native selection IDs and draw order.
+function defaultFolder(t,i,l){
+ const [name,,id,kind]=l;
+ if(t==='Scoreboard'){
+  if(['statistics','stat'].includes(kind))return 'Player statistics';
+  if(kind==='players'||/PlayerList|Columns/i.test(id))return 'Team rosters';
+  if(/^(Blue|Red)/.test(id))return 'Team headers';
+  return 'Scoreboard frame & details'
+ }
+ if(t==='Loadout'){
+  if(['classes','classButton','prompt','promptPosition'].includes(kind))return 'Class picker';
+  if(kind==='shortcut')return 'Utility tiles';
+  return 'Screen frame & navigation'
+ }
+ if(t==='Equipment'){
+  if(['slots','slotStyle','card'].includes(kind))return 'Equipment cards';
+  if(['model','label','toggle','presets','presetButton'].includes(kind))return 'Class & presets';
+  return 'Screen frame & navigation'
+ }
+ if(t==='Items'){
+  if(['items','itemStyle','itemCard'].includes(kind))return 'Item grid';
+  if(['button','search'].includes(kind)||/^(NameFilter|CurPage)/.test(id))return 'Search & navigation';
+  return 'Screen frame & labels'
+ }
+ if(t==='Gameplay'){
+  if([0,1,2,17,19].includes(i)||gameBackgroundLayer(l))return 'Health, class & ammo';
+  if(meterKinds.includes(l[3])||l[3]==='meterBg')return 'Weapon & item meters';
+  if([10,11].includes(i))return 'Class abilities & meters';
+  if([5,13,14,18].includes(i))return 'Round & objectives';
+  return 'Combat & communication'
+ }
+ return 'Native menu controls'
+}
+function makeLayerFolder(name,id,rows){
+ const a=btn('',()=>toggleLayerFolder(id),'folder');
+ a.folderId=id;a.folderName=name;a.category='folder';a.searchText='';
+ a.folderArrow=fa('chevron-down');a.folderIcon=fa('folder-open');
+ a.append(a.folderArrow,a.folderIcon,el('span',name),el('small',String(rows.length)));
+ a.title='Expand or collapse '+name;
+ a.setAttribute('aria-controls',rows.map((r,j)=>(r.id='stack-group-'+encodeURIComponent(id)+'-'+j)).join(' '));
+ return a
+}
+let previousRow=null;
+function populateStack(){
+ const stack=$('stack');const previousScroll=stack.scrollTop;stack.replaceChildren();let current=null;const groups=new Map();
+ stackTools();
+ function item(t,i,name,symbol,hidden=false,raw='',fn=null,folder='Other layers'){
+  const active=pageLayerSelected(t,i);
+  const g=t==='Layers'?S.graphics[i]:null,b=t==='Buttons'?S.buttons[i]:null;
+  const row=el('div',null,'layerRow'+(active?' active':''));
+  if(active&&i===sel)current=row;
+  row.category=g?(g.type==='Text'?'text':g.src?'image':'shape'):b||t==='Menu & pause'?'button':t==='Players'?'player':t==='Background'?'image':t==='Resource'?'text':'hud';
+  row.searchText=(name+' '+raw).toLowerCase();row.layerRef=pageRef(t,i);
+  const preview=stockPages[t]?.[i],previewOnly=previewHideable(preview),nativeLayer=t==='Gameplay'?game[i]:preview,decoration=decorativeLayer(nativeLayer);
+  const native=t==='Gameplay'&&![5,17].includes(i)||t==='Menu & pause'&&![5,6,7,8].includes(i);
+  if(g||b||native||previewOnly||decoration){
+   const eye=mini(hidden?'eye-slash':'eye',(hidden?'Show ':'Hide ')+name,()=>change(()=>{
+    if(g)g.visible=hidden;else if(b)b.show=hidden;else if(previewOnly)setPreviewHidden(preview,!hidden);else if(decoration)setDecorationVisible(nativeLayer,hidden);else{
+     const l=(t==='Gameplay'?game:menu)[i];if(gameBackgroundLayer(l))setGameBackgroundVisible(l,hidden);else patch(l[1],info(l),{visible:hidden?1:0})
+    }
+   }));eye.disabled=draft||previewOnly&&!previewEditingAllowed();if(previewOnly&&!previewEditingAllowed())eye.title='Game-controlled layer; open Experimental preview to hide';if(hidden)eye.className+=' off';row.append(eye)
+  }else row.append(el('span',null,'spacer'));
+  const a=btn('',fn||((e)=>stackPick(t,i,e)),'pickRow');
+  a.title=raw||name;if(t==='Menu & pause'&&sharedStock(i)){a.title+=' · Shared between menus';const icon=fa('link');icon.title='Shared TF2 control';row.append(icon)}a.setAttribute('aria-pressed',String(active));a.append(thumbnail(t,i),el('span',name,'layerName'));row.append(a);
+  if(g)row.append(mini(g.locked?'lock':'lock-open',g.locked?'Unlock':'Lock',()=>change(()=>g.locked=!g.locked),draft));
+  if(b||g&&!g.locked)enableReorder(row,t,i,b||g);
+  if(!fn)row.oncontextmenu=e=>layerMenu(e,t,i);
+  const id=scene+'/'+folder;row.groupId=id;
+  if(!groups.has(id))groups.set(id,{name:folder,rows:[]});groups.get(id).rows.push(row)
+ }
+
+ function graphics(target){
+  for(let i=S.graphics.length-1;i>=0;i--){
+   const g=S.graphics[i];if(g.scene===target)item('Layers',i,isMenuHeader(g)?(target==='Pause'?'Pause header':'Menu header'):g.name,g.type==='Text'?'T':g.src?'IMG':'◇',!g.visible,g.type+' '+g.name,null,isMenuHeader(g)||['Stage vignette','Pause dimmer','Bottom fade'].includes(g.name)?'Header & backgrounds':'Custom artwork')
+  }
+ }
+ function defaults(t,data,names){
+  data.forEach((l,i)=>{
+   if(t==='Menu & pause'&&!nativeHere(i))return;
+   if(!hasControl(l))return;
+   const folder=defaultFolder(t,i,l);
+   item(t,i,names[i],'UI',previewHideable(l)?effectivePreviewHidden(l):decorativeLayer(l)?!decorationVisible(l):val(info(l),'visible')==='0',l[2],null,folder);
+   if(t==='Gameplay'&&(i===0||i===2)){
+    for(const [name,id] of i===0?[['Health value','PlayerStatusHealthValue']]:[['Clip count','AmmoInClip'],['Reserve ammo','AmmoInReserve']])
+     item('Resource',-1,name,'↳',false,id,()=>openRes(i===0?pfile:afile,id),folder)
+   }
+  })
+ }
+ if(scene==='Gameplay'){
+  defaults('Gameplay',game,gameNames);graphics('Gameplay')
+ }else if(stockPages[scene]){
+  defaults(scene,stockPages[scene],stockPages[scene].map(l=>l[0]))
+ }else{
+  for(let i=S.buttons.length-1;i>=0;i--){const b=S.buttons[i];if(here(b))item('Buttons',i,b.label,'B',!b.show,'',null,'Custom buttons')}
+  defaults('Menu & pause',menu,stockNames);graphics(scene);
+  if(scene==='Menu'){
+   positions.forEach((p,i)=>item('Players',i,p+' / '+(db.names[S.slots[i]]||'Empty'),String(i+1),false,'',null,'Player displays'));
+   item('Background',0,[S.showPlayers&&!isStock()?'Live podium':'Normal menu','Custom background','Photo overlay'][['stage','photo','overlay'].indexOf(S.mode)],'BG',false,'',null,'Background')
+  }
+ }
+ for(const [id,{name,rows}] of groups)stack.append(makeLayerFolder(name,id,rows),...rows);
+ filterStack();
+ stack.scrollTop=previousScroll;
+ const key=scene+'-'+tab+'-'+sel;
+ if(current&&key!==previousRow&&!current.hidden){
+  const area=stack.getBoundingClientRect(),r=current.getBoundingClientRect();
+  if(r.top<area.top||r.bottom>area.bottom)stack.scrollTop+=r.top-area.top-area.height/2+r.height/2
+ }
+ previousRow=key
+}
+$('layerSearch').oninput=filterStack;
+function addButton(){
+ if(!['Menu','Pause'].includes(scene)||!leave())return;draft=false;
+ change(()=>{if(S.buttons.length>=32)throw Error('Maximum 32 buttons.');clearPageSelection();tab='Buttons';sel=S.buttons.length;S.buttons.push({...newButton(2,-54,Math.max(38,410-S.buttons.filter(here).length*30)),scene})})
+}
+$('newButton').onclick=addButton;
+$('newArt').onclick=()=>{
+ if(!artTargets.includes(scene)||!leave())return;
+ draft=false;clearPageSelection();addGraphic($('newShape').value)
+};
+for(const t of types)$('newShape').add(new Option(t,t));
+function workspace(){
+ const advanced=advancedEditorTab(tab),standalone=specialEditorTabs.includes(tab);
+ $('propDock').hidden=standalone;$('png').disabled=standalone;
+ if(standalone){$('stackDock').hidden=$('libraryDock').hidden=true;$('preview').hidden=true;$('sourceDesk').hidden=false;$('options').hidden=true;$('canvasArea').className='reading';$('sourceDesk').append(detail);return}
+ $('newButton').hidden=!['Menu','Pause'].includes(scene);
+ $('newArt').hidden=$('newShape').hidden=!artTargets.includes(scene);
+ $('stackDock').hidden=false;
+ $('libraryDock').hidden=!advanced;
+ $('layers').hidden=!advanced;
+ $('libraryName').textContent=tab;
+ $('dock').className=[advanced?'advanced':'',stockPages[scene]?'stock':''].join(' ').trim();
+
+ if(tab==='Background'||tab==='Players'){
+  const nodes=[...left.children];if(tab==='Players')nodes.splice(1);
+  right.prepend(...nodes)
+ }
+ const detailTools={Buttons:1,Players:2,Gameplay:1,'Menu & pause':0}[tab]||(stockPages[tab]?detail.children.length:0);
+ $('options').append(...[...detail.children].slice(0,detailTools));
+ arrangePanel();
+ if(!advanced&&['Menu','Pause'].includes(scene))$('options').append(btn(menuHeaderIndex()>=0?'Edit header':'Add header',editMenuHeader));
+ if(!advanced&&scene==='Menu')$('options').append(modeChoice());
+ $('options').hidden=!$('options').children.length;
+ $('sourceDesk').hidden=!advanced;
+ (advanced?$('sourceDesk'):$('inspect')).append(detail);
+ $('preview').hidden=tab==='Resources';
+ $('canvasArea').className=advanced?'reading':'';
+ populateStack();
+}
+
+const fa=name=>iconNode('solid/'+name);
+const menuGlyphs=['envelope','shirt','store','gear','play','power-off','play','right-from-bracket','newspaper'];
+const gameGlyphs=['heart-pulse','user','bullseye','comments','skull','stopwatch','bolt','syringe','bomb','shield','wrench','masks-theater','arrow-up','trophy','table-list','burst','crosshairs','id-card','flag','wrench','image','image','image',...genericMeterDefs.map(()=> 'bolt'),...meterBackgroundDefs.map(()=> 'image')];
+const commandGlyphs={'Duplicate':'clone','Copy layer':'copy','Move to front':'arrow-up-long','Move to back':'arrow-down-long','Choose image':'image','Lock layer':'lock','Hide':'eye-slash','Delete':'trash-can','Choose icon':'shapes','Center horizontally':'align-center','Hide button':'eye-slash','Delete button':'trash-can','Inspect resource':'file-code','Hide control':'eye-slash','Add button here':'square-plus','Add rectangle':'square','Add ellipse':'circle','Add text':'font','Paste layer':'paste','Disable snapping':'magnet','Enable snapping':'magnet','Use equipped loadouts':'shirt','Use stock team':'users','Empty':'xmark'};
+function actionRow(t,fn,icon){
+ const checked=t.startsWith('✓ '),label=checked?t.slice(2):t;
+ const a=btn('',()=>{dismiss();fn()},checked?'checked':'');
+ a.append(fa(icon||(checked?'check':commandGlyphs[label.replace(/…$/,'')]||'user')),el('span',label));popup.append(a)
+}
+function mini(icon,label,fn,disabled=false){
+ const a=btn('',fn,'mini');a.append(fa(icon));a.title=label;a.setAttribute('aria-label',label);a.disabled=disabled;return a
+}
+function buttonAppearance(b){
+ if(b.opacity==null||b.opacity===100)return b;
+ const v={...b};
+ for(const k of ['alpha','edgeAlpha','textAlpha','iconAlpha'])v[k]=Math.round(b[k]*b.opacity/100);
+ return v
+}
+function thumbnail(t,i){
+ const frame=el('span',null,'thumb'),cv=el('canvas'),c=cv.getContext('2d');cv.width=90;cv.height=62;
+ frame.append(cv);
+ if(t==='Layers'){
+  const g=S.graphics[i],r=visual(g),k=Math.min(80/r.w,54/r.h);
+  c.translate(45,31);c.scale(k,k);paintGraphic(c,{...g,x:-g.w/2,y:-g.h/2,opacity:100,blend:'source-over'},0)
+ }else if(t==='Buttons'){
+  const b=S.buttons[i],k=Math.min(84/b.w,54/b.h);
+  c.translate(45,31);c.scale(k,k);c.translate(-b.w/2,-b.h/2);
+  c.fillStyle=css(rgb(b.bg,b.alpha));c.fillRect(0,0,b.w,b.h);
+  if(b.edge){c.lineWidth=b.edge;c.strokeStyle=b.border;c.strokeRect(0,0,b.w,b.h)}
+  const p=iconPos(b);if(hasIcon(b))paintIcon(c,b,p.x,p.y,p.size);
+  if(b.display!=='icon'){c.fillStyle=b.fg;c.font='15px Barlow, sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(b.label,(p.inset+b.w)/2,b.h/2,Math.max(1,b.w-p.inset-4))}
+ }else{
+  const l=stockPages[t]?.[i],stock=l&&hasControl(l)?l[3]==='classButton'||l[3]==='shortcut'?stockImage(materialKey(val(info(l),'inactiveimage'))):l[3]==='chrome'?stockImage(materialKey(val(info(l),'image'))):sampleLayer(l)?sampleImage(l,l[3]==='model'?art[classPortraitKey(role)]:l[6]<4?art[weaponsByClass[role][l[6]]]:null):null:null;
+  const img=stock|| (t==='Players'?art[S.slots[i]]:t==='Background'?(S.mode!=='stage'&&image||art.stage):t==='Gameplay'&&i===1?art[classImage(role,team==='RED'?'red':'blue')]:null);
+  if(img){
+   const k=(stock?Math.min:Math.max)(90/img.width,62/img.height);c.drawImage(img,(90-img.width*k)/2,(62-img.height*k)/2,img.width*k,img.height*k)
+  }else frame.replaceChildren(fa(t==='Gameplay'?gameGlyphs[i]:t==='Menu & pause'?menuGlyphs[i]:t==='Players'?'user':stockPages[t]?'sliders':'font'))
+ }
+ return frame
+}
+const folderStorage='tf2.hud.studio.layer-folders.v1';
+function restoreFolded(){
+ try{const a=JSON.parse(localStorage.getItem(folderStorage)||'[]');
+  return new Set(Array.isArray(a)?a.slice(0,128).filter(x=>typeof x==='string'&&x.length<=100):[]);
+ }catch{return new Set()}
+}
+let kindFilter='',folded=restoreFolded();
+function toggleLayerFolder(id){
+ if(folded.has(id))folded.delete(id);else folded.add(id);
+ try{localStorage.setItem(folderStorage,JSON.stringify([...folded]))}catch{}
+ filterStack()
+}
+function stackTools(){
+ const tools=$('layerTools'),bottom=$('layerActions');tools.replaceChildren();bottom.replaceChildren();
+ const kinds=el('div',null,'kinds');
+ for(const [id,glyph,label] of [['','filter','All layers'],['image','image','Images'],['text','font','Text'],['shape','shapes','Shapes'],['button','arrow-pointer','Buttons'],['player','user','Players'],['hud','crosshairs','HUD elements']]){
+  const a=mini(glyph,label,()=>{kindFilter=kindFilter===id?'':id;populateStack()});
+  a.className+=' '+(kindFilter===id?'pressed':'');kinds.append(a)
+ }
+ kinds.prepend(el('span','Kind'));tools.append(kinds);
+ const group=selected(),g=group[0],artwork=tab==='Layers'&&!!g,buttonsMode=tab==='Buttons'&&!!g;
+ const update=(k,v)=>change(()=>{for(const o of group)o[k]=v});
+ const blend=select(blends.map(b=>[b,b==='source-over'?'Normal':b[0].toUpperCase()+b.slice(1).replaceAll('-',' ')]),g?.blend||'source-over',v=>update('blend',v));
+ blend.disabled=!artwork;blend.title=artwork?'Blend selected artwork':'Blending applies to artwork';blend.setAttribute('aria-label','Blend mode');
+ function percent(label,key){
+  const n=input(g?.[key]??100,v=>update(key,v),'number',0,100);n.disabled=!g;
+  if(group.some(o=>(o[key]??100)!==(g[key]??100))){n.value='';n.placeholder='—'}
+  return add(el('label',label),n,document.createTextNode('%'))
+ }
+ const controls=el('div',null,'mix');controls.append(blend,percent('Opacity','opacity'),percent('Fill',buttonsMode?'alpha':'fillOpacity'));tools.append(controls);
+ const up=dir=>change(()=>{
+  if(artwork){
+   const items=S.graphics,idx=items.map((o,i)=>o.scene===scene?i:-1).filter(i=>i>=0);
+   const target=idx[clamp(idx.indexOf(sel)+dir,0,idx.length-1)];items.splice(sel,1);items.splice(target,0,g);sel=target
+  }else{
+   const ids=S.buttons.map((b,i)=>here(b)?i:-1).filter(i=>i>=0);const target=ids[clamp(ids.indexOf(sel)+dir,0,ids.length-1)];S.buttons.splice(sel,1);S.buttons.splice(target,0,g);sel=target
+  }
+ });
+ bottom.append(mini('layer-group','Merge selected artwork (Ctrl+E)',mergeLayers,!artwork||group.length<2),mini('lock','Lock selected artwork',()=>update('locked',true),!artwork),
+  mini('eye-slash','Hide selection',()=>update(artwork?'visible':'show',false),!g),
+  mini('arrow-up-long','Move forward',()=>up(1),!g||group.length>1),
+  mini('arrow-down-long','Move backward',()=>up(-1),!g||group.length>1),
+  mini('clone','Duplicate layer',()=>artwork?duplicateArt():change(()=>{if(S.buttons.length>=32)throw Error('Button limit reached');sel=S.buttons.push({...cloneButton(g),y:Math.max(0,g.y-12)})-1}),!g||group.length>1),
+  mini('square-plus','New artwork layer',()=>$('newArt').onclick(),!artTargets.includes(scene)),
+  mini('trash-can','Delete selection',()=>change(()=>{const list=objects();for(const o of group)list.splice(list.indexOf(o),1);extraSelection=[];sel=Math.max(0,sel-1)}),!g))
+}
+function filterStack(){
+ const q=$('layerSearch').value.trim().toLowerCase(),filtering=!!(q||kindFilter);
+ const headers=new Map(),matches=new Set(),active=new Set();
+ const rows=[...$('stack').children];
+ for(const a of rows)if(a.folderId)headers.set(a.folderId,a);
+ for(const a of rows){
+  if(a.folderId)continue;
+  const head=headers.get(a.groupId);
+  const ok=(!kindFilter||a.category===kindFilter)&&(!q||a.searchText.includes(q)||head?.folderName.toLowerCase().includes(q));
+  if(ok)matches.add(a.groupId);
+  if(a.className.includes(' active'))active.add(a.groupId);
+  a.hidden=!ok||(!filtering&&folded.has(a.groupId))
+ }
+ for(const [id,h] of headers){
+  const expanded=filtering||!folded.has(id);h.hidden=!matches.has(id);
+  h.setAttribute('aria-expanded',String(expanded));
+  h.className='folder'+(!expanded&&active.has(id)?' has-active':'');
+  const arrow=fa(expanded?'chevron-down':'chevron-right'),icon=fa(expanded?'folder-open':'folder');
+  h.replaceChildren(arrow,icon,el('span',h.folderName),el('small',String(rows.filter(r=>r.groupId===id).length)));
+ }
+}
+function layerMenu(e,t,i){
+ e.preventDefault();dismiss();if(!leave())return;draft=false;if(pageSelection!==null&&pageLayerSelected(t,i)&&selectedSafeLayerMenu()){positionPopup(e);return}if(t===tab&&arranging()&&selected().includes(objects()[i])&&selected().length>1&&t==='Layers'){actionRow('Merge selected',mergeLayers,'layer-group');positionPopup(e);return}showItem(t,i);
+ if((t==='Layers'||t==='Buttons')&&scene!=='Gameplay')actionRow('Copy to '+(scene==='Pause'?'Main Menu':'Pause Menu'),copyPageItem,'copy');
+ if(t==='Layers'){
+  const g=S.graphics[i];actionRow(g.locked?'Unlock':'Lock layer',()=>change(()=>g.locked=!g.locked),g.locked?'unlock':'lock');
+  actionRow(g.visible?'Hide':'Show',()=>change(()=>g.visible=!g.visible),g.visible?'eye-slash':'eye');
+  if(!g.locked){actionRow('Duplicate',duplicateArt);actionRow('Move to front',()=>shiftArt(100));actionRow('Move to back',()=>shiftArt(-100));actionRow('Delete',deleteArt)}
+ }else if(t==='Buttons'){
+  const b=S.buttons[i];actionRow('Choose icon',()=>pickIcon(b));actionRow(b.show?'Hide button':'Show button',()=>change(()=>b.show=!b.show),b.show?'eye-slash':'eye');
+  actionRow('Delete button',()=>change(()=>S.buttons.splice(i,1)))
+ }else if(t==='Players'){
+  db.names.forEach((v,j)=>actionRow(v||'Empty',()=>change(()=>S.slots[i]=j),j===S.slots[i]?'check':'user'))
+ }else if(t==='Background')actionRow('Choose image',()=>{requested=1;$('photo').click()});
+ else{const l=list()[i];safeLayerMenu(l);actionRow('Inspect resource',()=>openRes(l[1],l[2]))}
+ positionPopup(e)
+}
+let draggedRow=null;
+function enableReorder(row,t,i,o){
+ row.draggable=true;
+ row.ondragstart=e=>{
+  draggedRow={t,i,o};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',o.name||o.label)
+ };
+ row.ondragend=()=>{draggedRow=null;row.style.boxShadow=''};
+ const accepts=()=>draggedRow&&draggedRow.t===t&&draggedRow.i!==i&&(draggedRow.o.scene||'Menu')===(o.scene||'Menu');
+ row.ondragover=e=>{
+  if(!accepts())return;
+  e.preventDefault();e.dataTransfer.dropEffect='move';
+  row.style.boxShadow='inset 0 '+(draggedRow.i<i?'2px':'-2px')+' #ffdb61'
+ };
+ row.ondragleave=()=>row.style.boxShadow='';
+ row.ondrop=e=>{
+  e.preventDefault();row.style.boxShadow='';
+  if(!accepts()||!leave())return;
+  const from=draggedRow.i;draggedRow=null;draft=false;
+  change(()=>{
+   tab=t;extraSelection=[];if(o.scene)scene=o.scene;
+   const data=objects();data.splice(i,0,data.splice(from,1)[0]);sel=i
+  },'Layer order updated')
+ }
+}
+
+const storageKey='tf2.hud.studio.last.v1';
+let revision=0,largeDB=null,readyForSave=false;
+function projectDB(){
+ if(!largeDB)largeDB=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('HUD-Studio-Projects',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('projects');
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error)
+ });
+ return largeDB
+}
+async function largeProject(key,data){
+ const db=await projectDB();
+ return new Promise((ok,fail)=>{
+  const tx=db.transaction('projects',data?'readwrite':'readonly'),store=tx.objectStore('projects');
+  const req=data?store.put(data,key):store.get(key);
+  tx.oncomplete=()=>ok(req.result);
+  tx.onabort=()=>fail(tx.error)
+ })
+}
+function savedStatus(msg){$('autosave').textContent=msg}
+async function autosave(){
+ if(!readyForSave||moving||draft)return;
+ const id=++revision;
+ try{
+  const data=JSON.stringify({design:S,smart,guide,role,scene,mode,team,teamSize,healthState,pipePreview,medicPreview,presetPreview,classPreviewState,equipmentDesignPreview,pause,tab,sel,res,blockId});
+  try{localStorage.setItem(storageKey,data)}
+  catch(e){
+   if(id!==revision)return;
+   savedStatus('Saving locally…');
+   const key=storageKey+':large';
+   await largeProject(key,data);
+   if(id!==revision)return;
+   localStorage.setItem(storageKey,JSON.stringify({key}))
+  }
+  dirty=false;savedStatus('Saved locally')
+ }catch(e){if(id===revision){dirty=true;savedStatus('Autosave unavailable · Save design')}}
+}
+async function restoreLocal(){
+ const previous=S;
+ try{
+  const raw=localStorage.getItem(storageKey);if(!raw)return false;
+  let p=JSON.parse(raw);
+  if(p.key===storageKey+':large')p=JSON.parse(await largeProject(p.key));
+  validate(p.design,true);S=p.design;
+  for(const l of requiredControls())info(l);
+  smart=p.smart!==false;guide=!!p.guide;
+  $('guide').classList?.toggle('active',guide);
+  scene=Object.hasOwn(pageNames,p.scene)?p.scene:'Menu';if(p.pause&&p.tab==='Menu & pause')scene='Pause';
+  if(Number.isInteger(p.role)&&p.role>=1&&p.role<=9)role=p.role;
+  mode=['CTF','Round','KOTH'].includes(p.mode)?p.mode:'CTF';
+  if(['RED','BLU'].includes(p.team))team=p.team;
+  if([6,12].includes(p.teamSize))teamSize=p.teamSize;
+  if(['Full','Low','Overheal'].includes(p.healthState))healthState=p.healthState;
+  pipePreview=p.pipePreview==='shield'?'shield':'count';medicPreview=p.medicPreview==='vaccinator'?'vaccinator':'normal';
+  presetPreview=Number.isInteger(p.presetPreview)&&p.presetPreview>=0&&p.presetPreview<=3?p.presetPreview:0;
+  classPreviewState=['active','near','far'].includes(p.classPreviewState)?p.classPreviewState:'active';equipmentDesignPreview=false;
+  pause=!!p.pause;
+  if(tabs.includes(p.tab)||Object.hasOwn(stockPages,p.tab))tab=p.tab;
+  if(p.mode==='Scoreboard'&&scene==='Gameplay'&&tab==='Gameplay')scene=tab='Scoreboard';
+  if(Object.hasOwn(db.files,p.res))res=p.res;
+  if(Number.isInteger(p.blockId)&&p.blockId>=0)blockId=p.blockId;
+  if(Number.isInteger(p.sel)&&p.sel>=0)sel=p.sel;
+  savedStatus('Restored local design');return true
+ }catch(e){S=previous;tab='Buttons';sel=0;savedStatus('Could not restore local design');return false}
+}
+
+const pageNames={Menu:'Main Menu',Pause:'Pause Menu',Gameplay:'Gameplay',Scoreboard:'Scoreboard (Tab)',Loadout:'Loadout',Equipment:'Class Equipment',Items:'Item Picker'};
+const pageViews={};
+const buttonPageOf=b=>b.scene||'Menu';
+const here=b=>buttonPageOf(b)===scene;
+const nativeHere=i=>scene==='Pause'?[1,2,3,4,6,7].includes(i):scene==='Menu'&&![6,7].includes(i);
+const sharedStock=i=>[1,2,3,4].includes(i);
+function rememberView(){
+ if(advancedEditorTab(tab))return;
+ pageViews[scene]={tab,sel,item:arranging()?objects()[sel]:null,query:$('layerSearch').value,kind:kindFilter,scroll:$('stack').scrollTop}
+}
+function switchPage(name){
+ if(!leave()||moving)return;
+ rememberView();dismiss();draft=false;clearPageSelection();scene=name;pause=name==='Pause';filter='';
+ const v=pageViews[name];
+ tab=v?.tab||(pause?'Menu & pause':name==='Menu'?'Buttons':name);
+ sel=v?.sel??(pause?6:0);
+ if(v?.item&&arranging())sel=objects().indexOf(v.item);
+ $('layerSearch').value=v?.query||'';kindFilter=v?.kind||'';
+ $('stack').scrollTop=v?.scroll||0;$('inspect').scrollTop=0;
+ render();autosave()
+}
+function drawPages(){
+ const n=$('nav');n.replaceChildren();
+ const icons={Menu:'layer-group',Pause:'pause',Gameplay:'crosshairs',Scoreboard:'table-list',Loadout:'users',Equipment:'shirt',Items:'box-open'};
+ for(const [k,name] of Object.entries(pageNames)){
+  const a=btn(name,()=>switchPage(k),scene===k?'document active':'document');
+  a.prepend(fa(icons[k]));
+  a.setAttribute('aria-pressed',String(scene===k));n.append(a)
+ }
+ n.append(el('div',null,'grow'));
+ for(const [name,icon] of [['Screens','window-maximize'],['Colors','circle-half-stroke'],['Typography','font'],['Text','language'],['Resources','file-code']]){
+  const a=btn(name==='Colors'?'Color Scheme':name,()=>{rememberView();go(name)},tab===name?'active':'');a.prepend(fa(icon));a.setAttribute('aria-pressed',String(tab===name));n.append(a)
+ }
+}
+function normalizePage(){
+ pause=scene==='Pause';
+ if(stockPages[scene]&&!advancedEditorTab(tab))tab=scene;
+ if(scene==='Gameplay'&&['Players','Background','Buttons','Menu & pause'].includes(tab)){tab='Gameplay';sel=0}
+ if(scene==='Pause'&&['Players','Background'].includes(tab)){tab='Menu & pause';sel=6}
+ if(tab==='Buttons'&&(!S.buttons[sel]||!here(S.buttons[sel])))sel=S.buttons.findIndex(here);
+ if(tab==='Buttons'&&sel<0){tab='Menu & pause';sel=pause?6:0}
+ if(tab==='Menu & pause'&&!nativeHere(sel))sel=pause?6:0;
+ if(tab==='Layers'&&!activeArt()){
+  sel=S.graphics.findLastIndex(g=>g.scene===scene);
+  if(sel<0){tab=scene==='Gameplay'?'Gameplay':'Menu & pause';sel=pause?6:0}
+ }
+}
+function copyPageItem(){
+ const g=objects()[sel],dest=scene==='Pause'?'Menu':'Pause';
+ change(()=>{
+  const list=objects();
+  if(list.length>=(tab==='Buttons'?32:64))throw Error('Layer limit reached');
+  list.push({...cloneButton(g),scene:dest})
+ },'Copied to '+pageNames[dest])
+}
+const GM='resource/gamemenu.res';
+function containerRes(id,children,props={}){
+ const wrap=block(id,{ControlName:'EditablePanel',fieldName:id,xpos:0,ypos:0,wide:'f0',tall:480,zpos:-190,visible:1,enabled:1,paintbackground:0,paintborder:0,mouseinputenabled:0,...props});
+ return wrap.slice(0,wrap.lastIndexOf('}'))+'\n'+children+'\t}\n'
+}
+function compileVisibility(){
+ const src=file(GM),root=childBlocks(parseKv(src))[0];
+ if(!root)throw Error('Missing GameMenu resource root.');
+ let text='';
+ const register=(id,target,cmd='engine ',label='')=>{text+=block(id,{label,command:cmd,[target==='Pause'?'OnlyInGame':'OnlyAtMenu']:1})};
+ if(menuTexture()||S.showPlayers&&isStock()&&S.slots.some(Boolean))register('StudioMenuArt','Menu');
+ if(hasGraphics('Pause'))register('StudioPauseArt','Pause');
+ S.buttons.forEach((b,i)=>{if(b.show)register('StudioButton'+i,buttonPageOf(b),trigger(b,i),b.display==='icon'?'':b.label);if(b.show&&b.popup)register('StudioPopup'+i+'Page',buttonPageOf(b))});
+ const output=src.slice(0,root.close)+text+src.slice(root.close);parseKv(output);return output
+}
+
+let popupView=null;
+function cloneButton(b){return b.popup?{...b,popup:{...b.popup,items:b.popup.items.map(r=>({...r}))}}:{...b}}
+function newPopup(){return {w:156,h:25,gap:2,fill:'#202124',color:'#ffffff',hover:'#554d32',side:'auto',items:[{label:'Loadout',action:4,cmd:''},{label:'Backpack',action:5,cmd:''}]}}
+function popupBox(b){
+ const p=b.popup,[w,h]=S.screen.split('x').map(Number),half=w*240/h,height=(p.items.length+1)*(p.h+p.gap)+p.gap;
+ const up=p.side==='above'||p.side==='auto'&&b.y+b.h+height+3>480;
+ return {x:clamp(b.x,Math.ceil(-half),Math.floor(half-p.w)),y:clamp(up?b.y-height-3:b.y+b.h+3,0,480-height),w:p.w,h:height}
+}
+function checkPopup(b,draft){
+ const p=b.popup;
+ if(!p||!Array.isArray(p.items)||p.items.length<1||p.items.length>10||!['auto','above','below'].includes(p.side)||![p.fill,p.color,p.hover].every(v=>/^#[a-f0-9]{6}$/i.test(v)))throw Error('Invalid popup menu.');
+ for(const [v,a,z] of [[p.w,64,400],[p.h,16,34],[p.gap,0,6]])if(!Number.isInteger(v)||v<a||v>z)throw Error('Invalid popup dimensions.');
+ for(const r of p.items){
+  if(!clean(r.label,48)||!Number.isInteger(r.action)||!commands[r.action]||typeof r.cmd!=='string'||r.popup)throw Error('Check the popup actions.');
+  if(!draft)action(r)
+ }
+}
+function trigger(b,i){return b.popup?'engine vgui_togglepanel StudioPopup'+i:action(b)}
+function popupRes(b,i){
+ if(!b.show||!b.popup)return '';
+ const p=b.popup,r=popupBox(b),id='StudioPopup'+i;
+ const children=[...p.items,{label:'Close'}].map((v,j)=>{
+  const key=id+'Row'+j;
+  return block(key,{ControlName:'Button',fieldName:key,xpos:p.gap,ypos:p.gap+j*(p.h+p.gap),wide:p.w-2*p.gap,tall:p.h,visible:1,enabled:1,mouseinputenabled:1,actionsignallevel:3,paintbackground:1,paintborder:0,PaintBackgroundType:0,textAlignment:'center',font:b.font,labeltext:v.label,command:j===p.items.length?trigger(b,i):action(v),defaultBgColor_override:rgb(p.fill),armedBgColor_override:rgb(p.hover),depressedBgColor_override:rgb(p.hover),defaultFgColor_override:rgb(p.color),armedFgColor_override:rgb(p.color),depressedFgColor_override:rgb(p.color)})
+ }).join('');
+ const panel=containerRes(id,children,{visible:0,wide:r.w,tall:r.h,zpos:1,mouseinputenabled:1,paintbackground:1,bgcolor_override:'10 10 10 235'});
+ return containerRes(id+'Page',panel,{xpos:'c'+(r.x>=0?'+':'')+r.x,ypos:r.y,wide:r.w,tall:r.h,zpos:15500+i,mouseinputenabled:0})
+}
+function previewPopup(){
+ const b=S.buttons[sel];if(tab!=='Buttons'||!b?.show||!b.popup||!here(b)||popupView!==b)return;
+ const p=b.popup,r=popupBox(b),x=W/2+r.x;
+ box(x,r.y,r.w,r.h,'#101010');
+ [...p.items,{label:'Close'}].forEach((v,j)=>{
+  const y=r.y+p.gap+j*(p.gap+p.h);
+  box(x+p.gap,y,r.w-2*p.gap,p.h,p.fill);text(v.label,x+r.w/2,y+p.h/2,14,p.color,r.w-10)
+ })
+}
+function popupEditor(b){
+ right.append(field('On click',select([['command','Run command'],['popup','Open custom menu · experimental']],b.popup?'popup':'command',v=>change(()=>{
+  if(v==='popup'){b.popup=newPopup();popupView=b}else{delete b.popup;popupView=null}
+ }))));
+ if(!b.popup)return;
+ const p=b.popup;
+ right.append(hint('Uses vgui_togglepanel. TF2 may restrict this command. Preview shows the expanded menu. Use Close to dismiss it in game.'),
+ btn(popupView===b?'Hide preview':'Show preview',()=>{popupView=popupView===b?null:b;render()},'wide'));
+ for(const [i,r] of p.items.entries()){
+  const edit=(k,v)=>change(()=>{r[k]=v;checkPopup(b,true)});
+  right.append(title('Item '+(i+1)),field('Label',input(r.label,v=>edit('label',v))),
+   field('Action',select(commands.map((a,j)=>[j,a[0]]),r.action,v=>edit('action',+v))),hint(commands[r.action][2]));
+  if(r.action===custom)right.append(field('Console command',input(r.cmd,v=>edit('cmd',v))));
+  right.append(row(mini('arrow-up-long','Move up',()=>change(()=>p.items.splice(i-1,0,p.items.splice(i,1)[0])),!i),
+    mini('arrow-down-long','Move down',()=>change(()=>p.items.splice(i+1,0,p.items.splice(i,1)[0])),i===p.items.length-1),
+    mini('trash-can','Remove item',()=>change(()=>p.items.splice(i,1)),p.items.length===1)))
+ }
+ if(p.items.length<10)right.append(btn('+ Menu item',()=>change(()=>p.items.push({label:'Reload HUD',action:2,cmd:''})),'wide'));
+ const dim=(name,k,min,max)=>field(name,input(p[k],v=>change(()=>p[k]=v),'number',min,max));
+ right.append(grid(dim('Width','w',64,400),dim('Row height','h',16,34),dim('Gap','gap',0,6),field('Opens',select(['auto','above','below'],p.side,v=>change(()=>p.side=v)))),grid(color(p,'fill','Menu fill'),color(p,'color','Menu text'),color(p,'hover','Hover')))
+}
+
+let requested=1;
+$('photo').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{if(f.size>24000000||!['image/png','image/jpeg','image/webp'].includes(f.type))throw Error('Choose a PNG, JPEG or WebP under 24 MB.');
+ const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});await loadImage(url);
+ change(()=>{S.image=url;S.mode=requested===2?'overlay':'photo'},'Background ready')}catch(e){warn(e)}
+};
+$('save').onclick=()=>{try{if(draft)throw Error('Apply source changes first.');validate(S);download(new Blob([JSON.stringify(S)],{type:'application/json'}),'My-HUD.json');dirty=false;noticeStudio('Design saved. Open the JSON here to continue.')}catch(e){warn(e)}};
+$('open').onclick=()=>{if(leave())$('project').click()};
+$('project').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{if(f.size>130000000)throw Error('Project exceeds 130 MB.');const p=JSON.parse(await f.text());validate(p);if(p.image)await loadImage(p.image);for(const src of new Set(p.graphics.map(g=>g.src).filter(Boolean)))await loadImage(src);
+ if(!confirm('Open this design? Only load trusted files. HUD actions can run commands when installed in TF2.'))return;
+ const old=S;S=p;equipmentDesignPreview=false;try{for(const l of requiredControls())info(l);compileMenu()}catch(e){S=old;throw e}
+ draft=false;historyBack.length=future.length=0;for(const k in pageViews)delete pageViews[k];dirty=false;go('Buttons');autosave();noticeStudio('Design loaded')}catch(e){warn(e)}};
+$('build').onclick=async()=>{
+ if(draft||moving)return warn('Finish editing before exporting.');
+ const button=$('build');button.disabled=true;noticeStudio('Packing the HUD…');
+ try{
+  await new Promise(ok=>setTimeout(ok,35));
+  const files=compile(),blob=zip(files,usesShowcaseMap()?bytes($('map').textContent):null);
+  download(blob,'My-TF2-HUD.zip');noticeStudio('Extract 00-podium-five into tf/custom after moving the previous HUD out. Restart TF2.');
+ }catch(e){warn(e)}finally{button.disabled=false}
+};
+$('png').onclick=()=>{draw(true);canvas.toBlob(blob=>download(blob,'HUD-preview.png'));draw()};
+$('guide').onclick=()=>{guide=!guide;$('guide').classList.toggle('active',guide);draw();autosave()};
+$('help').onclick=()=>$('manual').showModal();
+function resetHud(){
+ if(moving||dockGesture){warn('Finish dragging before resetting.');return false}
+ if(!confirm('Reset the HUD design on every page to the default? This removes custom artwork, settings, and resource edits. You can Undo. Your editor workspace layout stays unchanged.'+(draft?' Unapplied source text will be discarded.':'')))return false;
+ change(()=>{S=blank();equipmentDesignPreview=false;draft=false;clearPageSelection();blockId=0},'HUD reset to default. Undo to restore your previous design.');return true
+}
+$('resetHud').onclick=resetHud;
+$('undo').onclick=()=>historyStep(historyBack,future);$('redo').onclick=()=>historyStep(future,historyBack);
+for(const s of sizes)$('size').add(new Option(s.replace('x',' × '),s));
+$('size').onchange=()=>{if(draft){$('size').value=S.screen;return warn('Apply your source changes first.')}change(()=>{const width=Math.ceil(W);S.screen=$('size').value;const [w,h]=S.screen.split('x').map(Number);for(const g of S.graphics)if(g.w===width&&g.x===-Math.round(width/2)){g.w=Math.ceil(w*480/h);g.x=-Math.round(g.w/2)}})};
+window.addEventListener('beforeunload',e=>{if(dirty||draft){e.preventDefault();e.returnValue=''}});
+window.addEventListener('keydown',e=>{if(pageSelectionShortcut(e))return;if(moving||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||!(e.ctrlKey||e.metaKey))return;
+ const ids={s:'save',z:e.shiftKey?'redo':'undo',y:'redo'};if(ids[e.key.toLowerCase()]){e.preventDefault();$(ids[e.key.toLowerCase()]).click()}});
+function prepareBaseline(){
+ db.files[MAIN]=db.files[MAIN].replace(/^\t"PodiumQueue"\n[\s\S]*$/m,'}\n');
+ if(db.files[MAIN].includes('"PodiumQueue"'))throw Error('Menu baseline mismatch.');
+ // Keep Resume clear of Play on 5:4 and 4:3 screens. Saved resource overrides take precedence.
+ db.files[DASH]=db.files[DASH].replace(/("fieldName"\s+"ResumeButton"\s+"xpos"\s+)"r298"/,'$1"r224"')
+}
+async function start(){
+ db=globalThis.__studioAssetPack.database;
+ prepareBaseline();
+ const font=new FontFace('Barlow',bytes(db.fixed['resource/fonts/barlowcondensed-semibold.ttf']).buffer);try{await font.load();document.fonts.add(font)}catch(e){console.warn('Preview font unavailable',e)}
+ await setupIcons();
+ await Promise.all(Object.entries(preview.fonts).map(async ([name,data])=>{
+  const face=new FontFace(name,bytes(data).buffer);
+  try{await face.load();document.fonts.add(face)}catch(e){console.warn(name+' preview font unavailable',e)}
+ }));
+ await Promise.all(Object.entries(preview.images).map(async ([id,data])=>art[id]=await loadImage('data:image/png;base64,'+data)));
+ await Promise.all(['game','stage',1,2,3,4,5,6,7,8,9].map(async id=>art[id]=await loadImage('data:image/png;base64,'+(db[id]||db.pics[id]))));
+ const restored=await restoreLocal();render();initDockLayout();readyForSave=true;$('loading').remove();noticeStudio(restored?'Last design restored':'Drag an edge to stretch or a corner to resize. Shift-click to group.')
+}
+
+let fontId='HudFont_body',loadedFont='',fontObject;
+async function syncFont(){
+ if(loadedFont===S.fontData)return;
+ loadedFont=S.fontData;
+ if(fontObject)document.fonts.delete(fontObject);
+ if(!S.fontData)return;
+ const data=S.fontData;
+ try{
+  const face=await new FontFace('MyHud',bytes(data)).load();
+  if(S.fontData!==data)return;document.fonts.add(face);fontObject=face;draw()
+ }catch(e){warn(e)}
+}
+function fontPage(){
+ schemeChooser();if(extendedSchemeTypography())return;
+ const groups=childBlocks(findBlock(tree(SCHEME),'Fonts')).filter(x=>childBlocks(x).length>0);
+ const group=groups.find(g=>g.name===fontId)||groups[0],entry=childBlocks(group)[0];
+ const q=input('',()=>{});q.placeholder='Search fonts';const listEl=el('div',null,'list');
+ const show=()=>{listEl.replaceChildren();for(const g of groups.filter(o=>o.name.toLowerCase().includes(q.value.toLowerCase())))listEl.append(btn(g.name,()=>{fontId=g.name;render()},g===group?'active':''))};
+ show();left.append(title('Font styles'),q,listEl);
+ const upload=el('input');upload.type='file';upload.accept='.ttf';upload.hidden=true;
+ upload.onchange=async()=>{
+  try{
+   const f=upload.files[0];if(!f)return;
+   if(f.size>8000000)throw Error('Choose a font under 8 MB.');
+   const a=new Uint8Array(await f.arrayBuffer()),family=fontName(a);
+   await new FontFace('Check',a).load();
+   let data='';for(let i=0;i<a.length;i+=16000)data+=String.fromCharCode(...a.subarray(i,i+16000));
+   change(()=>{S.fontData=btoa(data);S.family=family;patch(SCHEME,entry,{name:family})},'Custom font applied to '+group.name)
+  }catch(e){warn(e)}
+ };
+ const families=[...new Set([val(entry,'name'),...(S.family?[S.family]:[]),'Barlow Condensed','TF2','TF2 Build','TF2 Secondary','Arial','Verdana','Tahoma','Trebuchet MS','Impact','Segoe UI',...groups.map(g=>val(childBlocks(g)[0],'name'))].filter(Boolean))];
+ right.append(el('h2','Typography'),fileLabel(group.name),field('Family',select(families,val(entry,'name'),v=>change(()=>patch(SCHEME,entry,{name:v})))),props(SCHEME,entry,['tall','weight','antialias','outline','dropshadow','blur']),upload,
+ btn(S.fontData?'Replace custom font':'Import a TTF',()=>upload.click(),'wide'),hint('One custom family per design. Pick it in each style that should use it. Use a font you can distribute.'),btn('All size variants',()=>openRes(SCHEME,group.name),'wide'));
+ const preview=el('div','125    6 / 24    OVERTIME    +72    ÜberCharge','fontdemo');
+ preview.style.fontFamily=val(entry,'name')===S.family&&S.family?'MyHud':val(entry,'name')==='Barlow Condensed'?'Barlow':val(entry,'name')+', sans-serif';
+ preview.style.fontSize=clamp(fontHeight(group.name,20)*1.6,15,68)+'px';
+ detail.append(el('h2',group.name),preview,hint('The canvas uses sample type. TF2 resolves language, display size and installed font variants at runtime.'));
+}
+
+start().catch(e=>{console.error(e);window.__studioPackLoadFailed(e)});

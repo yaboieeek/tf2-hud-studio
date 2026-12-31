@@ -1,0 +1,12 @@
+TF2 HUD Studio - third-party notices
+
+Unofficial, noncommercial fan project. Team Fortress 2, its game content and Valve marks belong to Valve Corporation. No affiliation, endorsement, or grant of rights to game assets is implied.
+Valve Steam Subscriber Agreement: https://store.steampowered.com/agreement/
+Valve Source engine mod distribution information: https://partner.steamgames.com/doc/sdk/uploading/distributing_source_engine
+
+This public directory contains original editor code only, with no Valve retail resource data, copied SDK code, extracted stock materials/fonts/localization, screenshots, BSP maps, or third-party HUD assets/audio. Users provide their compatible local data pack from a lawful local setup; keep packs private.
+
+Compatible local packs may contain Font Awesome Free 6.7.2 by Fonticons, Inc. (icons CC BY 4.0, fonts SIL OFL 1.1, code MIT): https://fontawesome.com/license/free . The portable editor contains its own attribution string.
+Compatible local packs may contain Barlow Condensed by Jeremy Tribby (SIL Open Font License 1.1): https://github.com/jpt/barlow . No font binary is in this public directory.
+
+The public converter uses only built-in Node.js libraries. No REDUX code, art or music is bundled. No license for original project code is granted by this notice; rights remain with their respective owners.
